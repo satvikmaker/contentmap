@@ -1,0 +1,38 @@
+{
+  "name": "@contentmap/mdx",
+  "version": "0.4.0",
+  "description": "MDX compiler for contentmap, built on @mdx-js/mdx.",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/satvikmaker/contentmap.git",
+    "directory": "packages/mdx"
+  },
+  "bugs": "https://github.com/satvikmaker/contentmap/issues",
+  "homepage": "https://github.com/satvikmaker/contentmap#readme",
+  "engines": {
+    "node": "^22.11.0 || >=24"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist"
+  ],
+  "sideEffects": false,
+  "scripts": {
+    "build": "tsdown",
+    "dev": "tsdown --watch"
+  },
+  "dependencies": {
+    "@mdx-js/mdx": "^3.1.1"
+  },
+  "peerDependencies": {
+    "contentmap": "workspace:^"
+  }
+}
