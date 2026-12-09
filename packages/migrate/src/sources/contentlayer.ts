@@ -951,14 +951,16 @@ function bodyNote(key: string, shape: Shape): Note {
         'rebuilt the way contentlayer shaped it — `raw` and `code` — and compiled by @contentmap/mdx',
       // `useMDXComponent` lives in next-contentlayer2, which the CLI's Remove
       // line uninstalls, so "keeps working" held only until the user did
-      // what the same run told them to.
+      // what the same run told them to. Its replacements are not installed
+      // either: mdx-bundler came in with contentlayer and goes out with it.
       hint:
         '`useMDXComponent` comes from next-contentlayer2 (or next-contentlayer), which stops ' +
         "working once you uninstall it. `compat: 'mdx-bundler'` keeps `code` in the shape " +
         'mdx-bundler reads, so replace ' +
-        'it with `getMDXComponent` from `mdx-bundler/client`, or render with `run()` from ' +
-        '@mdx-js/mdx. Imports inside .mdx files are not bundled; pass those components when ' +
-        'rendering.'
+        'it with `getMDXComponent` from `mdx-bundler/client` (`npm i mdx-bundler`), or render ' +
+        'with `run()` from @mdx-js/mdx (`npm i @mdx-js/mdx`). Neither is a dependency of your ' +
+        'project yet: contentlayer brought mdx-bundler with it. Imports inside .mdx files are ' +
+        'not bundled; pass those components when rendering.'
     }
   }
   return {
