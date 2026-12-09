@@ -150,6 +150,8 @@ interface Sink {
   notes: Note[]
   carry: ts.Node[]
   install: Set<string>
+  /** The document type being translated, to recognise a reference to itself. */
+  self?: ts.ObjectLiteralExpression
 }
 
 /** Names the generated transform declares, kept clear of the user's own. */
@@ -220,7 +222,7 @@ export function migrateContentlayer(file: ts.SourceFile): EmitPlan {
     const key = collectionKey(typeName)
     const plan: CollectionPlan = { key, name: key, typeName, directory: contentDir, fields: [] }
     exported.push([exportName(typeName), key])
-    const sink: Sink = { key, notes, carry, install }
+    const sink: Sink = { key, notes, carry, install, self: object }
 
     const pattern = prop(object, 'filePathPattern')
     const include = stringOf(pattern)
@@ -500,17 +502,31 @@ function fieldType(
       })
       return 'z.unknown()'
     }
-    case 'reference':
+    case 'reference': {
+      // `of: Post` inside Post. `ctx.documents()` on a transform's own
+      // collection is a cycle the build aborts on, so the general hint sent
+      // a self-reference straight into a failed build.
+      const target = resolveObject(file, prop(def, 'of'))
+      const own = target !== undefined && target === sink.self
+      const field = name.replace(/\[\]$/, '')
+      // contentlayer stored a reference as the target's `_id`, its path
+      // under the content directory, which is `_meta.filePath` here.
+      const lookup = name.endsWith('[]')
+        ? `(await ctx.siblings()).filter(other => doc.${field}?.includes(other._meta.filePath))`
+        : `(await ctx.siblings()).find(other => other._meta.filePath === doc.${field})`
       sink.notes.push({
         kind: 'review',
         collection: sink.key,
         subject: name,
         message: 'became z.string() holding the referenced id',
-        hint:
-          'Resolve it in a transform with `ctx.documents("<collection>")`, which is how ' +
-          'contentmap does cross-collection references.'
+        hint: own
+          ? `It refers to this same type. Look it up among the other documents in transform: \`${lookup}\`. ` +
+            'Reading the collection itself through `ctx.documents()` is a cycle.'
+          : 'Resolve it in a transform with `ctx.documents("<collection>")`, which is how ' +
+            'contentmap does cross-collection references.'
       })
       return 'z.string()'
+    }
     case 'image':
       sink.install.add('@contentmap/image')
       sink.notes.push({

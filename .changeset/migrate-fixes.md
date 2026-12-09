@@ -13,3 +13,4 @@ Fixes for configs the codemod migrated or reported wrongly:
 - A velite helper keeps the chain after it: `s.isodate().optional()` becomes `z.coerce.date().optional()`, not a required `z.coerce.date()`.
 - velite's `s.raw()` is filled from the body by a generated transform (`raw: ctx.body`). It became a `raw: z.string()` field that nothing filled, so every document failed on it.
 - velite's `s.unique()` stays a `z.string()` field instead of being dropped, and the report shows a check that works, using `ctx.siblings()`. The old hint, reading the collection with `ctx.documents()`, is a cycle the build aborts on.
+- A contentlayer reference to its own type (`of: Post` inside Post) now gets a hint that builds: look the id up in `await ctx.siblings()`. The general hint, `ctx.documents()`, is a cycle for a collection's own documents.
