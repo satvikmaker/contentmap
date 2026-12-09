@@ -63,6 +63,21 @@ const search = MiniSearch.loadJSON(JSON.stringify(index), options)
 search.search('estuary')
 ```
 
+`searchOptions` is MiniSearch's own `searchOptions`, the defaults for every `search()` on the client (`prefix`, `fuzzy`, `boost`, `combineWith`). Any other constructor option (`autoSuggestOptions`, `tokenize`, `processTerm`) goes in `options`:
+
+```ts
+miniSearch({
+  collections: [posts],
+  fields: ['title', 'content'],
+  store: ['title'],
+  out: 'public/search.json',
+  searchOptions: { prefix: true, fuzzy: 0.2 },
+  options: { autoSuggestOptions: { prefix: true } }
+})
+```
+
+JSON cannot carry a function, so a `tokenize`, `processTerm` or `boostDocument` builds the index but does not ship with it, and the hook warns when it sees one. Pass the same function to `MiniSearch.loadJSON` on the client, or searches there tokenize differently from the index.
+
 ### `orama`
 
 ```ts

@@ -84,6 +84,67 @@ describe('minisearch', () => {
     const raw = await readFile(join(fixture.dir, 'public/search.json'), 'utf8')
     expect(raw).toContain(PROSE)
   })
+
+  /** Build with a hook, then restore the shipped index the way a client does. */
+  const shipped = async (fixture: Fixture, extra: string) => {
+    await seed(
+      fixture,
+      `miniSearch({ collections: [posts], fields: ['title', 'content'], store: ['title'], out: 'public/search.json', ${extra} })`
+    )
+    const warnings: string[] = []
+    const builder = createBuilder({ root: fixture.dir })
+    builder.on(event => {
+      if (event.type === 'log' && event.level === 'warn') warnings.push(event.message)
+    })
+    const result = await builder.build()
+    expect(result.diagnostics.filter(d => d.severity === 'error')).toEqual([])
+    const { options, index } = JSON.parse(await fixture.read('public/search.json'))
+    const { default: MiniSearch } = await import('minisearch')
+    return {
+      options,
+      search: MiniSearch.loadJSON(JSON.stringify(index), options),
+      warnings: warnings.join('\n')
+    }
+  }
+
+  fixtureTest('searchOptions are the search options a client gets', async ({ fixture }) => {
+    // They were spread into the constructor options, where `prefix` means
+    // nothing, so a prefix query found nothing unless nested one level down.
+    const { search, warnings } = await shipped(fixture, 'searchOptions: { prefix: true }')
+    expect(search.search('pelic').map(hit => hit.id)).toEqual(['posts/a'])
+    expect(warnings).toBe('')
+  })
+
+  fixtureTest('constructor options go in options', async ({ fixture }) => {
+    const { options } = await shipped(fixture, 'options: { autoSuggestOptions: { prefix: true } }')
+    expect(options.autoSuggestOptions).toEqual({ prefix: true })
+  })
+
+  fixtureTest(
+    'still reads constructor options from searchOptions, and says to move them',
+    async ({ fixture }) => {
+      // The workaround the misnamed option forced: nesting the real ones.
+      const { search, warnings } = await shipped(
+        fixture,
+        'searchOptions: { searchOptions: { prefix: true } }'
+      )
+      expect(search.search('pelic').map(hit => hit.id)).toEqual(['posts/a'])
+      expect(warnings).toContain('`options`')
+    }
+  )
+
+  fixtureTest('says which options JSON cannot carry to the client', async ({ fixture }) => {
+    // A function does not survive JSON.stringify. The index was built with a
+    // processTerm the client never receives, and nothing said so.
+    const { options, warnings } = await shipped(
+      fixture,
+      'options: { processTerm: t => t.toLowerCase() }, searchOptions: { boostDocument: () => 1 }'
+    )
+    expect(options).not.toHaveProperty('processTerm')
+    expect(warnings).toContain('processTerm')
+    expect(warnings).toContain('searchOptions.boostDocument')
+    expect(warnings).toContain('loadJSON')
+  })
 })
 
 describe('a document field named id or collection', () => {

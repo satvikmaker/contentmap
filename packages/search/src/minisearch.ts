@@ -9,8 +9,18 @@ import {
 } from './core.ts'
 
 export interface MiniSearchOptions extends IndexOptions {
-  /** Passed through to MiniSearch, minus the fields this already sets. */
+  /**
+   * MiniSearch's `searchOptions`: what every `search()` on the client does
+   * unless told otherwise — `prefix`, `fuzzy`, `boost`, `combineWith`.
+   * Shipped with the index.
+   */
   searchOptions?: Record<string, unknown>
+  /**
+   * Any other MiniSearch constructor option — `tokenize`, `processTerm`,
+   * `autoSuggestOptions` — minus `fields`, `storeFields` and `idField`, which
+   * this sets. Shipped with the index, except functions: see the README.
+   */
+  options?: Record<string, unknown>
 }
 
 interface MiniSearchModule {
@@ -18,6 +28,25 @@ interface MiniSearchModule {
     addAll(documents: readonly Record<string, unknown>[]): void
   }
 }
+
+/**
+ * Keys only the MiniSearch constructor takes.
+ *
+ * `searchOptions` used to be spread into the constructor options, so it took
+ * these and ignored real search options; nesting `searchOptions` inside it was
+ * the only way to set one. A `searchOptions` holding any of these is still
+ * read that way, with a warning, so the workaround keeps working.
+ */
+const CONSTRUCTOR_ONLY = [
+  'searchOptions',
+  'autoSuggestOptions',
+  'extractField',
+  'stringifyField',
+  'logger',
+  'autoVacuum',
+  'idField',
+  'storeFields'
+]
 
 /**
  * A MiniSearch index, written as one JSON file.
@@ -40,12 +69,43 @@ export function miniSearch(options: MiniSearchOptions): AfterBuildHook {
 
     const rows = collect(ctx, options)
     const stored = [...new Set(['collection', ...(options.store ?? [])])]
+
+    const legacy = Object.keys(options.searchOptions ?? {}).some(key =>
+      CONSTRUCTOR_ONLY.includes(key)
+    )
+    if (legacy) {
+      ctx.logger.warn(
+        'minisearch: `searchOptions` now means MiniSearch’s own searchOptions, the defaults for ' +
+          'every search. These look like constructor options, so they are read as before; move ' +
+          'them to `options`.'
+      )
+    }
+    const given = legacy ? { ...options.options, ...options.searchOptions } : options.options
+    const search = legacy ? undefined : options.searchOptions
     // `id` is ours, so it is never one of the user's fields.
     const built = {
-      ...options.searchOptions,
+      ...given,
+      ...(search
+        ? {
+            searchOptions: {
+              ...(given?.searchOptions as Record<string, unknown> | undefined),
+              ...search
+            }
+          }
+        : {}),
       fields: [...options.fields],
       storeFields: stored,
       idField: 'id'
+    }
+
+    const dropped = functions(built)
+    if (dropped.length > 0) {
+      ctx.logger.warn(
+        `minisearch: ${dropped.join(', ')} ${dropped.length === 1 ? 'is a function' : 'are functions'}, ` +
+          'which JSON cannot carry, so the options shipped with the index leave ' +
+          `${dropped.length === 1 ? 'it' : 'them'} out. Pass the same to MiniSearch.loadJSON on ` +
+          'the client, or it searches differently from how the index was built.'
+      )
     }
 
     const index = new MiniSearch(built)
@@ -59,4 +119,16 @@ export function miniSearch(options: MiniSearchOptions): AfterBuildHook {
     )
     ctx.logger.info(`minisearch: indexed ${rows.length} document(s) to ${options.out}`)
   }
+}
+
+/** Dotted paths of every function in the options, which JSON drops. */
+function functions(value: Record<string, unknown>, prefix = ''): string[] {
+  const out: string[] = []
+  for (const [key, inner] of Object.entries(value)) {
+    if (typeof inner === 'function') out.push(`${prefix}${key}`)
+    else if (inner !== null && typeof inner === 'object' && !Array.isArray(inner)) {
+      out.push(...functions(inner as Record<string, unknown>, `${prefix}${key}.`))
+    }
+  }
+  return out
 }
