@@ -115,6 +115,34 @@ describe('cli', () => {
     expect(format.err).toContain('Did you mean "bundle"?')
   })
 
+  fixtureTest('build and check print what ctx.logger says', async ({ fixture }) => {
+    // Only `dev` subscribed to log events, so a transform's warning — and the
+    // builder's own, such as an asset outside the root — vanished from every
+    // `build` and every CI run of `check`.
+    await fixture.write(
+      'contentmap.config.ts',
+      config(
+        POSTS.replace(
+          'transform: doc => ({',
+          "transform: (doc, ctx) => (ctx.logger.warn('heads up from ' + doc.title), ctx.logger.debug('quiet detail'), {"
+        )
+      )
+    )
+    await fixture.write('content/a.md', '---\ntitle: A\n---\nBody')
+    const path = `${fixture.dir}/contentmap.config.ts`
+
+    for (const command of ['build', 'check']) {
+      const { code, err } = await capture(() => run([command, '--config', path]))
+      expect(code).toBe(0)
+      expect(err, command).toContain('heads up from A')
+      expect(err, command).not.toContain('quiet detail')
+    }
+    const verbose = await capture(() => run(['build', '--verbose', '--config', path]))
+    expect(verbose.err).toContain('quiet detail')
+    const silent = await capture(() => run(['build', '--silent', '--config', path]))
+    expect(silent.err).not.toContain('heads up')
+  })
+
   fixtureTest('rejects a misspelled policy in the config', async ({ fixture }) => {
     for (const [key, value] of [
       ['onValidationError', "'wran'"],
