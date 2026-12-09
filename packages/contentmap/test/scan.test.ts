@@ -40,7 +40,10 @@ export default defineConfig({ collections: { posts } })
     // `schema.ts` was outside the config digest, so editing it left every
     // `ctx.cache()` result in place, and it was never watched.
     await fixture.write('lib/deep.ts', 'export const deep = 1\n')
-    await fixture.write('lib/helper.ts', "import { deep } from './deep.ts'\nexport const h = deep\n")
+    await fixture.write(
+      'lib/helper.ts',
+      "import { deep } from './deep.ts'\nexport const h = deep\n"
+    )
     await fixture.write('schema.ts', "export * from './lib/helper.ts'\nexport const s = 1\n")
     await fixture.write(
       'contentmap.config.ts',
