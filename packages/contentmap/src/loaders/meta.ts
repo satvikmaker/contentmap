@@ -1,5 +1,6 @@
 import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { decode, encode } from '../cache/codec.ts'
 import { screenForSecrets } from '../security/secrets.ts'
 import type { LoadedRecord, MetaStore } from './types.ts'
 
@@ -32,7 +33,9 @@ export class RemoteStore {
     if (existing) return existing
     let parsed: Persisted = { meta: {}, records: [] }
     try {
-      const raw: unknown = JSON.parse(await readFile(this.#file(collection), 'utf8'))
+      // Through the codec, not plain JSON: a mapper returning a Date must get a
+      // Date back, or the next build fails validation on unchanged content.
+      const raw: unknown = decode(JSON.parse(await readFile(this.#file(collection), 'utf8')))
       if (raw && typeof raw === 'object') parsed = { ...parsed, ...(raw as Persisted) }
     } catch {
       // absent or unreadable — a cold cache is not an error
@@ -77,7 +80,7 @@ export class RemoteStore {
       // silently would leave the user believing a value round-trips when it
       // does not, so this is a build error.
       screenForSecrets(state, `remote cache for collection "${collection}"`)
-      await writeFile(this.#file(collection), JSON.stringify(state), 'utf8')
+      await writeFile(this.#file(collection), JSON.stringify(encode(state)), 'utf8')
     }
     this.#dirty.clear()
   }
