@@ -1,4 +1,4 @@
-import { isAbsolute, relative, sep } from 'node:path'
+import { isAbsolute, relative, sep, type PlatformPath } from 'node:path'
 
 /** POSIX-normalised path. Windows separators are a portability trap. */
 export function toPosix(p: string): string {
@@ -21,10 +21,20 @@ export function idFromPath(relativePath: string): string {
   return id
 }
 
-/** `child` is `parent` itself or somewhere below it. */
-export function isWithin(parent: string, child: string): boolean {
-  const rel = relative(parent, child)
-  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))
+/**
+ * `child` is `parent` itself or somewhere below it.
+ *
+ * `isAbsolute`, not a leading separator: on Windows a path on another drive
+ * comes back from `relative` as `D:\\x`, which starts with neither. `path` is
+ * for tests, which check the Windows rules on any machine.
+ */
+export function isWithin(
+  parent: string,
+  child: string,
+  path: Pick<PlatformPath, 'relative' | 'isAbsolute'> = { relative, isAbsolute }
+): boolean {
+  const rel = path.relative(parent, child)
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel))
 }
 
 /** Levenshtein distance, capped — powers did-you-mean hints. */

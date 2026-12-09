@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, win32 } from 'node:path'
 import { mapLimit } from '../src/utils/limit.ts'
 import { applySort } from '../src/builder.ts'
 import { writeFileAtomic } from '../src/utils/fd.ts'
 import { stableStringify } from '../src/utils/digest.ts'
-import { idFromPath, isIdentifier, suggest } from '../src/utils/paths.ts'
+import { idFromPath, isIdentifier, isWithin, suggest } from '../src/utils/paths.ts'
 import { splitFrontmatter, parseFrontmatterBlock } from '../src/parsers/frontmatter.ts'
 import { serialize, SerializeError, moduleNameFor } from '../src/write/serialize.ts'
 import { dotPath } from '../src/validate/standard.ts'
@@ -117,6 +117,18 @@ describe('paths', () => {
   it('suggests near misses only', () => {
     expect(suggest('catgeory', ['category', 'title'])).toBe('category')
     expect(suggest('zzzzzzzz', ['category', 'title'])).toBeUndefined()
+  })
+})
+
+describe('isWithin', () => {
+  it('treats another Windows drive as outside', () => {
+    // `relative('C:\\out', 'D:\\x')` is the absolute `D:\\x`, which neither
+    // starts with `..` nor with a separator. The watcher's copy of this check
+    // took it as inside the output directory and ignored the event.
+    expect(isWithin('C:\\out', 'D:\\x\\a.md', win32)).toBe(false)
+    expect(isWithin('C:\\out', 'C:\\out\\posts\\a.js', win32)).toBe(true)
+    expect(isWithin('C:\\out', 'C:\\out', win32)).toBe(true)
+    expect(isWithin('C:\\out', 'C:\\content\\a.md', win32)).toBe(false)
   })
 })
 
