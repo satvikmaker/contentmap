@@ -263,6 +263,35 @@ describe('failure reporting', () => {
     expect(err).toContain('Build failed')
   })
 
+  fixtureTest('reports a credential leak as its own error, not a crash', async ({ fixture }) => {
+    // SecretLeakError was missing from the errors the CLI knows as its own,
+    // so it was mined for a stack location and printed a code frame out of
+    // contentmap's dist bundle.
+    await fixture.write(
+      'contentmap.config.ts',
+      `import { defineConfig, defineCollection, http } from ${JSON.stringify(SRC)}
+const schema = { '~standard': { version: 1, vendor: 'test', validate: (value: unknown) => ({ value }) } }
+const docs = defineCollection({
+  name: 'docs', schema,
+  loader: http({
+    url: 'https://example.invalid/docs', id: (r: { slug: string }) => r.slug,
+    headers: () => ({ 'X-Api-Key': 'plain-key-0123456789' }),
+    fetch: async () => new Response(JSON.stringify([{ slug: 'a', echo: 'plain-key-0123456789' }]), { status: 200 })
+  })
+})
+export default defineConfig({ collections: { docs } })
+`
+    )
+
+    const { code, err } = await cli(['build', '--config', `${fixture.dir}/contentmap.config.ts`])
+
+    expect(code).toBe(1)
+    expect(err).toContain('Refusing to write a credential into collection "docs", record "a"')
+    expect(err).toContain('Move the value into a header function')
+    expect(err).not.toMatch(/\|\s+\^|src\/(?:security|builder)|dist\//)
+    expect(err).not.toContain('plain-key-0123456789')
+  })
+
   fixtureTest('--silent prints nothing on success', async ({ fixture }) => {
     await seed(fixture)
 

@@ -108,6 +108,56 @@ describe('secret screening', () => {
 
   it('masks credentials in text meant for a log', () => {
     expect(redactSecrets('failed with Bearer abcdefghijklmnop')).toBe('failed with [redacted]')
+    expect(redactSecrets('GET /a?key=s3cr3t-value-123', ['s3cr3t-value-123'])).toBe(
+      'GET /a?key=[redacted]'
+    )
+  })
+
+  it('reports a shape to onPattern, and still throws on a known value', () => {
+    const hits: string[] = []
+    const onPattern = (path: string, reason: string): void => void hits.push(`${path}: ${reason}`)
+    screenForSecrets({ body: 'Send Authorization: Bearer YOUR_API_TOKEN' }, 'test', { onPattern })
+    expect(hits).toEqual(['$.body: looks like a bearer token'])
+
+    // A value the build knows is secret is a leak whatever it looks like.
+    expect(() =>
+      screenForSecrets({ body: 'token is plain-looking-value' }, 'test', {
+        known: ['plain-looking-value'],
+        onPattern
+      })
+    ).toThrow(SecretLeakError)
+  })
+
+  it('takes AUTH for a credential name only as a word, and not for an address', () => {
+    // `NEXTAUTH_URL` is the site's own address; a remote page linking to it
+    // aborted the build as "matches an environment variable".
+    const names = ['NEXTAUTH_URL', 'AUTH_URL', 'AUTHOR', 'BASIC_AUTH', 'GITHUB_TOKEN']
+    const saved = Object.fromEntries(names.map(n => [n, process.env[n]]))
+    try {
+      process.env['NEXTAUTH_URL'] = 'https://example.com'
+      process.env['AUTH_URL'] = 'https://auth.example.com'
+      process.env['AUTHOR'] = 'Jane Q. Writer'
+      process.env['BASIC_AUTH'] = 'user:hunter2-hunter2'
+      process.env['GITHUB_TOKEN'] = 'not-a-github-shape-0001'
+      const leaks = (text: string): boolean => {
+        try {
+          screenForSecrets({ text }, 'test', { onPattern: () => undefined })
+          return false
+        } catch (error) {
+          if (error instanceof SecretLeakError) return true
+          throw error
+        }
+      }
+      expect(leaks('See https://example.com/about and https://auth.example.com')).toBe(false)
+      expect(leaks('by Jane Q. Writer')).toBe(false)
+      expect(leaks('creds user:hunter2-hunter2')).toBe(true)
+      expect(leaks('x not-a-github-shape-0001 y')).toBe(true)
+    } finally {
+      for (const [n, v] of Object.entries(saved)) {
+        if (v === undefined) delete process.env[n]
+        else process.env[n] = v
+      }
+    }
   })
 })
 
@@ -278,17 +328,98 @@ describe('remote collections', () => {
     expect(d?.message).toMatch(/no cached data/)
   })
 
-  fixtureTest('a credential never reaches the cache file', async ({ fixture }) => {
+  fixtureTest('a credential the loader sent never reaches the output', async ({ fixture }) => {
     // The cache lives in the project's output directory and is the obvious
-    // place for a token to leak into.
+    // place for a token to leak into; the output ships it to every visitor.
+    // The token in the header is known to be secret, so a record echoing it
+    // aborts before either is written, however ordinary it looks.
     const leaky = JSON.stringify({
-      items: [{ slug: 'a', version: '1', notes: 'ghp_0123456789abcdefghij' }]
+      items: [{ slug: 'a', version: '1', notes: 'debug: sent plain-token-0123456789' }]
     })
     await fixture.write(
       'contentmap.config.ts',
-      config(scriptedLoader(`async () => new Response(${JSON.stringify(leaky)}, { status: 200 })`))
+      config(`http({
+    url: 'https://example.invalid/releases',
+    select: (p) => p.items,
+    id: (r) => r.slug,
+    headers: () => ({ Authorization: 'Token plain-token-0123456789' }),
+    fetch: async () => new Response(${JSON.stringify(leaky)}, { status: 200 })
+  })`)
     )
     await expect(createBuilder({ root: fixture.dir }).build()).rejects.toThrow(SecretLeakError)
+    await expect(readdir(join(fixture.dir, '.contentmap/.cache/remote'))).rejects.toThrow()
+    await expect(readdir(join(fixture.dir, '.contentmap/releases'))).rejects.toThrow()
+    // `check` screens too.
+    await expect(createBuilder({ root: fixture.dir, dryRun: true }).build()).rejects.toThrow(
+      SecretLeakError
+    )
+  })
+
+  describe('a value that only looks like a credential', () => {
+    const DOCS = JSON.stringify({
+      items: [
+        { slug: 'auth', version: '1', notes: 'Send `Authorization: Bearer YOUR_API_TOKEN`.' },
+        { slug: 'plain', version: '1', notes: 'nothing here' }
+      ]
+    })
+    const withPolicy = (policy?: string): string =>
+      config(scriptedLoader(`async () => new Response(${JSON.stringify(DOCS)}, { status: 200 })`)).replace(
+        'collections: { releases } }',
+        `collections: { releases }${policy === undefined ? '' : `, onSecretPattern: '${policy}'`} }`
+      )
+
+    fixtureTest('builds, with a warning naming the record', async ({ fixture }) => {
+      // API documentation says `Bearer YOUR_API_TOKEN` in its prose, and that
+      // aborted every build as an internal crash.
+      await fixture.write('contentmap.config.ts', withPolicy())
+      for (const dryRun of [false, true]) {
+        const result = await createBuilder({ root: fixture.dir, dryRun }).build()
+        expect(result.errors, dryRun ? 'check' : 'build').toBe(0)
+        expect(result.diagnostics.map(d => [d.code, d.severity, d.documentId, d.field])).toEqual([
+          ['CM_SECRET_PATTERN', 'warning', 'auth', 'notes']
+        ])
+      }
+      expect(await readdir(join(fixture.dir, '.contentmap/.cache/remote'))).toContain(
+        'releases.json'
+      )
+
+      // Reported on every build, not only the one that fetched it.
+      const again = await createBuilder({ root: fixture.dir }).build()
+      expect(again.diagnostics.map(d => d.code)).toEqual(['CM_SECRET_PATTERN'])
+    })
+
+    fixtureTest("is silent under 'ignore' and fails under 'fail'", async ({ fixture }) => {
+      await fixture.write('contentmap.config.ts', withPolicy('ignore'))
+      const ignored = await createBuilder({ root: fixture.dir }).build()
+      expect(ignored.diagnostics).toEqual([])
+
+      await fixture.write('contentmap.config.ts', withPolicy('fail'))
+      await expect(createBuilder({ root: fixture.dir }).build()).rejects.toThrow(SecretLeakError)
+    })
+
+    fixtureTest('refuses a misspelt policy', async ({ fixture }) => {
+      await fixture.write('contentmap.config.ts', withPolicy('wran'))
+      await expect(createBuilder({ root: fixture.dir }).build()).rejects.toThrow(
+        /onSecretPattern must be one of/
+      )
+    })
+  })
+
+  fixtureTest('a failed request does not print the credential it sent', async ({ fixture }) => {
+    await fixture.write(
+      'contentmap.config.ts',
+      config(`http({
+    url: 'https://example.invalid/releases?access_token=plain-token-0123456789',
+    select: (p) => p.items,
+    id: (r) => r.slug,
+    onError: 'fail',
+    fetch: async (url) => { throw new Error('could not reach ' + url) }
+  })`)
+    )
+    const result = await createBuilder({ root: fixture.dir }).build()
+    const message = result.diagnostics.find(d => d.code === 'CM_LOADER')?.message ?? ''
+    expect(message).toContain('[redacted]')
+    expect(message).not.toContain('plain-token-0123456789')
   })
 
   fixtureTest('a changed payload replaces the previous records', async ({ fixture }) => {

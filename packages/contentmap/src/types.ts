@@ -8,6 +8,9 @@ export type Promisable<T> = T | Promise<T>
 /** How a class of problem affects the build. */
 export type Severity = 'fail' | 'warn' | 'skip' | 'ignore'
 
+/** See `UserConfig.onSecretPattern`. */
+export type SecretPatternPolicy = 'fail' | 'warn' | 'ignore'
+
 export type DiagnosticSeverity = 'error' | 'warning' | 'info'
 
 export interface Diagnostic {
@@ -524,6 +527,21 @@ export interface UserConfig {
   onValidationError?: Severity
   onUnknownField?: Severity
   /**
+   * What a remote record that merely looks like it holds a credential does
+   * to the build. Default `warn`.
+   *
+   * Records from a loader are screened before they are written to the output
+   * and the remote cache. One containing a value the build knows is secret,
+   * an environment variable whose name looks secret or a credential the
+   * loader sent (`http()` headers, `ctx.secret()`), always fails the build
+   * with a `SecretLeakError`. One that only has a credential's shape, such as
+   * API documentation that says `Authorization: Bearer YOUR_API_TOKEN`, is a
+   * `CM_SECRET_PATTERN` warning under `warn`, is not reported under `ignore`,
+   * and fails the build with a `SecretLeakError` under `fail`, which is what
+   * every shape did before 1.3.
+   */
+  onSecretPattern?: SecretPatternPolicy
+  /**
    * Run after every build that succeeds — the first, and each rebuild in
    * watch mode — with every collection's documents in hand.
    *
@@ -578,6 +596,7 @@ export interface ResolvedConfig {
   readConcurrency: number
   onValidationError: Severity
   onUnknownField: Severity
+  onSecretPattern: SecretPatternPolicy
   afterBuild: readonly AfterBuildHook[]
 }
 

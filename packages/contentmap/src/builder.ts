@@ -36,7 +36,7 @@ import { TransformCache } from './cache/index.ts'
 import { RemoteStore } from './loaders/meta.ts'
 import type { StandardSchemaV1 } from '@standard-schema/spec'
 import type { LoadedRecord, LoaderContext } from './loaders/types.ts'
-import { redactSecrets } from './security/secrets.ts'
+import { redactSecrets, screenForSecrets } from './security/secrets.ts'
 import { isWithin, suggest, toPosix } from './utils/paths.ts'
 import {
   coveredByCollections,
@@ -144,6 +144,8 @@ export class Builder {
    * collection and keyed by file, so a reused source reports them again.
    */
   #sourceDiagnostics = new Map<string, Map<string, Diagnostic[]>>()
+  /** Loader records screened clean, by collection, credentials and digest. */
+  #cleanRecords = new Set<string>()
   /** Per-build memo of every validated document in a collection, for siblings(). */
   #validated = new Map<string, Promise<AnyDocument[]>>()
   #remote!: RemoteStore
@@ -538,6 +540,7 @@ export class Builder {
     this.#cache.clear()
     this.#previous.clear()
     this.#sourceDiagnostics.clear()
+    this.#cleanRecords.clear()
     this.#emitStats = undefined
     this.#transformCache = undefined
     this.#remote = undefined as unknown as RemoteStore
@@ -957,6 +960,8 @@ export class Builder {
     const loader = collection.loader!
     await this.#remote.load(collection.name)
 
+    // Credentials the loader declares: what it sends is what must not come back.
+    const sent: string[] = []
     const context: LoaderContext = {
       collection: collection.name,
       meta: this.#remote.metaStore(collection.name),
@@ -968,7 +973,10 @@ export class Builder {
       ...(this.#refreshContext === undefined ? {} : { refreshContext: this.#refreshContext }),
       digest: input => digestOf(input),
       snapshot: () => this.#remote.snapshot(collection.name),
-      save: records => this.#remote.save(collection.name, records)
+      save: records => this.#remote.save(collection.name, records),
+      secret: value => {
+        if (typeof value === 'string') sent.push(value)
+      }
     }
 
     let loaded
@@ -980,12 +988,15 @@ export class Builder {
         code: 'CM_LOADER',
         severity: 'error',
         // Redacted: a failing request must not print a token into CI logs.
-        message: redactSecrets(err.message ?? String(error)),
+        message: redactSecrets(err.message ?? String(error), sent),
         collection: collection.name,
-        ...(err.hint === undefined ? {} : { hint: redactSecrets(err.hint) })
+        ...(err.hint === undefined ? {} : { hint: redactSecrets(err.hint, sent) })
       })
       return { entries: [], cacheHits: 0 }
     }
+
+    // Before anything is emitted or persisted, and under `check` as well.
+    this.#screenLoaded(collection, loaded.records, sent, config, diagnostics)
 
     // Ids key everything downstream as strings. CMS ids are often numbers, and
     // `id: r => r.id` passed one straight through: the build died on
@@ -1079,6 +1090,74 @@ export class Builder {
 
     this.#cache.set(collection.name, entries)
     return { entries, cacheHits }
+  }
+
+  /**
+   * Screen what a loader produced for credentials.
+   *
+   * The records, which are written into the output, and whatever the remote
+   * cache is about to persist. A value the build knows is secret throws
+   * SecretLeakError, aborting the build before either is written. A string
+   * that only has a credential's shape is handled by `onSecretPattern`: a
+   * warning per record by default. It threw from the cache flush before, after
+   * the output was written, and only under `build`: `check` never screened,
+   * and API documentation saying `Bearer YOUR_API_TOKEN` failed every build.
+   *
+   * A record found clean is not screened again while its digest and the
+   * loader's credentials stay the same, so a watch rebuild costs nothing here.
+   */
+  #screenLoaded(
+    collection: ResolvedCollection,
+    records: readonly LoadedRecord[],
+    sent: readonly string[],
+    config: ResolvedConfig,
+    diagnostics: DiagnosticBag
+  ): void {
+    const policy = config.onSecretPattern
+    const known = sent.length === 0 ? '' : cacheKey(...[...sent].sort())
+    const seen = new Set<object>()
+    for (const record of records) {
+      if (record === null || typeof record !== 'object') continue
+      seen.add(record)
+      const id = String((record as { id?: unknown }).id)
+      const memo = `${collection.name}\0${known}\0${String(record.digest)}`
+      if (this.#cleanRecords.has(memo)) continue
+      let hit: { path: string; reason: string } | undefined
+      screenForSecrets(record, `collection "${collection.name}", record "${id}"`, {
+        known: sent,
+        ...(policy === 'fail' ? {} : { onPattern: (path, reason) => (hit ??= { path, reason }) })
+      })
+      if (hit === undefined) {
+        this.#cleanRecords.add(memo)
+        continue
+      }
+      if (policy === 'ignore') continue
+      const field = hit.path.replace(/^\$\.(?:data\.)?/, '')
+      diagnostics.add({
+        code: 'CM_SECRET_PATTERN',
+        severity: 'warning',
+        message: `Record "${id}" has a value that ${hit.reason}, in \`${field}\``,
+        collection: collection.name,
+        documentId: id,
+        field,
+        hint: "It is written to the output and the remote cache as it is. Prose about a token format, such as `Bearer YOUR_API_TOKEN`, is safe: set `onSecretPattern: 'ignore'` to stop this warning. A real credential has to be removed at the source."
+      })
+    }
+
+    // What the cache adds beyond those records: its meta, and anything the
+    // loader saved without returning it. A shape there is not worth a
+    // warning of its own, but a known value is still a leak.
+    const pending = this.#remote.unflushed(collection.name)
+    if (pending === undefined) return
+    const extra = {
+      meta: pending.meta,
+      records: pending.records.filter(r => !seen.has(r))
+    }
+    screenForSecrets(extra, `remote cache for collection "${collection.name}"`, {
+      known: sent,
+      ...(policy === 'fail' ? {} : { onPattern: () => undefined })
+    })
+    this.#remote.screened(collection.name)
   }
 
   /**

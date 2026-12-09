@@ -8,9 +8,13 @@
  * Deliberately precise rather than broad. Generic entropy heuristics flag
  * content hashes, and this codebase writes sha1 and sha256 digests everywhere,
  * so a false positive would fail builds for no reason. Two signals are used
- * instead: well-known credential prefixes, and exact matches against the value
- * of an environment variable whose NAME looks secret. The second is the strong
- * one — it catches a bespoke token no pattern would recognise.
+ * instead, and they are not equal. A value the build knows to be secret — an
+ * environment variable whose NAME looks secret, or a credential a loader sent
+ * with its request — is the strong one: it catches a bespoke token no pattern
+ * would recognise, and a hit is a leak. A well-known credential SHAPE
+ * (`Bearer …`, `ghp_…`) is weak: API documentation says
+ * `Authorization: Bearer YOUR_API_TOKEN` in its prose. The builder therefore
+ * aborts on a known value and only warns on a shape, unless asked otherwise.
  */
 
 export class SecretLeakError extends Error {
@@ -41,51 +45,105 @@ const PATTERNS: readonly Pattern[] = [
   { test: /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\./, reason: 'looks like a JWT' }
 ]
 
-const SECRET_NAME =
-  /(TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|PRIVATE_KEY|ACCESS_KEY|API_KEY|APIKEY|AUTH)/i
+/** Names that hold a credential whatever else they say. */
+const SECRET_NAME = /(TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|PRIVATE_KEY|ACCESS_KEY|API_KEY|APIKEY)/i
+
+/**
+ * `AUTH` as a word of its own (`BASIC_AUTH`, `GITHUB_AUTH`), not inside
+ * another (`AUTHOR`, `NEXTAUTH_URL`), and not naming an address (`AUTH_URL`).
+ * Matched as a substring it took `NEXTAUTH_URL=https://example.com` for a
+ * credential, so a remote page that linked to its own site aborted the build.
+ */
+const AUTH_NAME = /(?:^|_)AUTH(?:_|$)/i
+const ADDRESS_NAME = /_(?:URL|URI|HOST|ORIGIN|DOMAIN|ENDPOINT)$/i
+
+function looksSecret(name: string): boolean {
+  return SECRET_NAME.test(name) || (AUTH_NAME.test(name) && !ADDRESS_NAME.test(name))
+}
+
+/** Short values produce false positives; a four-character "token" is not one. */
+const MIN_SECRET_LENGTH = 8
 
 /** Environment values worth protecting, longest first so the longest wins. */
 function secretEnvValues(): string[] {
   const out: string[] = []
   for (const [name, value] of Object.entries(process.env)) {
-    // Short values produce false positives; a four-character "token" is not one.
-    if (value && value.length >= 8 && SECRET_NAME.test(name)) out.push(value)
+    if (value && value.length >= MIN_SECRET_LENGTH && looksSecret(name)) out.push(value)
   }
   return out.sort((a, b) => b.length - a.length)
 }
 
+/** The environment's secret values and `extra`, long enough to mean something. */
+function knownValues(extra: readonly string[] = []): string[] {
+  const out = new Set(secretEnvValues())
+  for (const value of extra) if (value.length >= MIN_SECRET_LENGTH) out.add(value)
+  return [...out].sort((a, b) => b.length - a.length)
+}
+
+const KNOWN = 'matches an environment variable that looks like a credential'
+const SENT = "matches a credential the loader sent with its request"
+
 export function findSecret(text: string, envValues: readonly string[]): string | undefined {
   for (const value of envValues) {
-    if (text.includes(value)) return 'matches an environment variable that looks like a credential'
+    if (text.includes(value)) return KNOWN
   }
+  return patternIn(text)
+}
+
+/** The first credential shape in `text`, as a reason, or undefined. */
+function patternIn(text: string): string | undefined {
   for (const pattern of PATTERNS) {
     if (pattern.test.test(text)) return pattern.reason
   }
   return undefined
 }
 
+export interface ScreenOptions {
+  /**
+   * Values known to be credentials besides the environment's, such as the
+   * token a loader sends. Containing one throws, like an environment value.
+   */
+  known?: readonly string[]
+  /**
+   * Told about a string that only has a credential's shape, instead of
+   * throwing. Without it, a shape throws too, as it always did.
+   */
+  onPattern?: (path: string, reason: string) => void
+}
+
 /**
- * Walk a value and throw if any string looks like a credential.
+ * Walk a value and throw if any string contains a credential.
  *
  * A hit is an error rather than a redaction: silently dropping a value the
  * caller believes was persisted produces a build that works once and fails
- * mysteriously later.
+ * mysteriously later. With `onPattern`, only a known value throws; a string
+ * that merely has a credential's shape is reported to it.
  */
-export function screenForSecrets(value: unknown, where: string): void {
-  const envValues = secretEnvValues()
-  walk(value, '$', where, envValues, new Set())
+export function screenForSecrets(value: unknown, where: string, options: ScreenOptions = {}): void {
+  const env = new Set(secretEnvValues())
+  const known = knownValues(options.known)
+  const screen = (text: string, path: string): void => {
+    for (const secret of known) {
+      if (text.includes(secret)) {
+        throw new SecretLeakError(where, path, env.has(secret) ? KNOWN : SENT)
+      }
+    }
+    const reason = patternIn(text)
+    if (reason === undefined) return
+    if (options.onPattern) options.onPattern(path, reason)
+    else throw new SecretLeakError(where, path, reason)
+  }
+  walk(value, '$', screen, new Set())
 }
 
 function walk(
   value: unknown,
   path: string,
-  where: string,
-  envValues: readonly string[],
+  screen: (text: string, path: string) => void,
   seen: Set<object>
 ): void {
   if (typeof value === 'string') {
-    const reason = findSecret(value, envValues)
-    if (reason) throw new SecretLeakError(where, path, reason)
+    screen(value, path)
     return
   }
   if (value === null || typeof value !== 'object') return
@@ -93,13 +151,12 @@ function walk(
   seen.add(value)
 
   if (Array.isArray(value)) {
-    value.forEach((item, i) => walk(item, `${path}[${i}]`, where, envValues, seen))
+    value.forEach((item, i) => walk(item, `${path}[${i}]`, screen, seen))
     return
   }
   for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
-    const reason = findSecret(key, envValues)
-    if (reason) throw new SecretLeakError(where, `${path}.${key}`, reason)
-    walk(item, `${path}.${key}`, where, envValues, seen)
+    screen(key, `${path}.${key}`)
+    walk(item, `${path}.${key}`, screen, seen)
   }
 }
 
@@ -108,12 +165,11 @@ function walk(
  *
  * Printing is not persistence, so here a redaction is the right answer: the
  * message still explains what failed, without putting the token in CI output.
+ * `known` adds values beyond the environment's, such as a loader's token.
  */
-export function redactSecrets(text: string): string {
+export function redactSecrets(text: string, known: readonly string[] = []): string {
   let out = text
-  for (const value of secretEnvValues()) {
-    if (value.length >= 8) out = out.split(value).join('[redacted]')
-  }
+  for (const value of knownValues(known)) out = out.split(value).join('[redacted]')
   for (const pattern of PATTERNS) {
     out = out.replace(new RegExp(pattern.test.source, 'g'), '[redacted]')
   }

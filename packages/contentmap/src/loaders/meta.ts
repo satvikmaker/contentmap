@@ -30,6 +30,8 @@ export class RemoteStore {
   #warn: ((message: string) => void) | undefined
   #loaded = new Map<string, Persisted>()
   #dirty = new Set<string>()
+  /** Collections the builder screened with its own policy this build. */
+  #screened = new Set<string>()
 
   constructor(dir: string, warn?: (message: string) => void) {
     this.#dir = dir
@@ -85,6 +87,20 @@ export class RemoteStore {
     this.#dirty.add(collection)
   }
 
+  /**
+   * What the next flush writes for `collection`: undefined when nothing
+   * changed. For the builder, which screens it with its own policy before
+   * anything is written, and then calls `screened()`.
+   */
+  unflushed(collection: string): Readonly<Persisted> | undefined {
+    return this.#dirty.has(collection) ? this.#loaded.get(collection) : undefined
+  }
+
+  /** The builder has screened `collection`'s pending state; flush need not. */
+  screened(collection: string): void {
+    this.#screened.add(collection)
+  }
+
   async flush(dryRun = false): Promise<void> {
     if (dryRun || this.#dirty.size === 0) return
     for (const collection of this.#dirty) {
@@ -92,11 +108,15 @@ export class RemoteStore {
       if (!state) continue
       // Refuse to persist anything that looks like a credential. Redacting
       // silently would leave the user believing a value round-trips when it
-      // does not, so this is a build error.
-      screenForSecrets(state, `remote cache for collection "${collection}"`)
+      // does not, so this is a build error. Strict here, a shape included,
+      // unless the builder already screened it under `onSecretPattern`.
+      if (!this.#screened.has(collection)) {
+        screenForSecrets(state, `remote cache for collection "${collection}"`)
+      }
       await writeFileAtomic(this.#file(collection), JSON.stringify(encode(state)))
     }
     this.#dirty.clear()
+    this.#screened.clear()
   }
 
   /** Drop snapshots for collections that are no longer configured. */
