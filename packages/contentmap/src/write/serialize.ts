@@ -105,7 +105,15 @@ function write(
     const keys = Object.keys(record)
     if (keys.length === 0) return '{}'
     const props = keys.map(k => {
-      const key = /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(k) ? k : JSON.stringify(k)
+      // `__proto__: v` and `"__proto__": v` both set the prototype of the
+      // object literal instead of defining a field. Only a computed key
+      // defines it, so a document field of that name survives the round trip.
+      const key =
+        k === '__proto__'
+          ? '["__proto__"]'
+          : /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(k)
+            ? k
+            : JSON.stringify(k)
       return `${pad}${key}: ${write(record[k], indent, depth + 1, seen, `${path}.${k}`)}`
     })
     return `{\n${props.join(',\n')}\n${close}}`

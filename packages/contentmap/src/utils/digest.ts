@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { setOwn } from './own.ts'
 
 /**
  * Content digest. Non-cryptographic use — this keys the incremental cache.
@@ -30,7 +31,7 @@ export function stableStringify(value: unknown): string {
     if (proto !== Object.prototype && proto !== null) return val
     const source = val as Record<string, unknown>
     const sorted: Record<string, unknown> = {}
-    for (const k of Object.keys(source).sort()) sorted[k] = source[k]
+    for (const k of Object.keys(source).sort()) setOwn(sorted, k, source[k])
     return sorted
   })
 }
