@@ -12,14 +12,21 @@ npm i @contentmap/next
 
 ```ts
 // next.config.ts
+import type { NextConfig } from 'next'
 import { withContentmap } from '@contentmap/next'
 
-export default withContentmap({
+const nextConfig: NextConfig = {
   // your Next config
-})
+}
+
+export default withContentmap(nextConfig)
 ```
 
-Content builds before the first compile and watches in `next dev`.
+A config written as a function, `withContentmap((phase, { defaultConfig }) => ({ … }))`, works the same way.
+
+It composes with other config plugins in either order: `withMDX(withContentmap(nextConfig))` and `withContentmap(withMDX(nextConfig))` both make Next wait for the first content build.
+
+Content builds once per `next build`, before the first compile, and watches in `next dev`. Next's worker processes and threads reuse that build instead of running it again. `contentmap.config.ts` is looked up next to `next.config`, so `next build apps/web` from a repository root finds it. Pass `root` to look somewhere else.
 
 ## Turbopack
 
@@ -41,7 +48,16 @@ import { posts } from 'contentmap/generated'
 
 ## Options
 
-Every [`BuilderOptions`](https://github.com/satvikmaker/contentmap#configuration) field is accepted alongside your Next config.
+Options go in the second argument, not in the Next config:
+
+```ts
+export default withContentmap(nextConfig, { root: '..', watch: false })
+```
+
+- `watch` rebuilds content on changes during `next dev`. Default `true`.
+- `logging` prints a line per build. Default `true`.
+
+Every [`BuilderOptions`](https://github.com/satvikmaker/contentmap#configuration) field is accepted too, such as `root`, `config` and `onValidationError`.
 
 ## Links
 

@@ -104,6 +104,16 @@ describe('carried code', () => {
 })
 
 describe('plurals', () => {
+  it('carries the type field onto data documents too, as the report says', () => {
+    // The report said every document carries `type: 'Person'`, but a data
+    // type with no computed fields got no transform at all, so nothing put
+    // it there. Code reading `doc.type` saw undefined.
+    const result = fixture('plurals')
+    const people = result.config.slice(result.config.indexOf('const people'))
+    expect(note(result, 'people.type')?.message).toContain("type: 'Person'")
+    expect(people.slice(0, people.indexOf('})\n'))).toContain("type: 'Person'")
+  })
+
   it('names each collection the way contentlayer named its export', () => {
     // allAuthors, allPeople, allCategories, allSeries, allPosts.
     expect(fixture('plurals').collections).toEqual([
@@ -142,6 +152,21 @@ describe('mdx', () => {
   it('rebuilds body.code, and rewrites a resolver that reads it', () => {
     expect(result.config).toContain('const body = { raw: ctx.body, code: await ctx.mdx() }')
     expect(result.config).toContain('compiled: body.code.length > 0')
+  })
+
+  it('says what replaces useMDXComponent, which the Remove step uninstalls', () => {
+    // The note said `useMDXComponent(post.body.code)` "keeps working". It comes
+    // from next-contentlayer2, and the same run tells the user to `npm rm` it:
+    // following both instructions broke every MDX page.
+    const hint = note(result, 'posts.body')?.hint ?? ''
+    expect(hint).not.toContain('keeps working')
+    expect(hint).toContain('next-contentlayer2')
+    expect(hint).toContain("getMDXComponent` from `mdx-bundler/client`")
+    expect(hint).toContain('`run()` from @mdx-js/mdx')
+    // Neither is a dependency of a contentlayer project; mdx-bundler came
+    // with contentlayer2 and goes when it is uninstalled.
+    expect(hint).toContain('`npm i mdx-bundler`')
+    expect(hint).toContain('`npm i @mdx-js/mdx`')
   })
 
   it('says what it dropped', () => {
@@ -252,6 +277,45 @@ describe('source options', () => {
   })
 })
 
+describe('validation policies', () => {
+  it("maps contentlayer's quiet skip onto contentmap's", () => {
+    // `'skip-ignore'` is one of the three values contentlayer2's types allow.
+    // The table mapped `'skip'`, which is not one of them, so this was
+    // reported as having no equivalent and the build fell back to failing.
+    const result = fixture('skip-ignore')
+    expect(result.config).toContain("onValidationError: 'ignore'")
+    expect(note(result, 'onMissingOrIncompatibleData')?.message).toBe(
+      "`'skip-ignore'` became `onValidationError: 'ignore'`"
+    )
+  })
+
+  it('maps every value contentlayer accepts', () => {
+    const source = (value: string) =>
+      readFileSync(join(FIXTURES, 'skip-ignore', 'contentlayer.config.ts'), 'utf8').replace(
+        "'skip-ignore'",
+        `'${value}'`
+      )
+    const policy = (value: string) =>
+      migrate(source(value), 'contentlayer2').config.match(/onValidationError: '(\w+)'/)?.[1]
+    expect(policy('skip-warn')).toBe('skip')
+    expect(policy('skip-ignore')).toBe('ignore')
+    // `fail` is contentmap's default, so nothing needs writing.
+    expect(policy('fail')).toBeUndefined()
+  })
+
+  it('maps a value contentlayer does not declare the way contentlayer runs it', () => {
+    // contentlayer2 fails only on 'fail' and is quiet only on 'skip-ignore';
+    // anything else, `'skip'` included, printed the problem and skipped the
+    // document. It fell back to contentmap's default, failing the build.
+    const result = migrate(
+      readFileSync(join(FIXTURES, 'skip-ignore', 'contentlayer.config.ts'), 'utf8').replace("'skip-ignore'", "'skip'"),
+      'contentlayer2'
+    )
+    expect(result.config).toContain("onValidationError: 'skip'")
+    expect(note(result, 'onMissingOrIncompatibleData')?.message).toContain("treats as `'skip-warn'`")
+  })
+})
+
 describe('velite spreads', () => {
   const result = fixture('velite-spreads')
 
@@ -266,6 +330,77 @@ describe('velite spreads', () => {
   })
 })
 
+describe('velite helpers', () => {
+  const result = fixture('velite-helpers')
+  const schema = result.config.slice(0, result.config.indexOf('transform:'))
+  const field = (name: string): string | undefined =>
+    schema.match(new RegExp(`^ {4}${name}: (.+?),?$`, 'm'))?.[1]
+
+  it('replaces helpers nested inside zod, rather than renaming them to zod', () => {
+    // `s.array(s.image())` became `z.array(z.image())`. zod has no `image`,
+    // so the config threw on load, and the report said nothing about it.
+    expect(result.config).not.toMatch(/z\.(?:image|isodate|raw|unique)\(/)
+    expect(field('gallery')).toBe('z.array(z.string()).optional()')
+    expect(field('seo')).toBe('z.object({ og: z.string(), published: z.coerce.date() }).optional()')
+    expect(note(result, 'posts.gallery (s.image)')?.kind).toBe('manual')
+    expect(note(result, 'posts.seo (s.isodate)')?.kind).toBe('review')
+  })
+
+  it('replaces helpers in fragments declared outside the schema', () => {
+    // Carried over by renaming `s.` to `z.`: `z.isodate()` and `z.image()`
+    // do not exist, so the config threw on load, and the report said nothing.
+    expect(result.config).toContain(
+      'const timestamps = z.object({ published: z.coerce.date(), modified: z.coerce.date().optional() })'
+    )
+    expect(result.config).toContain('const shots = z.array(z.string())')
+    expect(note(result, 'timestamps (s.isodate)')?.kind).toBe('review')
+    expect(note(result, 'shots (s.image)')?.kind).toBe('manual')
+    expect(result.install).toContain('@contentmap/image')
+  })
+
+  it('replaces helpers in a schema it cannot take apart', () => {
+    const other = migrate(
+      `import { defineCollection, defineConfig, s } from 'velite'
+const posts = defineCollection({
+  name: 'Post', pattern: 'posts/*.md',
+  schema: s.union([s.object({ kind: s.literal('a'), at: s.isodate() }), s.object({ kind: s.literal('b'), cover: s.image() })])
+})
+export default defineConfig({ collections: { posts } })
+`,
+      'velite'
+    )
+    expect(other.config).not.toMatch(/z\.(?:image|isodate)\(/)
+    expect(other.config).toContain('at: z.coerce.date()')
+    expect(other.config).toContain('cover: z.string()')
+    expect(note(other, 'posts.schema (s.image)')?.kind).toBe('manual')
+  })
+
+  it('keeps the chain after a helper', () => {
+    // `s.isodate().optional()` became `z.coerce.date()`: required, so every
+    // post without the field failed validation.
+    expect(field('updated')).toBe('z.coerce.date().optional()')
+    expect(field('cover')).toBe('z.string().optional()')
+  })
+
+  it('fills a raw field from the body, in transform', () => {
+    // A `raw: z.string()` field is never handed the body — contentmap puts it
+    // in `content` — so every document failed validation on it.
+    expect(field('raw')).toBeUndefined()
+    expect(result.config).toContain('transform: (doc, ctx) => ({')
+    expect(result.config).toContain('raw: ctx.body')
+    expect(result.config).not.toContain('content: z.string()')
+  })
+
+  it('keeps a unique field, and points at siblings() rather than a cycle', () => {
+    expect(field('code')).toBe('z.string()')
+    const hint = note(result, 'posts.code (s.unique)')?.hint ?? ''
+    // The old hint said to read `ctx.documents(...)`, which for the
+    // collection's own documents is a cycle the build aborts on.
+    expect(hint).toContain('(await ctx.siblings()).some(other => other.code === doc.code)')
+    expect(hint).not.toMatch(/that reads `ctx\.documents/)
+  })
+})
+
 describe('content-collections spreads', () => {
   const result = fixture('content-collections-spreads')
 
@@ -277,6 +412,158 @@ describe('content-collections spreads', () => {
     expect(result.config).toContain('const base = z.object({ title: z.string() })')
     expect(result.config).toContain("import { wordCount } from './lib/words.mjs'")
     expect(result.config.match(/from 'zod'/g)).toHaveLength(1)
+  })
+})
+
+describe('content-collections function schemas', () => {
+  const result = fixture('content-collections-function-schema')
+
+  it('turns `(z) => ({ … })` into the z.object it describes', () => {
+    // Copied unchanged, the schema was a function: contentmap cannot validate
+    // with one, the build failed, and the report said nothing needed attention.
+    // With `content`, which content-collections before 0.12, the versions
+    // that took a function, added to every frontmatter document unasked.
+    // contentmap passes only what the schema declares, so `doc.content` was
+    // undefined.
+    expect(result.config).toContain(
+      'schema: z.object({\n    content: z.string(),\n    title: z.string(),\n    tags: z.array(z.string()).optional()\n  })'
+    )
+    expect(note(result, 'posts.schema')?.message).toContain('with the `content` field')
+  })
+
+  it('lays out a config saved with CRLF as it does one saved with LF', () => {
+    // Windows editors save CRLF. The layout looked for `{` then `\n`, found
+    // `\r\n`, and put `content: z.string()` on the line with `{`.
+    const path = join(FIXTURES, 'content-collections-function-schema', 'content-collections.ts')
+    const crlf = migrate(readFileSync(path, 'utf8').replace(/\r?\n/g, '\r\n'), 'content-collections', path)
+    expect(crlf.config).toBe(result.config.replace(/\r?\n/g, '\r\n'))
+    expect(crlf.config).not.toMatch(/[^\r]\n/)
+  })
+
+  it('renames the parameter when it is not called z', () => {
+    expect(result.config).toContain('schema: z.object({ content: z.string(), text: z.string().min(1) })')
+    expect(result.config).not.toContain('zod.')
+  })
+
+  it('calls a block body with zod rather than guessing at it', () => {
+    expect(result.config).toMatch(
+      /schema: z\.object\(\{ content: z\.string\(\), \.\.\.\(z => \{[\s\S]*return \{ heading \}\n {2}\}\)\(z\) \}\)/
+    )
+  })
+
+  it('adds no `content` where the parser gives none, or the shape has one', () => {
+    const lift = (props: string) =>
+      migrate(
+        `import { defineCollection, defineConfig } from '@content-collections/core'
+const posts = defineCollection({ name: 'posts', directory: 'p', include: '*.yaml', ${props} })
+export default defineConfig({ collections: [posts] })
+`,
+        'content-collections'
+      ).config
+    expect(lift("parser: 'yaml', schema: z => ({ title: z.string() })")).toContain(
+      'schema: z.object({ title: z.string() })'
+    )
+    expect(lift('schema: z => ({ title: z.string(), content: z.string().min(1) })')).toContain(
+      'schema: z.object({ title: z.string(), content: z.string().min(1) })'
+    )
+  })
+
+  it('says so in the report', () => {
+    for (const key of ['posts', 'notes', 'pages']) {
+      expect(note(result, `${key}.schema`)?.message, key).toContain('z.object')
+    }
+  })
+})
+
+describe('content-collections transform context', () => {
+  const result = fixture('content-collections-context')
+
+  it('takes a destructured `_meta` from the context, not the document', () => {
+    // contentmap's document is the schema's output, so `_meta` read as
+    // undefined and `_meta.path` threw on the first build.
+    expect(result.config).toContain(
+      'transform: ({ ...author }, { meta: _meta }) => ({ ...author, id: _meta.path })'
+    )
+  })
+
+  it('awaits documents(), which returns a promise here', () => {
+    expect(result.config).toContain(
+      'const author = (await context.documents(authors)).find(a => a.id === document.author)'
+    )
+    // Destructured, in a transform that was not async: it has to become one.
+    expect(result.config).toContain('transform: async (note, { documents }) => ({')
+    expect(result.config).toContain('by: (await documents(authors)).find(a => a.id === note.author)?.name')
+  })
+
+  it("hands cache()'s input to the function, which contentmap calls with nothing", () => {
+    expect(result.config).toContain(
+      'context.cache(document.content, () => (async content => content.split(/\\s+/).filter(Boolean).length)(document.content))'
+    )
+    expect(result.config).toContain('await cache(note.author, () => shout(note.author))')
+    // Not as a default parameter: `(content = content) =>` reads itself, and
+    // the build threw "Cannot access 'content' before initialization".
+    expect(result.config).not.toContain('content = content')
+    expect(result.config).toContain(
+      'words: await cache(content, () => (async content => content.split(/\\s+/).filter(Boolean).length)(content))'
+    )
+  })
+
+  it('reads a rewritten transform at its own offsets', () => {
+    // Offsets from the transform as written were spliced into it after
+    // documents() was awaited, which shifted everything: the destructured
+    // context came out as `{ page, metauments }`, a method as `function ction`.
+    expect(result.config).toContain('transform: async (page, { documents, meta }) => ({')
+    expect(result.config).toContain('transform: async function (note, context) {')
+    expect(result.config).not.toContain('metauments')
+    expect(result.config).not.toContain('function ction')
+  })
+
+  it("moves only the document's own `_meta`, not another document's", () => {
+    expect(result.config).toContain('path: meta.path,')
+    expect(result.config).toContain('.find(a => a._meta.path === page.author)?.name')
+  })
+
+  const single = (transform: string) =>
+    migrate(
+      `import { defineCollection, defineConfig } from '@content-collections/core'
+const authors = defineCollection({ name: 'authors', directory: 'a', include: '*.md', schema: z.object({}) })
+const posts = defineCollection({
+  name: 'posts', directory: 'p', include: '*.md', schema: z.object({}),
+  transform: ${transform}
+})
+export default defineConfig({ collections: [authors, posts] })
+`,
+      'content-collections'
+    )
+
+  it('reads a destructured `_meta` off a context that has a name', () => {
+    const result = single('({ _meta, ...doc }, context) => ({ ...doc, id: _meta.path, _meta })')
+    expect(result.config).toContain(
+      'transform: ({ ...doc }, context) => ({ ...doc, id: context.meta.path, _meta: context.meta })'
+    )
+  })
+
+  it('says a transform declared elsewhere was not rewritten', () => {
+    const result = single('withAuthor')
+    const found = note(result, 'posts.transform')
+    expect(found?.message).toContain('`withAuthor` is declared outside the config and was carried over unchanged')
+    expect(found?.hint).toContain('Nothing inside that function was rewritten')
+    expect(found?.hint).not.toContain('were rewritten for them')
+  })
+
+  it('says so when documents() is called where it cannot be awaited', () => {
+    const result = single('(doc, context) => ({ ...doc, all: [1].map(() => context.documents(authors)) })')
+    expect(result.config).toContain('[1].map(() => context.documents(authors))')
+    expect(note(result, 'posts.transform')?.message).toContain('not async')
+  })
+
+  it('describes the context contentmap really passes', () => {
+    const hint =
+      result.notes.find(n => n.collection === 'posts' && n.message.includes('context object is not the same'))
+        ?.hint ?? ''
+    expect(hint).not.toContain('`cache()` has no equivalent')
+    expect(hint).toContain('`siblings()`')
+    expect(hint).toContain('`cache()`')
   })
 })
 

@@ -31,7 +31,7 @@ const posts = await getCollection('posts')
 ---
 ```
 
-Astro's dev server reloads when content changes.
+In `astro dev` the loader listens on Astro's file watcher, as Astro's own `glob()` loader does. Adding, editing or removing a content file, editing `contentmap.config.ts`, or editing a file a transform named with `ctx.addWatchFile()`, rebuilds the content and updates the collection in Astro's store. What counts as a change is what `contentmap dev` rebuilds on: a hidden folder or `node_modules` counts only where the collection's `include` would read it. A content sync Astro starts itself, for example after `src/content.config.ts` changes, rebuilds too. `contentmap.config.ts` is looked up in Astro's project root unless you pass `root` or `config`.
 
 ## Why use this rather than Astro's own loaders
 

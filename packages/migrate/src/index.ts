@@ -1,4 +1,4 @@
-import { dirname, resolve } from 'node:path'
+import { dirname, relative, resolve, sep } from 'node:path'
 import { carry, topLevelBindings, type Binding } from './carry.ts'
 import { detect } from './detect.ts'
 import { emitConfig, normalizePlan, renderNotes } from './emit.ts'
@@ -62,11 +62,17 @@ export function migrate(
   fileName?: string,
   options: MigrateOptions = {}
 ): MigrationResult {
-  const file = parse(source, fileName)
+  // Read as LF, written back as the file was. The translators lay out what
+  // they add by the newlines they find, and a config saved with CRLF, as on
+  // Windows, put `content: z.string()` on the wrong line and mixed endings
+  // in the output.
+  const crlf = source.includes('\r\n')
+  const file = parse(crlf ? source.replace(/\r\n/g, '\n') : source, fileName)
   const plan = TRANSLATORS[tool](file)
   const bindings = topLevelBindings(file)
   const isToolModule = (module: string): boolean => TOOL_MODULES[tool].test(module)
   const from = dirname(resolve(fileName ?? 'config.ts'))
+  const to = options.outFile === undefined ? from : dirname(resolve(options.outFile))
 
   const carried = carry(file, plan.carry ?? [], {
     isToolModule,
@@ -77,8 +83,25 @@ export function migrate(
       ? { rewritten: plan.vocabulary.names, rewrite: plan.vocabulary.rewrite }
       : {}),
     from,
-    to: options.outFile === undefined ? from : dirname(resolve(options.outFile))
+    to
   })
+  // contentmap reads collection directories, the output and assets relative
+  // to the config file. Written anywhere but beside the original, every one
+  // of them moved with it: a config in config/ looked for config/content,
+  // found nothing, and built nothing without an error. `root` points it
+  // back at the project.
+  if (to !== from) {
+    const back = relative(to, from).split(sep).join('/') || '.'
+    plan.configProps = [`root: '${back}'`, ...(plan.configProps ?? [])]
+    plan.notes.push({
+      kind: 'review',
+      subject: 'root',
+      message: `the config is written outside the project directory, so \`root: '${back}'\` points it back`,
+      hint:
+        'Collection directories, the output and assets are read relative to `root`, which is ' +
+        'relative to the config file. Build with `contentmap build --config <path to it>`.'
+    })
+  }
   for (const { name, module } of carried.unresolved) plan.notes.push(unresolved(name, module))
   // Normalising can rename a collection; anything emitted that mentions one
   // by name is written against the name it ends up with.
@@ -86,9 +109,10 @@ export function migrate(
   plan.notes.push(...normalizePlan(plan, carried.names))
   const names = new Map(originals.map((key, i) => [key, plan.collections[i]?.key ?? key]))
 
+  const config = emitConfig(plan, carried, names)
   return {
     tool,
-    config: emitConfig(plan, carried, names),
+    config: crlf ? config.replace(/\n/g, '\r\n') : config,
     collections: plan.collections.map(c => c.key),
     notes: plan.notes,
     install: [...new Set([...ALWAYS, ...(plan.install ?? [])])]

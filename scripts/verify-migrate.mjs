@@ -42,7 +42,6 @@ import { defineDocumentType, makeSource } from 'contentlayer2/source-files'
 export const Post = defineDocumentType(() => ({
   name: 'Post',
   filePathPattern: '**/*.md',
-  contentType: 'data',
   fields: {
     title: { type: 'string', required: true },
     date: { type: 'date', required: true },
@@ -86,11 +85,11 @@ export default defineConfig({ collections: [posts] })
 const ADVERSARIAL = `
 import { defineDocumentType, makeSource } from 'contentlayer2/source-files'
 const A = defineDocumentType(() => ({
-  name: 'Post', filePathPattern: '*.md', contentType: 'data',
+  name: 'Post', filePathPattern: '*.md',
   fields: { title: { type: 'string', required: true }, content: { type: 'string' } }
 }))
 const B = defineDocumentType(() => ({
-  name: 'Post', filePathPattern: 'other/*.md', contentType: 'data', fields: {}
+  name: 'Post', filePathPattern: 'other/*.md', fields: {}
 }))
 export default makeSource({ contentDirPath: 'content', documentTypes: [A, B] })
 `

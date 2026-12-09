@@ -2,6 +2,7 @@ import {
   callsTo,
   entriesOf,
   objectOf,
+  parse,
   prop,
   resolveObject,
   short,
@@ -24,6 +25,11 @@ import type { Note } from '../types.ts'
 interface Helper {
   /** What to put in the schema, if anything. */
   schema?: string
+  /**
+   * What it becomes inside another schema — `s.array(s.image())` — where the
+   * field cannot simply be dropped. Defaults to `schema`, then `z.unknown()`.
+   */
+  nested?: string
   message: string
   hint: string
   kind: Note['kind']
@@ -47,6 +53,7 @@ const HELPERS: Record<string, Helper> = {
     hint: 'Use `ctx.meta.slug` in a transform and drop the field, unless the frontmatter sets it.'
   },
   markdown: {
+    nested: 'z.string()',
     kind: 'manual',
     message: 'rendering is a transform in contentmap, not a schema field',
     hint:
@@ -55,6 +62,7 @@ const HELPERS: Record<string, Helper> = {
     install: '@contentmap/markdown'
   },
   mdx: {
+    nested: 'z.string()',
     kind: 'manual',
     message: 'MDX compiles through @contentmap/mdx',
     hint:
@@ -81,6 +89,7 @@ const HELPERS: Record<string, Helper> = {
     hint: 'Declare it as `z.string()` and copy it with `ctx.emitFile()` in transform.'
   },
   excerpt: {
+    nested: 'z.string()',
     kind: 'manual',
     message: 'contentmap computes excerpts in a transform',
     hint: 'Add `excerpt: await ctx.excerpt()` to transform. Takes the same length option.'
@@ -96,10 +105,13 @@ const HELPERS: Record<string, Helper> = {
     hint: 'Add `metadata: await ctx.readingTime()` to transform.'
   },
   raw: {
-    schema: 'z.string()',
+    // No schema field: contentmap puts the body in `content` and nowhere
+    // else, so a `raw: z.string()` field was never filled and every document
+    // failed on it. The generated transform copies `ctx.body` in instead.
+    nested: 'z.string()',
     kind: 'review',
-    message: 'became z.string(), which receives the raw body',
-    hint: 'contentmap injects the body into `content` unless your schema names it otherwise.'
+    message: 'is filled from the body in transform, with `ctx.body`',
+    hint: 'contentmap hands the body to the transform rather than to a schema field.'
   },
   path: {
     schema: 'z.string().optional()',
@@ -108,9 +120,18 @@ const HELPERS: Record<string, Helper> = {
     hint: 'Set it in a transform rather than validating it.'
   },
   unique: {
-    kind: 'unsupported',
-    message: 'no cross-document uniqueness check',
-    hint: 'Assert it in a transform that reads `ctx.documents(...)`, or in a test.'
+    // Kept as the string it is. Dropping it took the value off every
+    // document and reported it as an unknown field.
+    schema: 'z.string()',
+    kind: 'manual',
+    message: 'stayed a string; contentmap has no built-in uniqueness check',
+    // `ctx.documents()` on the collection's own name is a cycle, which is
+    // where the previous hint led. siblings() is the other documents.
+    hint:
+      'Check it in transform against the other documents in the collection: ' +
+      '`if ((await ctx.siblings()).some(other => other.FIELD === doc.FIELD)) ' +
+      "throw new Error('FIELD is not unique')`. Reading the collection itself through " +
+      '`ctx.documents()` is a cycle.'
   }
 }
 
@@ -310,6 +331,7 @@ export function migrateVelite(file: ts.SourceFile): EmitPlan {
     })
   }
 
+  const install = [...context.install]
   return {
     imports: [
       { module: 'contentmap', names: ['defineCollection', 'defineConfig'] },
@@ -319,11 +341,65 @@ export function migrateVelite(file: ts.SourceFile): EmitPlan {
     configProps,
     notes,
     carry: context.carry,
-    install: [...context.install],
+    install,
     // Carried schema fragments — `const tags = s.array(s.string())` — speak
-    // velite's `s` too, and have to come across as zod like everything else.
-    vocabulary: { names: new Set([s]), rewrite: context.toZod }
+    // velite's `s` too, and have to come across as zod like everything else,
+    // helpers included: renaming `s.isodate()` to `z.isodate()` gave a
+    // config that threw on load. Carried after this returns, so what they
+    // report and install is added as they are rewritten.
+    vocabulary: {
+      names: new Set([s]),
+      rewrite: code =>
+        carriedToZod(code, context, (helper, where) => {
+          const spec = HELPERS[helper]!
+          notes.push({
+            kind: spec.kind,
+            subject: `${where} (s.${helper})`,
+            message: `became \`${nestedSchema(spec)}\` in code carried over as it was`,
+            hint: spec.hint.replaceAll('FIELD', 'the field')
+          })
+          if (spec.install && !install.includes(spec.install)) install.push(spec.install)
+        })
+    }
   }
+}
+
+/**
+ * A carried declaration with each velite helper replaced as it is inside a
+ * schema, then `s.` written as `z.`.
+ *
+ * The helper could be the whole fragment, `const cover = s.image()`, or deep
+ * inside one; either way it is not a field the translator can drop, so it
+ * takes its nested form.
+ */
+function carriedToZod(
+  code: string,
+  context: Context,
+  report: (helper: string, where: string) => void
+): string {
+  const file = parse(code)
+  const calls: ts.CallExpression[] = []
+  const visit = (node: ts.Node): void => {
+    if (helperOf(node, context.s)) calls.push(node as ts.CallExpression)
+    else ts.forEachChild(node, visit)
+  }
+  visit(file)
+  let out = code
+  for (const call of [...calls].reverse()) {
+    const helper = helperOf(call, context.s)!
+    out = out.slice(0, call.getStart()) + nestedSchema(HELPERS[helper]!) + out.slice(call.getEnd())
+  }
+  for (const call of calls) report(helperOf(call, context.s)!, declaredName(call) ?? short(call))
+  return context.toZod(out)
+}
+
+/** The top-level name a node is declared under, `gallery` in `const gallery = …`. */
+function declaredName(node: ts.Node): string | undefined {
+  for (let current: ts.Node | undefined = node; current; current = current.parent) {
+    if (ts.isVariableDeclaration(current) && ts.isIdentifier(current.name)) return current.name.text
+    if (ts.isFunctionDeclaration(current) && current.name) return current.name.text
+  }
+  return undefined
 }
 
 /** The name `s` was imported under: `import { s } from 'velite'`, or an alias. */
@@ -363,9 +439,21 @@ function translateSchema(
         collection: key,
         subject: 'schema',
         message: 'is not a plain `s.object({ … })`, so it was carried over unchanged',
-        hint: 'Replace the `s.` calls with their `z.` equivalents by hand.'
+        hint: 'Check it validates what velite did; its helpers were replaced as they are inside a field.'
       })
-      plan.schema = context.toZod(text(schema))
+      // Helpers replaced in place, as in a field, rather than renamed to zod
+      // methods that do not exist.
+      plan.schema = carriedToZod(text(schema), context, helper => {
+        const spec = HELPERS[helper]!
+        notes.push({
+          kind: spec.kind,
+          collection: key,
+          subject: `schema (s.${helper})`,
+          message: `became \`${nestedSchema(spec)}\` inside the schema`,
+          hint: spec.hint.replaceAll('FIELD', 'the field')
+        })
+        if (spec.install) context.install.add(spec.install)
+      })
       context.carry.push(schema)
     }
     return
@@ -382,6 +470,8 @@ function translateSchema(
   }
 
   let needsBody = false
+  /** Fields the transform fills from the body: velite's `s.raw()`. */
+  const fromBody: string[] = []
   const entries = entriesOf(file, object, node =>
     notes.push({
       kind: 'manual',
@@ -392,31 +482,47 @@ function translateSchema(
     })
   )
   for (const { name, value } of entries) {
-    const helper = helperFor(value, context.s)
-    if (helper === 'markdown' || helper === 'mdx' || helper === 'raw') needsBody = true
-    if (helper) {
+    const { code, uses } = replaceHelpers(value, context.s)
+    for (const { helper, nested } of uses) {
       const spec = HELPERS[helper]!
       notes.push({
         kind: spec.kind,
         collection: key,
         subject: `${name} (s.${helper})`,
-        message: spec.message,
-        hint: spec.hint
+        message: nested ? `became \`${nestedSchema(spec)}\` inside the field` : spec.message,
+        hint: spec.hint.replaceAll('FIELD', name)
       })
       if (spec.install) context.install.add(spec.install)
-      if (spec.schema) plan.fields.push({ name, expression: spec.schema })
-      continue
     }
-    // Plain zod: `s.string().max(99)` is `z.string().max(99)`.
-    plan.fields.push({ name, expression: context.toZod(text(value)) })
+
+    // The field is a helper, chained or not — `s.isodate().optional()`. One
+    // that is build-time work rather than validation has nothing to declare.
+    const root = uses.find(use => !use.nested)
+    if (root) {
+      if (root.helper === 'markdown' || root.helper === 'mdx') needsBody = true
+      if (root.helper === 'raw') fromBody.push(name)
+      if (HELPERS[root.helper]!.schema === undefined) continue
+    }
+    // Plain zod, with any helpers inside it already replaced:
+    // `s.string().max(99)` is `z.string().max(99)`.
+    plan.fields.push({ name, expression: context.toZod(code) })
     context.carry.push(value)
   }
 
-  // velite's markdown/mdx/raw helpers read the document body. contentmap injects
+  // velite's markdown/mdx helpers read the document body. contentmap injects
   // the body into `content`, so the schema has to declare it or the body is
   // simply not there to render.
   if (needsBody && !plan.fields.some(f => f.name === 'content')) {
     plan.fields.unshift({ name: 'content', expression: 'z.string()' })
+  }
+  if (fromBody.length > 0) {
+    const last = fromBody.length - 1
+    plan.transform = [
+      '(doc, ctx) => ({',
+      '    ...doc,',
+      ...fromBody.map((field, i) => `    ${propertyKey(field)}: ctx.body${i === last ? '' : ','}`),
+      '  })'
+    ].join('\n')
   }
 }
 
@@ -454,18 +560,63 @@ function resolveInitializer(file: ts.SourceFile, name: string): ts.Expression | 
   return undefined
 }
 
-/** `s.image()` -> 'image', for the outermost velite helper in a chain. */
-function helperFor(node: ts.Expression, s: string): string | undefined {
-  let current: ts.Expression | undefined = node
-  while (current && ts.isCallExpression(current)) {
-    const target: ts.Expression = current.expression
-    if (!ts.isPropertyAccessExpression(target)) return undefined
-    const name = target.name.text
-    const receiver: ts.Expression = target.expression
-    if (ts.isIdentifier(receiver) && receiver.text === s && name in HELPERS) return name
-    current = receiver
+/** `s.image()` -> 'image'; anything that is not a velite helper call -> undefined. */
+function helperOf(node: ts.Node, s: string): string | undefined {
+  if (!ts.isCallExpression(node)) return undefined
+  const target = node.expression
+  if (!ts.isPropertyAccessExpression(target)) return undefined
+  if (!ts.isIdentifier(target.expression) || target.expression.text !== s) return undefined
+  return Object.hasOwn(HELPERS, target.name.text) ? target.name.text : undefined
+}
+
+function nestedSchema(spec: Helper): string {
+  return spec.nested ?? spec.schema ?? 'z.unknown()'
+}
+
+interface HelperUse {
+  helper: string
+  /** Inside another schema — `s.array(s.image())` — rather than being the field itself. */
+  nested: boolean
+}
+
+/**
+ * The field's source with every velite helper call replaced by its zod
+ * equivalent, in place.
+ *
+ * In place, so that whatever surrounds a helper survives: the chain after it
+ * (`s.isodate().optional()` keeps `.optional()`) and the schema around it
+ * (`s.array(s.image())` stays an array). Replacing the whole field dropped the
+ * first, and renaming `s.` to `z.` without looking turned the second into
+ * `z.image()`, which zod does not have, so the config threw on load.
+ */
+function replaceHelpers(value: ts.Expression, s: string): { code: string; uses: HelperUse[] } {
+  // The call at the bottom of the field's own method chain, if it is a helper.
+  let base: ts.Expression = value
+  while (ts.isCallExpression(base) || ts.isPropertyAccessExpression(base)) {
+    if (helperOf(base, s)) break
+    base = base.expression
   }
-  return undefined
+
+  const calls: ts.CallExpression[] = []
+  const visit = (node: ts.Node): void => {
+    // A helper's own arguments go with it, so nothing inside one counts.
+    if (helperOf(node, s)) calls.push(node as ts.CallExpression)
+    else ts.forEachChild(node, visit)
+  }
+  visit(value)
+
+  const start = value.getStart()
+  let code = text(value)
+  // From the end, so the earlier offsets stay valid.
+  for (const call of [...calls].reverse()) {
+    const spec = HELPERS[helperOf(call, s)!]!
+    const replacement = call === base ? (spec.schema ?? '') : nestedSchema(spec)
+    code = code.slice(0, call.getStart() - start) + replacement + code.slice(call.getEnd() - start)
+  }
+  return {
+    code,
+    uses: calls.map(call => ({ helper: helperOf(call, s)!, nested: call !== base }))
+  }
 }
 
 function patternList(node: ts.Expression | undefined): string[] | undefined {

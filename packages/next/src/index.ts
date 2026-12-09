@@ -1,3 +1,6 @@
+import { basename, dirname } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { isMainThread } from 'node:worker_threads'
 import {
   BuildFailedError,
   createBuilder,
@@ -26,6 +29,19 @@ export type NextConfigLike = Record<string, unknown>
 const started = new Map<string, Promise<BuildResult>>()
 
 /**
+ * `<pid>:<key>` of the process that built, in the environment Next hands its
+ * workers.
+ *
+ * `next build` evaluates next.config again in every worker it starts: child
+ * processes under webpack, a worker thread under Turbopack. A module-scoped
+ * guard spans neither, so each one built the content again and ran
+ * `afterBuild` again. Next copies whatever next.config set in `process.env`
+ * into the environment of those workers, so a worker can tell the process
+ * that started it already did the work.
+ */
+const MARKER = 'CONTENTMAP_NEXT_BUILD'
+
+/**
  * Run contentmap alongside Next.
  *
  * A config wrapper rather than a bundler plugin, and that is the whole design.
@@ -38,18 +54,41 @@ const started = new Map<string, Promise<BuildResult>>()
  * reads. That is the only resolution mechanism common to every Next bundler.
  *
  * Returns a thenable: `await`ing it blocks until the first build has been
- * written, while spreading or enumerating it sees a plain config.
+ * written. A plugin that copies the config copies the `then` too, so the
+ * order plugins wrap in does not matter.
  */
-export function withContentmap(
-  nextConfig: NextConfigLike = {},
-  options: NextPluginOptions = {}
-): NextConfigLike & PromiseLike<NextConfigLike> {
-  const { watch = true, logging = true, ...builderOptions } = options
+export function withContentmap<C extends (...args: never[]) => unknown>(
+  nextConfig: C,
+  options?: NextPluginOptions
+): (...args: Parameters<C>) => Promise<Awaited<ReturnType<C>>>
+export function withContentmap<C extends object = {}>(
+  nextConfig?: C,
+  options?: NextPluginOptions
+): C & PromiseLike<C>
+/**
+ * Generic over the config, so it accepts what the project already has. The
+ * parameter was `Record<string, unknown>`, which an interface is not
+ * assignable to, so create-next-app's `const nextConfig: NextConfig` failed
+ * `next build`'s type check the moment it was wrapped.
+ *
+ * A function config — `(phase, { defaultConfig }) => config` — is wrapped
+ * rather than spread: spreading a function copies nothing, so the whole
+ * config was silently dropped.
+ */
+export function withContentmap(nextConfig: object = {}, options: NextPluginOptions = {}): unknown {
+  const { watch = true, logging = true, ...given } = options
+  // Next does not change directory: `next build apps/web` from the repository
+  // root runs here with the root as cwd, where there is no contentmap config.
+  const builderOptions: BuilderOptions =
+    given.root === undefined && given.config === undefined ? { ...given, root: projectDirectory() } : given
   const key = builderOptions.config ?? builderOptions.root ?? process.cwd()
 
-  const ready = shouldRun()
+  const ready = shouldRun(key)
     ? (started.get(key) ??
       (() => {
+        // Before anything is awaited: Next takes what next.config set in the
+        // environment once the module has evaluated, and passes it on.
+        process.env[MARKER] = `${process.pid}:${key}`
         const promise = run(builderOptions, { watch, logging })
         // Marked handled so a config nobody awaits cannot crash the process
         // with an unhandled rejection. Next awaits it, and sees the failure.
@@ -59,26 +98,74 @@ export function withContentmap(
       })())
     : Promise.resolve(undefined)
 
-  // Non-enumerable: `Object.keys`, spreads and JSON see an ordinary config,
-  // while Next — which awaits the config — waits for generation to finish.
-  // An enumerable `then` would make the config itself look like a promise to
-  // every other consumer.
-  return Object.defineProperty({ ...nextConfig }, 'then', {
-    enumerable: false,
-    configurable: true,
-    writable: true,
-    value(
+  if (typeof nextConfig === 'function') {
+    const config = nextConfig as (...args: unknown[]) => unknown
+    // Next calls it with (phase, { defaultConfig }) and awaits the result.
+    return async (...args: unknown[]) => {
+      await ready
+      return await config(...args)
+    }
+  }
+
+  // Enumerable, so it survives the plugins that copy a config. `@next/mdx`
+  // returns `{ ...config, webpack }` and `@next/bundle-analyzer` uses
+  // `Object.assign`; both left a non-enumerable `then` behind, so with
+  // `withMDX(withContentmap(config))` Next stopped waiting for the first
+  // build, and a build that failed no longer failed `next build`. It resolves
+  // to the object it is called on, minus itself, so what those plugins added
+  // reaches Next, and Next never sees a `then` key.
+  return {
+    ...nextConfig,
+    then(
+      this: unknown,
       onFulfilled?: (value: NextConfigLike) => unknown,
       onRejected?: (reason: unknown) => unknown
     ) {
+      const self = typeof this === 'object' && this !== null ? this : nextConfig
       return Promise.resolve(ready)
         .then(() => {
-          const { then: _then, ...clean } = { ...nextConfig } as Record<string, unknown>
-          return clean
+          const { then: _then, ...clean } = { ...self } as Record<string, unknown>
+          return clean as NextConfigLike
         })
         .then(onFulfilled, onRejected)
     }
-  }) as NextConfigLike & PromiseLike<NextConfigLike>
+  }
+}
+
+/** Next's config file names, and the name it gives a transpiled next.config.ts. */
+const CONFIG_FILE = /^next\.config\.(?:[cm]?[jt]s|compiled\.js)$/
+
+/**
+ * The directory of the next.config that called `withContentmap`, which is the
+ * project Next is building. `process.cwd()` when it cannot be told.
+ *
+ * Next never says which directory it is building, not even to a function
+ * config, so it is read off the call: the caller's frame names the file Next
+ * loaded — next.config.mjs as a file URL, next.config.ts under the name Next
+ * compiles it to, or the source itself when Node strips the types.
+ */
+function projectDirectory(): string {
+  const prepare = Error.prepareStackTrace
+  const limit = Error.stackTraceLimit
+  let frames: NodeJS.CallSite[] = []
+  try {
+    Error.prepareStackTrace = (_error, stack) => stack
+    Error.stackTraceLimit = 50
+    const holder: { stack?: unknown } = {}
+    Error.captureStackTrace(holder, withContentmap)
+    // Read inside the try: V8 formats the stack when it is first read.
+    frames = Array.isArray(holder.stack) ? (holder.stack as NodeJS.CallSite[]) : []
+  } finally {
+    Error.prepareStackTrace = prepare
+    Error.stackTraceLimit = limit
+  }
+  for (const frame of frames) {
+    const name = frame.getFileName()
+    if (!name) continue
+    const file = name.startsWith('file:') ? fileURLToPath(name) : name
+    if (CONFIG_FILE.test(basename(file))) return dirname(file)
+  }
+  return process.cwd()
 }
 
 /**
@@ -92,11 +179,20 @@ export function withContentmap(
  * parent has already exited (ppid 1) is the orphan Next leaves behind, and
  * would otherwise build a second time.
  */
-function shouldRun(): boolean {
+function shouldRun(key: string): boolean {
   const command = process.argv.slice(2).find(arg => !arg.startsWith('-'))
   if (command === 'start') return false
   const isDev = process.env['NODE_ENV'] === 'development'
   if (isDev && process.ppid === 1) return false
+  // A worker of a process that built this project already: a child process
+  // of it, or a thread in it. Only the direct parent counts, since a marker
+  // left by anything further up is not this build's.
+  const marker = process.env[MARKER]
+  if (marker === `${process.ppid}:${key}` || (!isMainThread && marker === `${process.pid}:${key}`)) {
+    // Anything this worker starts in turn is covered too.
+    process.env[MARKER] = `${process.pid}:${key}`
+    return false
+  }
   return true
 }
 
@@ -116,13 +212,16 @@ async function run(
       return
     }
     if (event.type !== 'build:end') return
-    if (event.result.errors > 0) {
-      // In dev this is the only place a failed build is reported. A
-      // production build throws below instead, with the same report.
-      if (dev) process.stderr.write(`${formatDiagnostics(event.result)}\n`)
-    } else if (logging) {
+    const { result } = event
+    // A failed production build throws below instead, with the same report.
+    if (result.errors > 0 && !dev) return
+    // Warnings too, as `contentmap build` prints them: a misspelt key that
+    // the CLI warns about was silent under `next build` and `next dev`.
+    const report = formatDiagnostics(result)
+    if (report) process.stderr.write(`${report}\n`)
+    if (result.errors === 0 && logging) {
       process.stderr.write(
-        `contentmap: ${event.result.documents} document(s) in ${Math.round(event.result.durationMs)}ms\n`
+        `contentmap: ${result.documents} document(s) in ${Math.round(result.durationMs)}ms\n`
       )
     }
   })
