@@ -454,6 +454,26 @@ export default defineConfig({ collections: { tags, posts } })`)
   })
 })
 
+describe('a document named __proto__', () => {
+  fixtureTest('is an own key of the module map, not its prototype', async ({ fixture }) => {
+    // `{ "__proto__": () => import(...) }` is a prototype setter, quoted or
+    // not, so the document vanished from the map and every lookup on it saw
+    // a function's properties instead.
+    await fixture.write('contentmap.config.ts', config(POSTS()))
+    await fixture.write('content/__proto__.md', '---\ntitle: Proto\n---\nbody')
+    await fixture.write('content/a.md', '---\ntitle: A\n---\nbody')
+
+    expect((await createBuilder({ root: fixture.dir }).build()).errors).toBe(0)
+
+    const source = await readFile(join(fixture.dir, '.contentmap/posts/index.js'), 'utf8')
+    const start = source.indexOf('const modules = ') + 'const modules = '.length
+    const literal = source.slice(start, source.indexOf('\n}\n', start) + 2)
+    const modules = new Function(`return ${literal}`)() as Record<string, unknown>
+    expect(Object.getPrototypeOf(modules)).toBe(Object.prototype)
+    expect(Object.keys(modules).sort()).toEqual(['__proto__', 'a'])
+  })
+})
+
 describe('module names cannot collide', () => {
   it('leaves an already-safe id readable', () => {
     // No digest suffix for the common case, or every filename in the output
