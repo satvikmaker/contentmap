@@ -420,9 +420,15 @@ describe('content-collections transform context', () => {
 
   it("hands cache()'s input to the function, which contentmap calls with nothing", () => {
     expect(result.config).toContain(
-      'context.cache(document.content, async (content = document.content) => content.split'
+      'context.cache(document.content, () => (async content => content.split(/\\s+/).filter(Boolean).length)(document.content))'
     )
     expect(result.config).toContain('await cache(note.author, () => shout(note.author))')
+    // Not as a default parameter: `(content = content) =>` reads itself, and
+    // the build threw "Cannot access 'content' before initialization".
+    expect(result.config).not.toContain('content = content')
+    expect(result.config).toContain(
+      'words: await cache(content, () => (async content => content.split(/\\s+/).filter(Boolean).length)(content))'
+    )
   })
 
   it('reads a rewritten transform at its own offsets', () => {

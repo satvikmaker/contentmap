@@ -461,14 +461,15 @@ function adaptContext(node: ts.Expression): Adapted {
             visit(input)
             return
           }
-          const param = literal.parameters[0]
-          if (param && !param.initializer && !param.dotDotDotToken) {
-            const parenthesised = literal.getChildren().some(c => c.kind === ts.SyntaxKind.OpenParenToken)
-            edits.push(
-              parenthesised
-                ? { start: end(param), end: end(param), text: ` = ${text(input)}` }
-                : { start: start(param), end: end(param), text: `(${text(param)} = ${text(input)})` }
-            )
+          // Called with the input, inside a function that takes none. A
+          // default parameter, `(content = content) =>`, read the parameter
+          // itself whenever it had the input's name, which is the usual way
+          // to write it: "Cannot access 'content' before initialization".
+          // Two insertions around the function, so the calls inside it are
+          // still rewritten where they are.
+          if (literal.parameters.length > 0) {
+            edits.push({ start: start(compute), end: start(compute), text: '() => (' })
+            edits.push({ start: end(compute), end: end(compute), text: `)(${text(input)})` })
             changes.add('cache')
           }
         }
