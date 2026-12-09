@@ -31,7 +31,7 @@ import {
 } from './write/emit.ts'
 import { withFdRetry } from './utils/fd.ts'
 import { mapLimit } from './utils/limit.ts'
-import { cacheKey, digest as digestOf, stableStringify } from './utils/digest.ts'
+import { cacheKey, cacheKeyOf, digest as digestOf, stableStringify } from './utils/digest.ts'
 import { TransformCache } from './cache/index.ts'
 import { RemoteStore } from './loaders/meta.ts'
 import type { StandardSchemaV1 } from '@standard-schema/spec'
@@ -921,7 +921,7 @@ export class Builder {
       if (ref.collection === self.name) {
         const all = await this.#validatedDocuments(self, config, diagnostics)
         if (ref.id === '*') {
-          if (cacheKey(...all.map(d => stableStringify(d))) !== ref.digest) return true
+          if (cacheKeyOf(all.map(d => stableStringify(d))) !== ref.digest) return true
           continue
         }
         // A reference() or resolve() into its own collection.
@@ -933,7 +933,7 @@ export class Builder {
       if (stack.includes(ref.collection)) continue
       const target = await this.#ensureBuilt(ref.collection, config, diagnostics, stack)
       if (ref.id === '*') {
-        if (cacheKey(...target.entries.map(e => e.emitKey)) !== ref.digest) return true
+        if (cacheKeyOf(target.entries.map(e => e.emitKey)) !== ref.digest) return true
         continue
       }
       const found = target.entries.find(e => e.id === ref.id)
@@ -1114,7 +1114,7 @@ export class Builder {
     diagnostics: DiagnosticBag
   ): void {
     const policy = config.onSecretPattern
-    const known = sent.length === 0 ? '' : cacheKey(...[...sent].sort())
+    const known = sent.length === 0 ? '' : cacheKeyOf([...sent].sort())
     const seen = new Set<object>()
     for (const record of records) {
       if (record === null || typeof record !== 'object') continue
@@ -1411,7 +1411,7 @@ export class Builder {
         refs.push({
           collection: collection.name,
           id: '*',
-          digest: cacheKey(...all.map(d => stableStringify(d)))
+          digest: cacheKeyOf(all.map(d => stableStringify(d)))
         })
         return all.filter(d => d._meta.id !== documentMeta.id)
       },
@@ -1426,7 +1426,7 @@ export class Builder {
         refs.push({
           collection: name,
           id: '*',
-          digest: cacheKey(...result.entries.map(e => e.emitKey))
+          digest: cacheKeyOf(result.entries.map(e => e.emitKey))
         })
         return result.entries.map(toDocument)
       },
