@@ -62,7 +62,12 @@ export function migrate(
   fileName?: string,
   options: MigrateOptions = {}
 ): MigrationResult {
-  const file = parse(source, fileName)
+  // Read as LF, written back as the file was. The translators lay out what
+  // they add by the newlines they find, and a config saved with CRLF, as on
+  // Windows, put `content: z.string()` on the wrong line and mixed endings
+  // in the output.
+  const crlf = source.includes('\r\n')
+  const file = parse(crlf ? source.replace(/\r\n/g, '\n') : source, fileName)
   const plan = TRANSLATORS[tool](file)
   const bindings = topLevelBindings(file)
   const isToolModule = (module: string): boolean => TOOL_MODULES[tool].test(module)
@@ -104,9 +109,10 @@ export function migrate(
   plan.notes.push(...normalizePlan(plan, carried.names))
   const names = new Map(originals.map((key, i) => [key, plan.collections[i]?.key ?? key]))
 
+  const config = emitConfig(plan, carried, names)
   return {
     tool,
-    config: emitConfig(plan, carried, names),
+    config: crlf ? config.replace(/\n/g, '\r\n') : config,
     collections: plan.collections.map(c => c.key),
     notes: plan.notes,
     install: [...new Set([...ALWAYS, ...(plan.install ?? [])])]

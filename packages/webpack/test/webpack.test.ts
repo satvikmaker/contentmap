@@ -126,7 +126,7 @@ describe('README', () => {
     // `const ContentmapWebpackPlugin = require('@contentmap/webpack')` gets the
     // module namespace — require() of an ES module returns it — and
     // `new` on that threw "is not a constructor".
-    const readme = readFileSync(join(import.meta.dirname, '../README.md'), 'utf8')
+    const readme = readFileSync(join(import.meta.dirname, '../README.md'), 'utf8').replace(/\r\n/g, '\n')
     const code = readme.match(/```js\n(\/\/ webpack\.config\.js\n[\s\S]*?)```/)?.[1]
     expect(code).toBeDefined()
     const namespace = await import('../src/index.ts')

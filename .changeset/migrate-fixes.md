@@ -24,3 +24,5 @@ Fixes for configs the codemod migrated or reported wrongly:
 - A content-collections transform named in the collection but declared elsewhere (`transform: withAuthor`) is reported as carried over unchanged, with the calls to change by hand. The report said its calls had been rewritten, which they had not, so the first build failed with `.find is not a function`.
 - The CLI refuses `--out` or `--report` pointing at the original config, even with `--force`, and `--out` and `--report` naming the same file. `--report velite.config.ts` replaced the original config with the notes, which then said the original was not modified.
 - `--out` and `--report` into a directory that does not exist yet create it. The write failed with ENOENT and a stack trace.
+- A config saved with Windows line endings (CRLF) is laid out as one saved with LF, and the result keeps CRLF. A field the codemod added, such as `content: z.string()`, landed on the line with the opening brace.
+- The `--config` path in the printed build command uses forward slashes on Windows too. Git Bash read `config\contentmap.config.ts` as `configcontentmap.config.ts`.

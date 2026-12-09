@@ -1,6 +1,6 @@
 import { parseArgs } from 'node:util'
 import { access, mkdir, readFile, writeFile } from 'node:fs/promises'
-import { dirname, join, relative, resolve } from 'node:path'
+import { dirname, join, relative, resolve, sep } from 'node:path'
 import { detect } from './detect.ts'
 import { renderNotes } from './emit.ts'
 import { migrate } from './index.ts'
@@ -139,10 +139,11 @@ export async function run(argv: readonly string[] = process.argv.slice(2)): Prom
     process.stdout.write(`  Remove:  npm rm ${project.remove.join(' ')}\n`)
   }
   // contentmap looks for its config beside where it runs, by its usual name.
+  // Forward slashes: every Windows shell passes them through to Node, where
+  // Git Bash reads `config\contentmap.config.ts` as `configcontentmap.config.ts`.
   const elsewhere = outPath !== resolve(root, 'contentmap.config.ts')
-  process.stdout.write(
-    `  Then:    npx contentmap build${elsewhere ? ` --config ${relative(root, outPath)}` : ''}\n`
-  )
+  const command = relative(root, outPath).split(sep).join('/')
+  process.stdout.write(`  Then:    npx contentmap build${elsewhere ? ` --config ${command}` : ''}\n`)
   // The original config is deliberately left alone, and a project that
   // type-checks its own files — `next build` does — fails on it until it goes.
   process.stdout.write(
