@@ -926,11 +926,11 @@ export class Builder {
       if (ref.collection === self.name) {
         const all = await this.#validatedDocuments(self, config, diagnostics)
         if (ref.id === '*') {
-          if (cacheKeyOf(all.map(d => stableStringify(d))) !== ref.digest) return true
+          if (collectionDigest(all) !== ref.digest) return true
           continue
         }
         // A reference() or resolve() into its own collection.
-        const own = all.find(d => d._meta.id === ref.id)
+        const own = byId(all).get(ref.id)
         if (!own || (ref.digest !== 'exists' && selfDigest(own) !== ref.digest)) return true
         continue
       }
@@ -1385,7 +1385,7 @@ export class Builder {
       // schema-validated form instead, exactly as siblings() does.
       if (collectionNameOf(ref) === collection.name) {
         const all = await this.#validatedDocuments(collection, config, diagnostics)
-        const own = all.find(d => d._meta.id === id)
+        const own = byId(all).get(id)
         if (!own) {
           throw new MissingReferenceError(
             collection.name,
@@ -1424,7 +1424,7 @@ export class Builder {
         refs.push({
           collection: collection.name,
           id: '*',
-          digest: cacheKeyOf(all.map(d => stableStringify(d)))
+          digest: collectionDigest(all)
         })
         return all.filter(d => d._meta.id !== documentMeta.id)
       },
@@ -1981,6 +1981,39 @@ function dedupeRefs(
   return [...seen.values()].sort(
     (a, b) => a.collection.localeCompare(b.collection) || a.id.localeCompare(b.id)
   )
+}
+
+const collectionDigests = new WeakMap<readonly AnyDocument[], string>()
+
+/**
+ * What `siblings()` depends on: every validated document of the collection.
+ *
+ * Remembered per list, which `#validatedDocuments` makes once per collection
+ * per build. Every document calling `siblings()` stringified and hashed the
+ * whole collection, as did every reuse check: 4,000 documents took 30 s to
+ * build, nearly all of it here.
+ */
+function collectionDigest(all: readonly AnyDocument[]): string {
+  let found = collectionDigests.get(all)
+  if (found === undefined) {
+    found = cacheKeyOf(all.map(d => stableStringify(d)))
+    collectionDigests.set(all, found)
+  }
+  return found
+}
+
+const indexes = new WeakMap<readonly AnyDocument[], Map<string, AnyDocument>>()
+
+/** The validated documents by id, for references into a document's own collection. */
+function byId(all: readonly AnyDocument[]): Map<string, AnyDocument> {
+  let found = indexes.get(all)
+  if (found === undefined) {
+    found = new Map()
+    // The first of a repeated id wins, as `find` did.
+    for (const doc of all) if (!found.has(doc._meta.id)) found.set(doc._meta.id, doc)
+    indexes.set(all, found)
+  }
+  return found
 }
 
 /** What a reference into its own collection depends on: the validated form. */

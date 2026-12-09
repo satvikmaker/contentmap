@@ -446,6 +446,54 @@ export default defineConfig({ collections: { posts } })`
     )
   })
 
+  fixtureTest('reads the collection once per build, not once per document', async ({ fixture }) => {
+    // Every siblings() call stringified and hashed the whole collection for
+    // its dependency digest, and every reuse check did it again: quadratic,
+    // so 4,000 documents took 30 s to build. The probe counts how often the
+    // build reads a sibling's fields in full.
+    const n = 150
+    await fixture.write(
+      'contentmap.config.ts',
+      `import { defineConfig, defineCollection } from ${JSON.stringify(SRC)}
+const g = globalThis as { __siblingReads?: number }
+const schema = {
+  '~standard': {
+    version: 1, vendor: 'test',
+    validate: (value: Record<string, unknown>) => ({
+      value: { ...value, probe: { get read() { g.__siblingReads = (g.__siblingReads ?? 0) + 1; return 1 } } }
+    })
+  }
+}
+const posts = defineCollection({
+  name: 'posts', directory: 'content/posts', include: '*.md', schema,
+  transform: async (doc, ctx) => ({ title: doc.title, count: (await ctx.siblings()).length })
+})
+export default defineConfig({ collections: { posts } })
+`
+    )
+    for (let i = 0; i < n; i++) {
+      await fixture.write(`content/posts/p${i}.md`, `---\ntitle: P${i}\n---\nx`)
+    }
+    const g = globalThis as { __siblingReads?: number }
+    try {
+      g.__siblingReads = 0
+      const builder = createBuilder({ root: fixture.dir })
+      const first = await builder.build()
+      expect(first.errors).toBe(0)
+      expect(await readFile(join(fixture.dir, '.contentmap/posts/p0.js'), 'utf8')).toContain(
+        `count: ${n - 1}`
+      )
+      expect(g.__siblingReads).toBeLessThan(5 * n)
+
+      // A build that reuses everything checks the digest once, too.
+      g.__siblingReads = 0
+      await builder.build()
+      expect(g.__siblingReads).toBeLessThan(5 * n)
+    } finally {
+      delete g.__siblingReads
+    }
+  })
+
   fixtureTest('rebuilds siblings when a document is added', async ({ fixture }) => {
     await fixture.write(
       'contentmap.config.ts',
