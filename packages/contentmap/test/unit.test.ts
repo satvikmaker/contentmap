@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join, win32 } from 'node:path'
+import { join, posix, win32 } from 'node:path'
 import { mapLimit } from '../src/utils/limit.ts'
 import { applySort } from '../src/builder.ts'
 import { writeFileAtomic } from '../src/utils/fd.ts'
@@ -129,6 +129,20 @@ describe('isWithin', () => {
     expect(isWithin('C:\\out', 'C:\\out\\posts\\a.js', win32)).toBe(true)
     expect(isWithin('C:\\out', 'C:\\out', win32)).toBe(true)
     expect(isWithin('C:\\out', 'C:\\content\\a.md', win32)).toBe(false)
+  })
+
+  it('treats a child folder whose name starts with two dots as inside', () => {
+    // `rel.startsWith('..')` took the folder `..drafts` for the parent's
+    // parent, so an asset or an emitted file under it counted as outside.
+    expect(isWithin('/site', '/site/..drafts/a.md', posix)).toBe(true)
+    expect(isWithin('/site', '/site/..a', posix)).toBe(true)
+    expect(isWithin('/site', '/site/...', posix)).toBe(true)
+    expect(isWithin('C:\\site', 'C:\\site\\..drafts\\a.md', win32)).toBe(true)
+    // A real climb is still outside, on both platforms.
+    expect(isWithin('/site', '/other/a.md', posix)).toBe(false)
+    expect(isWithin('/site/a', '/site', posix)).toBe(false)
+    expect(isWithin('C:\\site\\a', 'C:\\site\\b\\x.md', win32)).toBe(false)
+    expect(isWithin('C:\\site', 'D:\\site\\..drafts\\a.md', win32)).toBe(false)
   })
 })
 

@@ -31,10 +31,20 @@ export function idFromPath(relativePath: string): string {
 export function isWithin(
   parent: string,
   child: string,
-  path: Pick<PlatformPath, 'relative' | 'isAbsolute'> = { relative, isAbsolute }
+  path: Pick<PlatformPath, 'relative' | 'isAbsolute' | 'sep'> = { relative, isAbsolute, sep }
 ): boolean {
   const rel = path.relative(parent, child)
-  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel))
+  return rel === '' || (!leavesBy(rel, path.sep) && !path.isAbsolute(rel))
+}
+
+/**
+ * A relative path whose first segment is `..`, so it climbs out.
+ *
+ * The segment, not the prefix: `..drafts/a.md` is a folder named `..drafts`
+ * below the parent, and testing `startsWith('..')` put it outside.
+ */
+function leavesBy(rel: string, separator: string): boolean {
+  return rel === '..' || rel.startsWith(`..${separator}`)
 }
 
 /** Levenshtein distance, capped — powers did-you-mean hints. */
