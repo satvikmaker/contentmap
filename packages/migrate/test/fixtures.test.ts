@@ -430,10 +430,14 @@ describe('content-collections transform context', () => {
     // documents() was awaited, which shifted everything: the destructured
     // context came out as `{ page, metauments }`, a method as `function ction`.
     expect(result.config).toContain('transform: async (page, { documents, meta }) => ({')
-    expect(result.config).toContain('path: meta.path,')
     expect(result.config).toContain('transform: async function (note, context) {')
     expect(result.config).not.toContain('metauments')
     expect(result.config).not.toContain('function ction')
+  })
+
+  it("moves only the document's own `_meta`, not another document's", () => {
+    expect(result.config).toContain('path: meta.path,')
+    expect(result.config).toContain('.find(a => a._meta.path === page.author)?.name')
   })
 
   const single = (transform: string) =>
