@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { mkdir, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { cp, mkdir, writeFile } from 'node:fs/promises'
+import { join, resolve } from 'node:path'
 import { detect } from '../src/detect.ts'
 import { run } from '../src/run.ts'
 import { fixtureTest } from '../../contentmap/test/helpers.ts'
+
+const FIXTURES = resolve(import.meta.dirname, 'fixtures')
 
 const VELITE = `import { defineConfig, defineCollection, s } from 'velite'
 const posts = defineCollection({ name: 'Post', pattern: '**/*.md', schema: s.object({ title: s.string() }) })
@@ -131,6 +133,34 @@ export default makeSource({ contentDirPath: 'content', documentTypes: [Post] })
     expect(out).toContain('@contentmap/next')
     expect(out).toContain('npm rm contentlayer2 next-contentlayer2')
     expect(out).toContain('delete contentlayer.config.ts')
+  })
+
+  fixtureTest('names the original contentlayer as contentlayer, not the fork', async ({
+    fixture
+  }) => {
+    // Both packages share a translator, and the CLI printed the translator's
+    // name: "Found a contentlayer2 config" and "Migrating from contentlayer2"
+    // for a project that had never installed contentlayer2.
+    await cp(join(FIXTURES, 'contentlayer-original'), fixture.dir, { recursive: true })
+
+    const { code, out } = await cli(['--root', fixture.dir])
+
+    expect(code).toBe(0)
+    expect(out).toContain('Found a contentlayer config')
+    expect(out).not.toContain('contentlayer2')
+    const report = await fixture.read('CONTENTMAP-MIGRATION.md')
+    expect(report).toContain('# Migrating from contentlayer\n')
+  })
+
+  fixtureTest('still names contentlayer2 when that is what the config imports', async ({
+    fixture
+  }) => {
+    await fixture.write('contentlayer.config.ts', CONTENTLAYER)
+
+    const { out } = await cli(['--root', fixture.dir])
+
+    expect(out).toContain('Found a contentlayer2 config')
+    expect(await fixture.read('CONTENTMAP-MIGRATION.md')).toContain('Migrating from contentlayer2')
   })
 
   fixtureTest('never modifies the config it read', async ({ fixture }) => {

@@ -71,7 +71,7 @@ export async function run(argv: readonly string[] = process.argv.slice(2)): Prom
   // Where the config lands decides how carried relative imports are spelled.
   const result = migrate(found.source, found.tool, found.path, { outFile: outPath })
   process.stdout.write(
-    `Found a ${found.tool} config at ${relative(root, found.path)}\n` +
+    `Found a ${found.name} config at ${relative(root, found.path)}\n` +
       `Translated ${result.collections.length} collection(s): ${result.collections.join(', ')}\n\n`
   )
 
@@ -93,7 +93,7 @@ export async function run(argv: readonly string[] = process.argv.slice(2)): Prom
   await writeFile(outPath, result.config, 'utf8')
   await writeFile(
     reportPath,
-    `# Migrating from ${found.tool}\n\n` +
+    `# Migrating from ${found.name}\n\n` +
       `Generated from \`${relative(root, found.path)}\`. ` +
       'Your original config was not modified.\n\n' +
       report,
