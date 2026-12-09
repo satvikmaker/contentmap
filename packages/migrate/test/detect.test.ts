@@ -198,6 +198,21 @@ export default makeSource({ contentDirPath: 'content', documentTypes: [Post] })
     expect(await fixture.read('NOTES.md')).toContain('Migrating')
   })
 
+  fixtureTest('writes to absolute -o and --report paths as given', async ({ fixture }) => {
+    // Joined onto the root, `/abs/out.ts` became `<root>/abs/out.ts`: the files
+    // landed in a directory nobody asked for, or the write failed outright.
+    await fixture.write('project/velite.config.ts', VELITE)
+    const out = join(fixture.dir, 'elsewhere', 'contentmap.config.ts')
+    const report = join(fixture.dir, 'elsewhere', 'NOTES.md')
+    await mkdir(join(fixture.dir, 'elsewhere'), { recursive: true })
+
+    const { code } = await cli(['--root', join(fixture.dir, 'project'), '-o', out, '--report', report])
+
+    expect(code).toBe(0)
+    expect(await fixture.read('elsewhere/contentmap.config.ts')).toContain('defineCollection')
+    expect(await fixture.read('elsewhere/NOTES.md')).toContain('Migrating')
+  })
+
   fixtureTest('rejects an unknown flag rather than ignoring it', async ({ fixture }) => {
     const { code, err } = await cli(['--root', fixture.dir, '--nonsense'])
     expect(code).toBe(1)

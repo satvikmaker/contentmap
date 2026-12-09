@@ -1,6 +1,6 @@
 import { parseArgs } from 'node:util'
 import { access, readFile, writeFile } from 'node:fs/promises'
-import { join, relative } from 'node:path'
+import { join, relative, resolve } from 'node:path'
 import { detect } from './detect.ts'
 import { renderNotes } from './emit.ts'
 import { migrate } from './index.ts'
@@ -64,8 +64,9 @@ export async function run(argv: readonly string[] = process.argv.slice(2)): Prom
     return 1
   }
 
-  const outPath = join(root, values.out ?? 'contentmap.config.ts')
-  const reportPath = join(root, values.report ?? 'CONTENTMAP-MIGRATION.md')
+  // `resolve`, not `join`: an absolute --out is a path, not a name under root.
+  const outPath = resolve(root, values.out ?? 'contentmap.config.ts')
+  const reportPath = resolve(root, values.report ?? 'CONTENTMAP-MIGRATION.md')
 
   // Where the config lands decides how carried relative imports are spelled.
   const result = migrate(found.source, found.tool, found.path, { outFile: outPath })
