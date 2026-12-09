@@ -45,48 +45,78 @@ export interface UnifiedOptions {
  * the deciding factor.
  */
 export function unifiedRenderer(options: UnifiedOptions = {}): Renderer {
-  const build = async () => {
-    // `use(x)` reads a bare array as a list of pluggables, so a
-    // `[plugin, options]` tuple has to be spread into `use(plugin, options)`
-    // — handed over whole, the options object is read as an empty preset and
-    // unified refuses it.
-    const add = (processor: any, plugin: UnifiedPlugin) =>
-      Array.isArray(plugin) ? processor.use(...plugin) : processor.use(plugin)
-
-    const processor: any = unified().use(remarkParse)
-    if (options.gfm ?? true) processor.use(remarkGfm)
-    for (const plugin of options.remarkPlugins ?? []) add(processor, plugin)
-    processor.use(remarkRehype, {
-      allowDangerousHtml: options.allowDangerousHtml ?? false
-    })
-    if (options.allowDangerousHtml) {
-      // Optional peer: only the projects that actually pass raw HTML through
-      // pay for parse5.
-      const mod = (await import('rehype-raw').catch(() => {
-        throw new Error(
-          'allowDangerousHtml requires the `rehype-raw` package. Install it, or leave the option off.'
-        )
-      })) as unknown as { default: Plugin }
-      processor.use(mod.default)
-    }
-    if (options.headingIds ?? true) processor.use(rehypeSlug)
-    for (const plugin of options.rehypePlugins ?? []) add(processor, plugin)
-    processor.use(rehypeStringify, { allowDangerousHtml: options.allowDangerousHtml ?? false })
-    return processor.freeze()
-  }
-
   // Built once, lazily: assembling the processor is the expensive part, and a
   // frozen unified pipeline is safe to reuse across documents.
-  let pipeline: Promise<Awaited<ReturnType<typeof build>>> | undefined
+  let pipeline: Promise<Processor> | undefined
+  // One per options object a transform passes, so a constant reused across
+  // documents builds once.
+  const perCall = new WeakMap<object, Promise<Processor>>()
+
   return {
     name: 'unified',
-    async toHtml(input: RenderInput): Promise<string> {
-      pipeline ??= build()
-      const processor = await pipeline
-      const file = await processor.process({ value: input.body, path: input.path })
+    /**
+     * `callOptions` is what a transform passes as `ctx.markdown({ renderer })`:
+     * `unifiedRenderer()` options for this call, over the configured ones, as
+     * `ctx.mdx(options)` does for MDX.
+     */
+    async toHtml(input: RenderInput, callOptions?: unknown): Promise<string> {
+      let processor: Promise<Processor>
+      if (callOptions === undefined) {
+        pipeline ??= build(options)
+        processor = pipeline
+      } else {
+        const call = perCallOptions(callOptions)
+        processor = perCall.get(call) ?? build({ ...options, ...call })
+        perCall.set(call, processor)
+      }
+      const file = await (await processor).process({ value: input.body, path: input.path })
       return String(file)
     }
   }
+}
+
+type Processor = { process(file: { value: string; path: string }): Promise<unknown> }
+
+async function build(options: UnifiedOptions): Promise<Processor> {
+  // `use(x)` reads a bare array as a list of pluggables, so a
+  // `[plugin, options]` tuple has to be spread into `use(plugin, options)`
+  // — handed over whole, the options object is read as an empty preset and
+  // unified refuses it.
+  const add = (processor: any, plugin: UnifiedPlugin) =>
+    Array.isArray(plugin) ? processor.use(...plugin) : processor.use(plugin)
+
+  const processor: any = unified().use(remarkParse)
+  if (options.gfm ?? true) processor.use(remarkGfm)
+  for (const plugin of options.remarkPlugins ?? []) add(processor, plugin)
+  processor.use(remarkRehype, {
+    allowDangerousHtml: options.allowDangerousHtml ?? false
+  })
+  if (options.allowDangerousHtml) {
+    // Optional peer: only the projects that actually pass raw HTML through
+    // pay for parse5.
+    const mod = (await import('rehype-raw').catch(() => {
+      throw new Error(
+        'allowDangerousHtml requires the `rehype-raw` package. Install it, or leave the option off.'
+      )
+    })) as unknown as { default: Plugin }
+    processor.use(mod.default)
+  }
+  if (options.headingIds ?? true) processor.use(rehypeSlug)
+  for (const plugin of options.rehypePlugins ?? []) add(processor, plugin)
+  processor.use(rehypeStringify, { allowDangerousHtml: options.allowDangerousHtml ?? false })
+  return processor.freeze()
+}
+
+/** What `ctx.markdown({ renderer })` handed over, checked to be options at all. */
+function perCallOptions(value: unknown): UnifiedOptions & object {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    throw new TypeError(
+      `unifiedRenderer(): ctx.markdown({ renderer }) takes unifiedRenderer() options, such as { headingIds: false }; got ${
+        value === null ? 'null' : Array.isArray(value) ? 'an array' : typeof value
+      }`
+    )
+  }
+  return value as UnifiedOptions
 }
 
 export default unifiedRenderer

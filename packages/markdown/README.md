@@ -50,6 +50,8 @@ export default defineConfig({
 
 Any other marked option is set through an extension, since a marked extension can carry options too.
 
+The same options can be passed for one call, `ctx.markdown({ renderer: { breaks: true } })`, which renders that call with them over the configured ones, as `ctx.mdx()` does. An option the call gives replaces the configured one, so `extensions` given per call replace the configured list. `ctx.toc()`, `ctx.plain()` and the other helpers keep using the configured render.
+
 For remark and rehype plugins instead, use [@contentmap/unified](https://github.com/satvikmaker/contentmap/tree/main/packages/unified).
 
 ## Links

@@ -21,18 +21,26 @@ export interface MarkdownOptions {
  * audit. Reach for `@contentmap/unified` when you need the remark ecosystem.
  */
 export function markdown(options: MarkdownOptions = {}): Renderer {
-  const headingIds = options.headingIds ?? true
-  const marked = new Marked({
-    gfm: options.gfm ?? true,
-    breaks: options.breaks ?? false,
-    async: false
-  })
-  if (options.extensions) marked.use(...options.extensions)
-  if (headingIds) marked.use(headingIdExtension())
+  const configured = create(options)
+  // One instance per options object a transform passes, so a constant reused
+  // across documents builds once.
+  const perCall = new WeakMap<object, Marked>()
 
   return {
     name: 'marked',
-    toHtml(input: RenderInput): string {
+    /**
+     * `callOptions` is what a transform passes as `ctx.markdown({ renderer })`:
+     * `markdown()` options for this call, over the configured ones, as
+     * `ctx.mdx(options)` does for MDX.
+     */
+    toHtml(input: RenderInput, callOptions?: unknown): string {
+      if (callOptions === undefined) return configured.parse(input.body) as string
+      const call = perCallOptions(callOptions)
+      let marked = perCall.get(call)
+      if (!marked) {
+        marked = create({ ...options, ...call })
+        perCall.set(call, marked)
+      }
       return marked.parse(input.body) as string
     }
     // No `headings()`: core derives the table of contents from this HTML,
@@ -41,6 +49,29 @@ export function markdown(options: MarkdownOptions = {}): Renderer {
     // from marked — setext headings, headings in a blockquote, inline code —
     // and every disagreement was a TOC link to an anchor that did not exist.
   }
+}
+
+function create(options: MarkdownOptions): Marked {
+  const marked = new Marked({
+    gfm: options.gfm ?? true,
+    breaks: options.breaks ?? false,
+    async: false
+  })
+  if (options.extensions) marked.use(...options.extensions)
+  if (options.headingIds ?? true) marked.use(headingIdExtension())
+  return marked
+}
+
+/** What `ctx.markdown({ renderer })` handed over, checked to be options at all. */
+function perCallOptions(value: unknown): MarkdownOptions & object {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    throw new TypeError(
+      `markdown(): ctx.markdown({ renderer }) takes markdown() options, such as { breaks: true }; got ${
+        value === null ? 'null' : Array.isArray(value) ? 'an array' : typeof value
+      }`
+    )
+  }
+  return value as MarkdownOptions
 }
 
 function headingIdExtension(): MarkedExtension {

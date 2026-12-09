@@ -1,0 +1,59 @@
+import { describe, expect, it } from 'vitest'
+import { unifiedRenderer } from '../src/index.ts'
+import { createTransformContext } from '../../contentmap/src/render/context.ts'
+import type { DocumentMeta, Renderer } from '../../contentmap/src/types.ts'
+
+const meta: DocumentMeta = {
+  id: 'a',
+  filePath: 'a.md',
+  fileName: 'a.md',
+  directory: '.',
+  extension: '.md',
+  path: 'a',
+  slug: 'a',
+  digest: 'x'
+}
+
+const ctx = (body: string, renderer: Renderer = unifiedRenderer()) =>
+  createTransformContext({
+    meta,
+    body,
+    path: '/tmp/a.md',
+    renderer,
+    logger: { info() {}, warn() {}, debug() {} }
+  })
+
+describe('per-call options', () => {
+  // `ctx.markdown({ renderer })` hands `renderer` to `toHtml()` as its
+  // second argument, which core documents as the renderer's per-call
+  // options. unifiedRenderer() took one argument and dropped it, so the
+  // option did nothing at all.
+  it('applies them to that call, over the configured ones', async () => {
+    const c = ctx('## One\n\n~~gone~~')
+
+    const html = await c.markdown({ renderer: { headingIds: false, gfm: false } })
+    expect(html).toContain('<h2>One</h2>')
+    expect(html).not.toContain('<del>')
+    // The configured render, and everything derived from it, is unchanged.
+    expect(await c.markdown()).toContain('<h2 id="one">')
+    expect(await c.markdown()).toContain('<del>gone</del>')
+    expect(await c.toc()).toEqual([expect.objectContaining({ id: 'one' })])
+  })
+
+  it('keeps a configured option the call does not set', async () => {
+    const mark = () => (tree: { children: unknown[] }) => {
+      tree.children.push({ type: 'comment', value: 'marked' })
+    }
+    const c = ctx('## One', unifiedRenderer({ rehypePlugins: [mark] }))
+
+    const html = await c.markdown({ renderer: { headingIds: false } })
+    expect(html).toContain('<!--marked-->')
+    expect(html).toContain('<h2>One</h2>')
+  })
+
+  it('refuses something that is not options', async () => {
+    await expect(ctx('# A').markdown({ renderer: ['headingIds'] })).rejects.toThrow(
+      /takes unifiedRenderer\(\) options/
+    )
+  })
+})
