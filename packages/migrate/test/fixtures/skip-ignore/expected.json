@@ -1,6 +1,6 @@
 {
   "posts": {
-    "kept": { "title": "Kept" },
+    "kept": { "title": "Kept", "type": "Post", "body": { "raw": "", "html": "" } },
     "$missing": ["untitled"]
   }
 }
