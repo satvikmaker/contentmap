@@ -170,8 +170,8 @@ MDX is compiled with `compat: 'mdx-bundler'`, so `body.code` runs under mdx-bund
 
 Your `mdx.remarkPlugins` and `mdx.rehypePlugins` are carried across. `mdx.cwd` and `resolveCwd` are dropped: each file compiles with its own path, so relative references resolve against it. Other mdx-bundler options have no equivalent and are reported.
 
-:::caution
-Imports inside `.mdx` files are not bundled. Contentlayer bundled them with mdx-bundler; `@contentmap/mdx` compiles each file on its own. Pass those components when rendering instead.
+:::note
+Imports inside `.mdx` files keep working. Contentlayer bundled them with mdx-bundler, and the `compat: 'mdx-bundler'` the codemod sets bundles them at build time the same way. It does not bundle `.mdx`, image or CSS imports. More in [`@contentmap/mdx`](/contentmap/docs/packages/mdx/#compat-mdx-bundler). Before 1.3.0 imports were not bundled, and those components had to be passed when rendering.
 :::
 
 ## onSuccess to afterBuild

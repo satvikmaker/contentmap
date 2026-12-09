@@ -156,7 +156,7 @@ The project root is the directory holding your config, or `root` if you set one.
   Assets must live inside the project. Move the file, or set `root` in your config.
   ```
 
-- In **rendered HTML**, the reference is left untouched and a warning is logged: `a.md: ignoring "../../../shared/logo.png" — outside the project root`. In 1.2.1 only `contentmap dev` prints log messages, so under `contentmap build` you will not see it; the page will simply point at a path that does not exist.
+- In **rendered HTML**, the reference is left untouched and a warning is logged: `a.md: ignoring "../../../shared/logo.png" — outside the project root`. `contentmap build`, `contentmap dev` and the framework integrations all print it. Before 1.3.0 only `contentmap dev` printed log messages, so under `contentmap build` the page simply pointed at a path that does not exist.
 
 If your content really does share files with a sibling directory, set `root` to a directory that contains both.
 

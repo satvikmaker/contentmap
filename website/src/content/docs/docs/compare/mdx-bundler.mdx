@@ -15,22 +15,22 @@ mdx-bundler is a compiler you call once per file. contentmap is the content laye
 
 ## At a glance
 
-|                                | contentmap 1.2                                             | mdx-bundler 10                                                        |
+|                                | contentmap 1.3                                             | mdx-bundler 10                                                        |
 | ------------------------------ | ---------------------------------------------------------- | --------------------------------------------------------------------- |
 | What it does                   | collects, validates, transforms and emits every document   | compiles and bundles one MDX file per `bundleMDX()` call              |
 | Tied to                        | nothing: a CLI, plus integrations for Vite, Next.js, Nuxt, Astro and webpack | nothing; React by default, other JSX libraries through `jsxConfig` |
 | Schema                         | any [Standard Schema](https://standardschema.dev) validator | none; `bundleMDX<Frontmatter>()` is a type parameter, not a check   |
 | A document has bad frontmatter | the build fails, naming the file, line and field           | nothing happens until a page uses the value                          |
 | Frontmatter YAML               | YAML 1.2                                                   | gray-matter: YAML 1.1, through js-yaml 3                              |
-| `import` inside MDX            | not bundled; pass components through `components`          | bundled with esbuild, from `files`, from `cwd` or from `node_modules` |
+| `import` inside MDX            | bundled with esbuild from the document's folder and `node_modules`, with `compat: 'mdx-bundler'` | bundled with esbuild, from `files`, from `cwd` or from `node_modules` |
 | `{frontmatter.title}` inside MDX | not defined; pass values as props                        | exported into the MDX by `remark-mdx-frontmatter`                     |
 | Rendering                      | `getMDXComponent` and `getMDXExport` with `compat: 'mdx-bundler'`, or `run()` from `@mdx-js/mdx` | `getMDXComponent`, `getMDXExport` |
 | Minified output                | with `minify: true`; esbuild is an optional peer           | by default, through esbuild                                           |
 | Listing documents              | generated, typed queries over an index of light fields     | your own code                                                         |
 | Images                         | `ctx.image()` for frontmatter: dimensions and a thumbhash placeholder | esbuild loaders with `bundleDirectory` and `bundlePath`    |
-| Activity, as of 9 Dec 2026     | 1.2.1 released 9 Dec 2026                                  | last release March 2025; last commit May 2026                         |
+| Activity, as of 10 Dec 2026    | 1.3.0 released 10 Dec 2026                                 | last release March 2025; last commit May 2026                         |
 
-The mdx-bundler rows were read from the published 10.1.1 package and its source. The rendering and import rows were checked by compiling the same files with both on 9 December 2026.
+The mdx-bundler rows were read from the published 10.1.1 package and its source. The rendering and import rows were checked by compiling the same files with both on 9 December 2026, and the import row again with contentmap 1.3.0 on 10 December 2026, when mdx-bundler was still at 10.1.1.
 
 ## Measured
 
@@ -142,7 +142,7 @@ The same config handles Markdown, YAML, JSON and TOML collections, [images](/con
 
 ## Where mdx-bundler is the better choice
 
-- **MDX that imports code.** Bundling a file's imports, a local component, a TypeScript module or an npm package, is what mdx-bundler exists for. `@contentmap/mdx` compiles each file on its own and bundles nothing: you pass components through the `components` prop. With `compat: 'mdx-bundler'`, a file that still contains an `import` fails to build with `minify: true` and fails to render without it in 1.2.1, so every import has to go before you switch.
+- **Control over how imports are bundled.** mdx-bundler takes virtual `files`, `globals` and your own esbuild loaders and plugins. contentmap's compat mode bundles what a document imports with fixed options, resolving from the document's folder, so an image import or a custom loader has no equivalent. Before 1.3.0 it did not bundle at all, and every import had to be removed first.
 - **`{frontmatter.title}` in the body.** mdx-bundler exports the frontmatter into the MDX. contentmap compiles the body with its frontmatter already removed, so those references need rewriting as props.
 - **MDX that arrives at request time.** `bundleMDX()` compiles any string whenever you call it, from a database or another repository. contentmap builds from what it can read during the build.
 - **Images bundled with the MDX.** esbuild loaders with `bundleDirectory` and `bundlePath` copy images the MDX imports. `ctx.mdx()` does not rewrite image paths in a body; see the [MDX limits](/contentmap/docs/packages/mdx/#limits-worth-knowing).
