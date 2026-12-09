@@ -1,8 +1,10 @@
 ---
-'@contentmap/search': patch
+'@contentmap/search': minor
 ---
 
 Fixes across all three engines: Pagefind URLs and filters, an Orama index that shipped what it only meant to index, Orama's types, MiniSearch's `searchOptions`, and id collisions.
+
+Minor rather than patch: `miniSearch()` gains an `options` option, and the exported `Row` gains a `document` field.
 
 - **Pagefind `url` and `filters` get the whole document.** They were given the row projected to `fields` and `store`. So `` url: doc => `/blog/${doc._meta.path}` `` threw, and the README's `filters: ['tags']` wrote no filters unless `tags` was also indexed or stored.
   - **Behaviour change:** without `url`, a hit now links to `/<_meta.path>`, as documented. It linked to `/<collection>/<id>`.
