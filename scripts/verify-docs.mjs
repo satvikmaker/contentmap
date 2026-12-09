@@ -5,13 +5,16 @@
 // configured" from a copy-paste of our own docs. Documentation that asserts an
 // API is a test nobody runs — unless something runs it.
 import { mkdtemp, mkdir, rm, writeFile, readFile, symlink } from 'node:fs/promises'
-import { join, resolve, basename } from 'node:path'
+import { join, resolve, sep } from 'node:path'
+import { existsSync, readdirSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 
 const repo = resolve(import.meta.dirname, '..')
 
 const DOCS = [
   'README.md',
+  ...releaseNotes(),
+  ...websiteDocs(),
   'packages/markdown/README.md',
   'packages/unified/README.md',
   'packages/image/README.md',
@@ -25,6 +28,24 @@ const DOCS = [
   'packages/migrate/README.md',
   'packages/search/README.md'
 ]
+
+/** Hand-written release notes; the GitHub releases are published from these. */
+function releaseNotes() {
+  const dir = join(repo, '.github/release-notes')
+  return readdirSync(dir)
+    .filter(f => /^\d+\.\d+\.\d+.*\.md$/.test(f))
+    .map(f => `.github/release-notes/${f}`)
+}
+
+/** Every page of the documentation site. */
+function websiteDocs() {
+  const dir = join(repo, 'website/src/content/docs')
+  if (!existsSync(dir)) return []
+  return readdirSync(dir, { recursive: true })
+    .map(String)
+    .filter(f => /\.mdx?$/.test(f))
+    .map(f => `website/src/content/docs/${f.split(sep).join('/')}`)
+}
 
 /** ```ts blocks that define a contentmap config. */
 function configBlocks(markdown) {
@@ -83,7 +104,7 @@ try {
     const source = await readFile(join(repo, doc), 'utf8').catch(() => undefined)
     if (source === undefined) continue
     for (const [i, code] of configBlocks(source).entries()) {
-      const name = `${basename(resolve(repo, doc, '..'))}-${i}.ts`
+      const name = `${doc.replace(/[^A-Za-z0-9]+/g, '_')}-${i}.ts`
       await writeFile(join(root, name), code)
       n++
     }
