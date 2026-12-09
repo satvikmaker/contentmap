@@ -731,7 +731,11 @@ export class Builder {
     diagnostics: DiagnosticBag,
     stack: readonly string[]
   ): Promise<Record<string, unknown> | undefined> {
-    const assets = this.#assetContext(collection, documentMeta, file.absolutePath)
+    // A loader's document has no file: its relative assets resolve from the
+    // project root. `dirname("cms:home")` is ".", which meant the process's
+    // cwd, so the image was found only when the build ran from the project.
+    const base = file.virtual ? this.#config!.root : dirname(file.absolutePath)
+    const assets = this.#assetContext(collection, documentMeta, base)
     const ctx = createTransformContext({
       meta: documentMeta,
       // The parser's body, NOT validated[BODY_FIELD]: a schema that does not
@@ -1357,7 +1361,8 @@ export class Builder {
   #assetContext(
     collection: ResolvedCollection,
     documentMeta: DocumentMeta,
-    from: string
+    /** The directory a relative URL resolves against. */
+    base: string
   ): {
     resolveAsset: (
       url: string
@@ -1387,7 +1392,7 @@ export class Builder {
         return undefined
       }
 
-      const sourcePath = resolve(dirname(from), decoded)
+      const sourcePath = resolve(base, decoded)
       // Content must not reach outside the project. `../../../etc/x.png` would
       // otherwise copy a file the author never intended to publish into the
       // public output directory. A collection's own directory counts as inside
@@ -1461,7 +1466,7 @@ export class Builder {
                 if (!measured) return undefined
                 return {
                   src: measured.src,
-                  sourcePath: resolve(dirname(from), decodeURI(splitUrl(url).path)),
+                  sourcePath: resolve(base, decodeURI(splitUrl(url).path)),
                   ...(measured.width > 0 ? { width: measured.width, height: measured.height } : {})
                 }
               }
