@@ -49,4 +49,32 @@ const loud = defineCollection({
   transform: async (note, { cache }) => ({ ...note, shouted: await cache(note.author, shout) })
 })
 
-export default defineConfig({ collections: [authors, posts, notes, loud] })
+// The document's `_meta` moved onto the context, in a transform whose
+// destructured context also has a call rewritten. Offsets from before that
+// rewrite garbled the parameter list.
+const pages = defineCollection({
+  name: 'pages',
+  directory: 'content/notes',
+  include: '*.md',
+  schema: z.object({ author: z.string() }),
+  transform: (page, { documents }) => ({
+    ...page,
+    path: page._meta.path,
+    by: documents(authors).find(a => a.id === page.author)?.name
+  })
+})
+
+// A method that is not async, calling documents(): it has to become an async
+// function, not `function ction`.
+const counts = defineCollection({
+  name: 'counts',
+  directory: 'content/notes',
+  include: '*.md',
+  schema: z.object({ author: z.string() }),
+  transform(note, context) {
+    const all = context.documents(authors)
+    return { ...note, authors: all.length }
+  }
+})
+
+export default defineConfig({ collections: [authors, posts, notes, loud, pages, counts] })

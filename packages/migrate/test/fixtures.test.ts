@@ -425,6 +425,17 @@ describe('content-collections transform context', () => {
     expect(result.config).toContain('await cache(note.author, () => shout(note.author))')
   })
 
+  it('reads a rewritten transform at its own offsets', () => {
+    // Offsets from the transform as written were spliced into it after
+    // documents() was awaited, which shifted everything: the destructured
+    // context came out as `{ page, metauments }`, a method as `function ction`.
+    expect(result.config).toContain('transform: async (page, { documents, meta }) => ({')
+    expect(result.config).toContain('path: meta.path,')
+    expect(result.config).toContain('transform: async function (note, context) {')
+    expect(result.config).not.toContain('metauments')
+    expect(result.config).not.toContain('function ction')
+  })
+
   const single = (transform: string) =>
     migrate(
       `import { defineCollection, defineConfig } from '@content-collections/core'
