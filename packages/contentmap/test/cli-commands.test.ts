@@ -333,3 +333,58 @@ describe('--json', () => {
     else expect(err.length).toBeGreaterThan(0)
   })
 })
+
+describe('the config digest', () => {
+  const CLI = resolve(import.meta.dirname, '../dist/cli.js')
+  const DIST = pathToFileURL(resolve(import.meta.dirname, '../dist/index.js')).href
+
+  fixtureTest(
+    'recomputes ctx.cache() results after the lockfile changes',
+    async ({ fixture }) => {
+      // The config digest that keys ctx.cache() covered the config and its
+      // local imports only, so upgrading a remark plugin kept serving the
+      // HTML the old version had cached. Separate processes, as an upgrade
+      // is: the lockfile is read once per process.
+      await fixture.write(
+        'contentmap.config.ts',
+        `import { defineConfig, defineCollection } from ${JSON.stringify(DIST)}
+import { appendFileSync } from 'node:fs'
+const schema = { '~standard': { version: 1, vendor: 'test', validate: (value: unknown) => ({ value }) } }
+const posts = defineCollection({
+  name: 'posts', directory: 'content', include: '**/*.md', schema,
+  transform: async (doc: Record<string, unknown>, ctx) => ({
+    ...doc,
+    html: await ctx.cache(ctx.body, () => {
+      appendFileSync('calls.txt', 'x')
+      return ctx.body.toUpperCase()
+    })
+  })
+})
+export default defineConfig({ collections: { posts } })
+`
+      )
+      await fixture.write('content/a.md', '---\ntitle: A\n---\nbody')
+      const build = async (): Promise<number> => {
+        const code = await new Promise<number | null>((done, fail) => {
+          const child = spawn(process.execPath, [CLI, 'build'], { cwd: fixture.dir })
+          child.on('error', fail)
+          child.on('close', done)
+        })
+        expect(code).toBe(0)
+        return (await readFile(join(fixture.dir, 'calls.txt'), 'utf8')).length
+      }
+
+      // No lockfile anywhere is a project like any other.
+      expect(await build()).toBe(1)
+      expect(await build()).toBe(1)
+
+      await fixture.write('pnpm-lock.yaml', "lockfileVersion: '9.0'\n# remark 1\n")
+      expect(await build()).toBe(2)
+      expect(await build()).toBe(2)
+
+      await fixture.write('pnpm-lock.yaml', "lockfileVersion: '9.0'\n# remark 2\n")
+      expect(await build()).toBe(3)
+    },
+    60_000
+  )
+})

@@ -1,7 +1,7 @@
 import { readFile, stat } from 'node:fs/promises'
-import { dirname, isAbsolute, resolve } from 'node:path'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { cacheKey } from '../utils/digest.ts'
+import { cacheKey, digest as digestOf } from '../utils/digest.ts'
 
 /**
  * Error codes Node raises when it cannot handle a TypeScript file itself.
@@ -189,6 +189,51 @@ function unwrap(mod: unknown): unknown {
     return (mod as { default: unknown }).default
   }
   return mod
+}
+
+/** What each package manager writes, in the order they are looked for. */
+const LOCKFILES = ['pnpm-lock.yaml', 'package-lock.json', 'yarn.lock', 'bun.lock', 'bun.lockb']
+
+/** Lockfile path -> digest, read once per process. */
+const lockfiles = new Map<string, string>()
+
+/**
+ * Digest of the installed dependencies: the nearest lockfile at or above
+ * `root`, or '' when there is none.
+ *
+ * Part of the config digest, which keys `ctx.cache()`. The config's own
+ * source and local imports were all it covered, so upgrading a remark plugin
+ * or a parser served the results the old version had cached.
+ *
+ * Nearest, because a monorepo app has no lockfile of its own; every lockfile
+ * in that directory, in case two package managers have both left one. Read
+ * once per process: the plugins this process runs were loaded from what was
+ * installed when it started, and Node keeps them for its lifetime. A dev
+ * session that re-read the lockfile after an upgrade would store results of
+ * the old code under the new digest, where the next fresh build would find
+ * them. Restarting is what loads the new code, and is what changes the digest.
+ */
+export async function lockfileDigest(root: string): Promise<string> {
+  for (let dir = resolve(root); ; ) {
+    const found: string[] = []
+    for (const name of LOCKFILES) {
+      const path = join(dir, name)
+      let known = lockfiles.get(path)
+      if (known === undefined) {
+        try {
+          known = `${name}:${digestOf(await readFile(path))}`
+        } catch {
+          continue // absent, or not a file
+        }
+        lockfiles.set(path, known)
+      }
+      found.push(known)
+    }
+    if (found.length > 0) return found.join('\n')
+    const parent = dirname(dir)
+    if (parent === dir) return ''
+    dir = parent
+  }
 }
 
 async function readOrEmpty(p: string): Promise<string> {

@@ -561,7 +561,11 @@ export interface ResolvedConfig {
   configPath: string
   /** Files whose change should reload the config. */
   configDeps: readonly string[]
-  /** sha256 over the config source and its local imports. Namespaces the cache. */
+  /**
+   * sha256 over the config source, its local imports and the nearest
+   * lockfile at or above the root, so upgrading a plugin is a config change.
+   * Namespaces the cache.
+   */
   configDigest: string
   collections: Record<string, ResolvedCollection>
   output: ResolvedOutput
