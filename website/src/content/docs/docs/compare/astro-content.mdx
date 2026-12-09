@@ -1,0 +1,144 @@
+---
+title: contentmap vs Astro content collections
+description: Astro's built-in content collections against contentmap, which runs inside Astro through a loader or the Vite plugin and outside it too.
+sidebar:
+  order: 15
+  label: Astro content collections
+---
+
+import { LinkCard } from '@astrojs/starlight/components'
+import BenchmarkVs from '~/components/BenchmarkVs.astro'
+
+[Content collections](https://docs.astro.build/en/guides/content-collections/) are built into Astro. You declare each collection in `src/content.config.ts` with a loader, such as `glob()` for local files, and a Zod schema, then read it with `getCollection()`, `getEntry()` and `render()`. Every Astro site has them, so there is no separate download count; Starlight, which this website runs on, keeps its docs in one. As of 9 December 2026 Astro is actively maintained, and its latest release is 7.4.14, from 1 December 2026.
+
+For a site that is Astro and only Astro, the built-in collections are the natural default. contentmap is a content layer that works in Astro, through a loader or the Vite plugin, and outside it: it adds typed queries, any Standard Schema validator, and checks that Astro logs and builds past.
+
+## At a glance
+
+|                              | contentmap 1.2                                              | Astro 7 content collections                                                   |
+| ---------------------------- | ----------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| Tied to                      | nothing: a CLI, plus integrations for Vite, Next.js, Nuxt, Astro and webpack | Astro                                                                         |
+| Schema                       | any [Standard Schema](https://standardschema.dev) validator: zod, valibot, arktype, effect | Zod, imported from `astro/zod`                                                |
+| Invalid frontmatter          | the build fails, naming the file, line and field            | `astro build` fails                                                           |
+| Unknown frontmatter keys     | reported, with a did-you-mean hint                          | dropped without a message                                                     |
+| A reference to a missing entry | the build fails, naming the file and the id               | logged as an error; the build succeeds and `getEntry()` returns `undefined`   |
+| Output                       | ES modules in `.contentmap`: an index of light fields and one module per document | Astro's content store, read through `astro:content`                           |
+| Querying                     | typed `select`, `where`, `sortBy`, `groupBy`, `limit`       | `getCollection(name, filter)` and `getEntry()`; sorting and slicing are your code |
+| Rendering                    | opt-in: an HTML string from marked or unified, compiled MDX from `@contentmap/mdx` | `render(entry)` returns `<Content />` and headings, through Astro's Markdown and MDX pipeline |
+| Images                       | `ctx.image()` copies the file, with dimensions and a placeholder from `@contentmap/image` | the `image()` schema helper, optimised by `astro:assets`                      |
+| Remote content               | the `http()` loader, cached, with `--frozen` for reproducible builds | Astro's loader API, and live collections fetched at request time              |
+| Activity, as of 9 Dec 2026   | 1.2.1 released 9 Dec 2026                                   | astro 7.4.14 released 1 Dec 2026                                              |
+
+The Astro column was read from astro 7.4.14 and its documentation. The validation and reference rows were checked by building a minimal Astro 7.4.14 project on 9 December 2026.
+
+## Measured
+
+<BenchmarkVs tool="astro-content" reason="Astro content collections are part of Astro's own build, so there is no standalone install or build to measure." />
+
+## Where contentmap is better
+
+### A missing reference fails the build
+
+A post names its author, and the author file does not exist. Astro 7.4.14, with `author: reference('authors')` in the schema, logged this and then finished the build with exit code 0:
+
+```txt
+[ERROR] [content] Invalid content reference: entry "good" in collection "posts" (field: author) references "grace" in collection "authors", but that entry does not exist.
+```
+
+`getEntry(post.data.author)` then returned `undefined`, and the page rendered without its author. In a long CI log, that line is easy to miss.
+
+contentmap checks references in the transform, and a missing one is an error:
+
+```ts title="contentmap.config.ts"
+import { defineCollection, defineConfig } from 'contentmap'
+import { z } from 'zod'
+
+const authors = defineCollection({
+  directory: 'content/authors',
+  include: '*.yaml',
+  schema: z.object({ name: z.string() })
+})
+
+const posts = defineCollection({
+  directory: 'content/posts',
+  include: '*.md',
+  schema: z.object({ title: z.string(), author: z.string() }),
+  transform: async (post, ctx) => ({ ...post, author: await ctx.resolve(authors, post.author) })
+})
+
+export default defineConfig({ collections: { authors, posts } })
+```
+
+```txt
+✖ contentmap — 1 error, 0 warnings in 2 documents (1 ok)
+
+  Transform (1)
+  └─ good.md
+                  "grace" not found in collection "authors"
+                  1 document(s) in that collection.
+
+✖ Build failed — 1 error. Run with --on-validation-error=warn to build anyway.
+```
+
+The build exits 1, and `astro build` fails on it too, through either integration. `ctx.resolve()` also embeds the author, typed, so the page needs no second lookup. See [references](/contentmap/docs/guides/references/).
+
+### Unknown keys are reported
+
+Zod strips keys a schema does not declare, and Astro passes that on: a frontmatter line such as `drafts: true`, next to a schema with `draft`, disappears without a message, and the post you meant to hide is published. contentmap compares the keys that went into the schema with those that came out, and warns, with `Did you mean "draft"?`. Set `onUnknownField: 'fail'` to make it an error. See [unknown fields](/contentmap/docs/guides/schemas/#unknown-fields).
+
+### Queries that narrow types
+
+With Astro, a listing is an array you shape yourself:
+
+```astro title="src/pages/index.astro"
+---
+import { getCollection } from 'astro:content'
+
+const posts = (await getCollection('blog', ({ data }) => !data.draft))
+  .sort((a, b) => b.data.date.valueOf() - a.data.date.valueOf())
+  .slice(0, 10)
+---
+```
+
+With contentmap's [Vite plugin](/contentmap/docs/frameworks/astro/#the-vite-plugin), the same listing is a query, and `select()` narrows the row type to the fields you asked for:
+
+```astro title="src/pages/index.astro"
+---
+import { blog } from 'contentmap/generated'
+
+const posts = blog
+  .select('title', 'date', '_meta')
+  .where(post => !post.draft)
+  .sortBy('date', 'desc')
+  .limit(10)
+  .all()
+
+const byCategory = blog.select('title', '_meta').groupBy('category') // Map of category to rows
+---
+```
+
+Rows come from an index of light fields; bodies and rendered HTML stay in per-document modules that only `load()` imports. See [querying](/contentmap/docs/guides/querying/).
+
+### Any validator
+
+Astro's schemas are Zod. contentmap takes any [Standard Schema](https://standardschema.dev) validator: zod, valibot, arktype and effect are tested for parity. If the rest of your code validates with valibot, your content can too. See [schemas](/contentmap/docs/guides/schemas/).
+
+### The same content outside Astro
+
+A contentmap config is not Astro's. `contentmap build` writes plain ES modules, so the collections your Astro site reads can also feed a Next.js app, a Nuxt site, or a Node script that writes a feed, with the same types and the same checks. Each integration is built in CI.
+
+### Keep `getCollection()` if you prefer it
+
+You do not have to give up Astro's API to get contentmap's checks. [`contentmapLoader()`](/contentmap/docs/frameworks/astro/#the-loader) from `@contentmap/astro` puts contentmap's parsing, validation and transforms behind an ordinary Astro collection, and `getCollection()` and `getEntry()` work as before. The trade-offs, no `render()` and no rebuild in `astro dev`, are on the [Astro page](/contentmap/docs/frameworks/astro/#caveats).
+
+## Where Astro content collections are the better choice
+
+- **An Astro-only site.** Nothing extra to install for Markdown, and `render(entry)` gives you `<Content />` and the headings through Astro's own Markdown and MDX pipeline, including MDX that imports Astro components. With contentmap you render an HTML string with `set:html`, or evaluate compiled MDX yourself.
+- **Optimised images.** `image()` in a schema hands the file to `astro:assets`, whose `<Image />` can resize and convert it. contentmap copies images as they are, with dimensions and a placeholder; responsive variants are on the [roadmap](/contentmap/roadmap/).
+- **Editing in `astro dev`.** Content updates as you save. contentmap's Vite plugin rebuilds and reloads the page, and its loader does not rebuild in dev at all.
+- **Loaders and live collections.** Astro's loader API has third-party loaders for CMSs and APIs, and live collections fetch at request time. contentmap builds what it can read during the build.
+- **Tools built on collections**, such as Starlight, expect Astro's collections. This website keeps Starlight's docs collection and uses contentmap for everything else.
+
+## Moving over
+
+<LinkCard title="Migrating from Astro content collections" href="/contentmap/docs/migrate/from-astro-content/" description="Keep getCollection() with contentmapLoader, or switch to typed queries with the Vite plugin. Mapping, code and differences." />

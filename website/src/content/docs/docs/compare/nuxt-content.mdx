@@ -11,7 +11,7 @@ import BenchmarkVs from '~/components/BenchmarkVs.astro'
 
 [Nuxt Content](https://content.nuxt.com) is the Nuxt team's content module. Version 3 reads Markdown, YAML, JSON and CSV from `content/`, stores each collection in an SQL database, and gives you `queryCollection()` to query it from pages and server routes, with `<ContentRenderer>` to render Markdown that can contain Vue components. It had 1.3 million npm downloads in the month to 9 December 2026. As of that date it is actively maintained, and its latest release is 3.17.0, from 17 November 2026.
 
-The difference is what happens before a page runs. Nuxt Content stores frontmatter as it finds it and leaves the checking to you. contentmap validates every document in the build, fails it on invalid content, and hands your pages values whose types are true. It also works outside Nuxt.
+The difference is what happens before a page runs. Nuxt Content stores frontmatter as it finds it and leaves the checking to you. contentmap validates every document in the build, fails it on invalid content, and hands your pages values that match their types. It also works outside Nuxt.
 
 ## At a glance
 
@@ -58,7 +58,7 @@ export default defineContentConfig({
 
 three posts, one with `category: 5`, one with neither `date` nor `category`, and one with a misspelt `catgeory: typo` beside its `category`, all built. `nuxt generate` exited 0. The page received `category` as the string `"5"`, `date` and `category` as `null` for the second post, and `catgeory` in the third post's `meta`.
 
-contentmap, given the same files and the same schema, stops the build. For the first and third posts:
+contentmap, given the same files and a schema with the same fields, stops the build. For the first and third posts:
 
 ```txt
 ✖ contentmap — 1 error, 1 warning in 2 documents (0 ok)
@@ -123,7 +123,7 @@ The query is synchronous and typed: `posts` is an array of exactly `title`, `pat
 
 ### Any validator, and no database
 
-Nuxt Content takes zod or valibot out of the box. contentmap takes any Standard Schema validator: zod, valibot, arktype and effect are tested for parity. And there is no database to install: at build time Nuxt Content 3.17.0 uses the native `better-sqlite3` module unless you opt into Node's built-in SQLite with `experimental.sqliteConnector: 'native'`, and serverless deployments need a database service. contentmap writes files, and your pages import them.
+Nuxt Content takes zod or valibot out of the box. contentmap takes any Standard Schema validator: zod, valibot, arktype and effect are tested for parity. And there is no database to install: at build time on Node, Nuxt Content 3.17.0 uses the native `better-sqlite3` module unless you opt into Node's built-in SQLite with `experimental.sqliteConnector: 'native'`, and serverless deployments need a database service. contentmap writes files, and your pages import them.
 
 ### Not tied to Nuxt
 
