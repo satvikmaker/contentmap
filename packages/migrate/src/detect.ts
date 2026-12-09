@@ -4,6 +4,14 @@ import type { SourceTool } from './types.ts'
 
 export interface Detected {
   tool: SourceTool
+  /**
+   * The tool as the config itself names it, for messages.
+   *
+   * Usually `tool`. The original contentlayer shares contentlayer2's DSL and
+   * translator, but a project that never installed the fork should not be
+   * told it is migrating from it.
+   */
+  name: string
   /** Absolute path of the config that was found. */
   path: string
   source: string
@@ -51,7 +59,7 @@ export async function detect(root: string): Promise<Detected | undefined> {
       const path = join(root, file)
       const source = await readFile(path, 'utf8').catch(() => undefined)
       if (source === undefined) continue
-      found.push({ tool, path, source })
+      found.push({ tool, name: tool, path, source })
       break
     }
   }
@@ -59,13 +67,25 @@ export async function detect(root: string): Promise<Detected | undefined> {
 
   // Prefer one whose imports agree with its filename.
   const confirmed = found.find(f => SPECIFIERS[f.tool].test(f.source))
-  if (confirmed) return confirmed
+  if (confirmed) return named(confirmed)
 
   // Filename matched but imports did not: re-read the imports and believe them.
   for (const candidate of found) {
     for (const [tool, specifier] of Object.entries(SPECIFIERS) as [SourceTool, RegExp][]) {
-      if (specifier.test(candidate.source)) return { ...candidate, tool }
+      if (specifier.test(candidate.source)) return named({ ...candidate, tool })
     }
   }
-  return found[0]
+  return found[0] && named(found[0])
+}
+
+/** `contentlayer/source-files`, `next-contentlayer/hooks` — the original, not the fork. */
+const ORIGINAL_CONTENTLAYER = /['"](?:next-)?contentlayer(?:\/[^'"]*)?['"]/
+const FORK = /['"](?:next-)?contentlayer2(?:\/[^'"]*)?['"]/
+
+function named(found: Detected): Detected {
+  const original =
+    found.tool === 'contentlayer2' &&
+    ORIGINAL_CONTENTLAYER.test(found.source) &&
+    !FORK.test(found.source)
+  return { ...found, name: original ? 'contentlayer' : found.tool }
 }
