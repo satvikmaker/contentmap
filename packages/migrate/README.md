@@ -59,6 +59,8 @@ Two differences are reported rather than papered over. Date fields become real `
 --dry-run          Print the result, write nothing
 ```
 
+Relative `--out` and `--report` paths are resolved from `--root`. A config written anywhere but beside the original gets a `root` pointing back at the project, so its collection directories still resolve; build it with `contentmap build --config <path>`.
+
 `--dry-run` first is a good habit.
 
 ## Programmatic

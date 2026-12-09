@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { cp, mkdir, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
+import { createBuilder } from '../../contentmap/src/index.ts'
 import { detect } from '../src/detect.ts'
 import { run } from '../src/run.ts'
 import { fixtureTest } from '../../contentmap/test/helpers.ts'
@@ -241,6 +242,29 @@ export default makeSource({ contentDirPath: 'content', documentTypes: [Post] })
     expect(code).toBe(0)
     expect(await fixture.read('elsewhere/contentmap.config.ts')).toContain('defineCollection')
     expect(await fixture.read('elsewhere/NOTES.md')).toContain('Migrating')
+  })
+
+  fixtureTest('a config written into another directory still finds the content', async ({ fixture }) => {
+    // Collection directories are relative to the config file. Written to
+    // config/, the velite root `content` became config/content, and the
+    // build found no documents and passed.
+    await fixture.write('project/velite.config.ts', VELITE)
+    await fixture.write('project/content/hello.md', '---\ntitle: Hello\n---\n')
+    await mkdir(join(fixture.dir, 'project', 'config'), { recursive: true })
+
+    const { code, out } = await cli(['--root', join(fixture.dir, 'project'), '-o', 'config/contentmap.config.ts'])
+    expect(code).toBe(0)
+    expect(out).toContain('npx contentmap build --config config/contentmap.config.ts')
+    expect(await fixture.read('project/config/contentmap.config.ts')).toContain("root: '..'")
+
+    const builder = createBuilder({ root: join(fixture.dir, 'project'), config: 'config/contentmap.config.ts' })
+    try {
+      const result = await builder.build()
+      expect(result.errors).toBe(0)
+      expect(builder.documentsOf('posts')).toHaveLength(1)
+    } finally {
+      await builder.close()
+    }
   })
 
   fixtureTest('rejects an unknown flag rather than ignoring it', async ({ fixture }) => {
