@@ -388,6 +388,35 @@ export default defineConfig({ collections: { posts } })
     }
   )
 
+  fixtureTest('keeps ids that differ only in case apart', async ({ fixture }) => {
+    // `About` and `about` emitted About.js and about.js, which are one file on
+    // macOS and Windows: the build reported two documents and wrote one, and
+    // both index entries loaded whichever was written last.
+    await fixture.write(
+      'contentmap.config.ts',
+      `import { defineConfig, defineCollection, defineLoader } from ${JSON.stringify(SRC)}
+import { z } from 'zod'
+const pages = defineCollection({
+  loader: defineLoader({ name: 'cms', load: () => ({ fromCache: false, records: [
+    { id: 'About', data: { title: 'capital' }, digest: '1' },
+    { id: 'about', data: { title: 'lower' }, digest: '2' }
+  ] }) }),
+  schema: z.object({ title: z.string() })
+})
+export default defineConfig({ collections: { pages } })
+`
+    )
+    const result = await createBuilder({ root: fixture.dir }).build()
+    expect(result.errors).toBe(0)
+
+    const dir = join(fixture.dir, '.contentmap/pages')
+    const modules = (await readdir(dir)).filter(f => f !== 'index.js')
+    expect(new Set(modules.map(f => f.toLowerCase())).size).toBe(2)
+    const titles = await Promise.all(modules.map(f => readFile(join(dir, f), 'utf8')))
+    expect(titles.join('\n')).toContain('"capital"')
+    expect(titles.join('\n')).toContain('"lower"')
+  })
+
   it('is stable for the same id', () => {
     // The filename is referenced from the index, so it has to be a pure
     // function of the id and not of anything about this build.

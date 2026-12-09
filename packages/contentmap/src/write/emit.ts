@@ -178,15 +178,17 @@ export async function emitCollection({
   const indexRows: string[] = []
   const loaders: string[] = []
   const expected = new Set<string>(['index.js'])
+  const names = caseSafeModuleNames(entries.map(entry => entry.id))
 
   const work = entries.map(entry => {
-    const mod = moduleNameFor(entry.id)
+    const mod = names.get(entry.id)!
     // Belt and braces. The naming above is collision-free for every case seen
     // so far, but a residual one — a file literally named `a__b` beside a
     // directory `a/` holding `b` — would otherwise have two documents race for
     // one path and fail on a rename with an ENOENT naming a temp file. Say what
-    // actually happened instead.
-    const clash = moduleNames.get(mod)
+    // actually happened instead. Keyed without case, because that is how
+    // macOS and Windows compare the paths.
+    const clash = moduleNames.get(mod.toLowerCase())
     if (clash !== undefined && clash.id !== entry.id) {
       diagnostics.add({
         code: 'CM_MODULE_COLLISION',
@@ -201,7 +203,7 @@ export async function emitCollection({
       })
       return undefined
     }
-    moduleNames.set(mod, { id: entry.id, filePath: entry.meta.filePath })
+    moduleNames.set(mod.toLowerCase(), { id: entry.id, filePath: entry.meta.filePath })
     const file = `${mod}.js`
     const path = join(dir, file)
     // emitKey, not digest: output depends on referenced assets too.
@@ -277,6 +279,30 @@ export async function emitCollection({
   ]
   await emit(join(dir, 'index.js'), parts.join(''), stats)
   await removeOrphans(dir, present, expected, stats)
+}
+
+/**
+ * Module names for a collection, distinct on a case-insensitive filesystem.
+ *
+ * `About` and `about` are two documents and, on macOS and Windows, one file:
+ * the second write replaced the first while the build reported both. Only the
+ * names that differ in case alone are touched. Ids are taken in code-unit
+ * order, so which one keeps the readable name does not depend on the
+ * collection's `sort`; each later one gains a digest of its id, as an id
+ * that sanitising changed already does. A name that is identical, not merely
+ * equal without case, is left for the collision check to report.
+ */
+function caseSafeModuleNames(ids: readonly string[]): Map<string, string> {
+  const out = new Map<string, string>()
+  const claimed = new Map<string, string>()
+  for (const id of [...ids].sort()) {
+    let mod = moduleNameFor(id)
+    const owner = claimed.get(mod.toLowerCase())
+    if (owner !== undefined && owner !== mod) mod = `${mod}-${digest(id).slice(0, 8)}`
+    if (!claimed.has(mod.toLowerCase())) claimed.set(mod.toLowerCase(), mod)
+    out.set(id, mod)
+  }
+  return out
 }
 
 /**
