@@ -35,11 +35,20 @@ export default defineConfig({
 })
 ```
 
-`ctx.markdown()` renders the document body. Pass a string to render something else.
+`ctx.markdown()` renders the document body, with frontmatter stripped. It takes no string: it renders this document and nothing else. Relative images, and files the body links to, are copied into the output and rewritten to their public URLs (a link to another document is left alone); `ctx.markdown({ assets: false })` leaves them as written.
 
 ## Options
 
-`markdown(options)` forwards `options` to marked, so `gfm`, `breaks` and the rest behave exactly as documented upstream.
+`markdown(options)` takes these four, and nothing else reaches marked:
+
+|              |                                                                                                  |
+| ------------ | ------------------------------------------------------------------------------------------------ |
+| `gfm`        | GitHub Flavored Markdown: tables, strikethrough, autolinks. Default `true`                       |
+| `breaks`     | Turn a single newline into `<br>`. Default `false`, as in CommonMark                             |
+| `headingIds` | Give every heading an `id`, the same one `ctx.toc()` reports. Default `true`                     |
+| `extensions` | [marked extensions](https://marked.js.org/using_pro), applied in order, e.g. `@contentmap/shiki` |
+
+Any other marked option is set through an extension, since a marked extension can carry options too.
 
 For remark and rehype plugins instead, use [@contentmap/unified](https://github.com/satvikmaker/contentmap/tree/main/packages/unified).
 
