@@ -7,6 +7,8 @@
  * emit, so anything cacheable is also emittable.
  */
 
+import { setOwn } from '../utils/own.ts'
+
 type Tagged = { $: string; v: unknown }
 
 export function encode(value: unknown): unknown {
@@ -24,7 +26,7 @@ export function encode(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(encode)
 
   const out: Record<string, unknown> = {}
-  for (const [k, v] of Object.entries(value as Record<string, unknown>)) out[k] = encode(v)
+  for (const [k, v] of Object.entries(value as Record<string, unknown>)) setOwn(out, k, encode(v))
   // A plain object whose own key is `$` would be mistaken for a tag on decode.
   return '$' in out ? { $: 'object', v: out } : out
 }
@@ -58,6 +60,6 @@ export function decode(value: unknown): unknown {
   }
 
   const out: Record<string, unknown> = {}
-  for (const [k, v] of Object.entries(value as Record<string, unknown>)) out[k] = decode(v)
+  for (const [k, v] of Object.entries(value as Record<string, unknown>)) setOwn(out, k, decode(v))
   return out
 }

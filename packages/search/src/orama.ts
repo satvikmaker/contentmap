@@ -1,20 +1,36 @@
 import type { AfterBuildContext, AfterBuildHook } from 'contentmap'
-import { collect, optional, warnOnCorpus, type IndexOptions } from './core.ts'
+import {
+  collect,
+  optional,
+  record,
+  warnOnCorpus,
+  warnOnReserved,
+  type IndexOptions
+} from './core.ts'
 
 export interface OramaOptions extends IndexOptions {
   /**
-   * Orama schema types for the indexed fields. Defaults to `'string'`.
+   * Orama schema types for the indexed fields, for any the values get wrong.
    *
-   * Orama needs a declared type per field, and a field it has no type for is
-   * simply not searchable — silently. Anything in `fields` gets `'string'`
-   * unless named here.
+   * Orama needs a declared type per field and refuses a document whose value
+   * does not match it. Without an entry here, a field's type is read from
+   * its values: `'string'`, `'number'`, `'boolean'`, or an array of one of
+   * them. A date is indexed as its ISO string.
    */
   schema?: Record<string, string>
 }
 
 interface OramaModule {
-  create(options: { schema: Record<string, unknown> }): unknown
+  create(options: {
+    schema: Record<string, unknown>
+    sort: { unsortableProperties: string[] }
+    components: { documentsStore: DocumentsStore }
+  }): unknown
   insertMultiple(db: unknown, documents: readonly Record<string, unknown>[]): unknown
+  components: { documentsStore: { createDocumentsStore(): DocumentsStore } }
+}
+interface DocumentsStore {
+  store(...args: unknown[]): unknown
 }
 interface PersistenceModule {
   persist(db: unknown, format: string): Promise<string> | string
@@ -23,9 +39,11 @@ interface PersistenceModule {
 /**
  * An Orama index, written as one JSON file.
  *
- * Orama keeps whole documents and hands them back on every hit, so what is
- * inserted is what ships — the projection in `collect` is doing real work
- * here, not tidying. Restore it with:
+ * Orama keeps every document it indexes and hands it back on every hit, and
+ * it keeps a sort copy of every string besides, so left to itself it ships
+ * whatever it indexes. It is given a documents store that keeps only `store`
+ * and the ids, and told not to sort by the rest: a field only in `fields` is
+ * indexed as terms and goes no further. Restore it with:
  *
  * ```ts
  * import { restore } from '@orama/plugin-data-persistence'
@@ -35,27 +53,102 @@ interface PersistenceModule {
 export function orama(options: OramaOptions): AfterBuildHook {
   return async (ctx: AfterBuildContext) => {
     warnOnCorpus(ctx, options, 'orama')
-    const { create, insertMultiple } = await optional<OramaModule>('@orama/orama', 'orama()')
+    warnOnReserved(ctx, options, 'orama')
+    const { create, insertMultiple, components } = await optional<OramaModule>(
+      '@orama/orama',
+      'orama()'
+    )
     const { persist } = await optional<PersistenceModule>(
       '@orama/plugin-data-persistence',
       'orama()'
     )
 
     const rows = collect(ctx, options)
+    const records = rows.map(row => forOrama(record(row)))
     const declared: Record<string, unknown> = { id: 'string', collection: 'string' }
-    for (const field of [...options.fields, ...(options.store ?? [])]) {
-      declared[field] = options.schema?.[field] ?? 'string'
+    for (const field of new Set([...options.fields, ...(options.store ?? [])])) {
+      const type = options.schema?.[field] ?? typeOf(records, field)
+      if (type !== undefined) declared[field] = type
+      else if (options.fields.includes(field)) {
+        ctx.logger.warn(
+          `orama: \`${field}\` is not a string, number, boolean or a list of one, so it is not ` +
+            'searchable. Give it a type in `schema`, or index the part of it you search.'
+        )
+      }
+    }
+
+    // What a hit carries. Everything else is searchable and nothing more.
+    const kept = new Set(['id', 'collection', ...(options.store ?? [])])
+    const base = components.documentsStore.createDocumentsStore()
+    const documentsStore: DocumentsStore = {
+      ...base,
+      // Orama indexes the document it was handed and keeps what reaches the
+      // store. The document is the last argument.
+      store: (...args) => {
+        const document = args[args.length - 1] as Record<string, unknown>
+        args[args.length - 1] = Object.fromEntries(
+          Object.entries(document).filter(([key]) => kept.has(key))
+        )
+        return base.store(...args)
+      }
     }
 
     // create() is synchronous in Orama 3 and returned a promise before it;
     // awaiting covers both without pinning a major.
-    const db = await create({ schema: declared })
-    await insertMultiple(
-      db,
-      rows.map(row => ({ id: row.id, collection: row.collection, ...row.data }))
-    )
+    const db = await create({
+      schema: declared,
+      sort: { unsortableProperties: Object.keys(declared).filter(field => !kept.has(field)) },
+      components: { documentsStore }
+    })
+    await insertMultiple(db, records)
 
     await ctx.writeFile(options.out, await persist(db, 'json'))
     ctx.logger.info(`orama: indexed ${rows.length} document(s) to ${options.out}`)
   }
+}
+
+/**
+ * The Orama type of a field, read from the first document that has a value.
+ *
+ * Every field used to be declared `'string'`, so a date, a number or a tag
+ * list failed the build with a schema validation error. Undefined for a value
+ * Orama has no scalar type for, which is then stored but not indexed.
+ */
+function typeOf(records: readonly Record<string, unknown>[], field: string): string | undefined {
+  let list = false
+  for (const document of records) {
+    const value = document[field]
+    if (value === undefined || value === null) continue
+    if (!Array.isArray(value)) return scalar(value)
+    list = true
+    const first = value.find(item => item !== undefined && item !== null)
+    if (first === undefined) continue
+    const type = scalar(first)
+    return type === undefined ? undefined : `${type}[]`
+  }
+  // Nothing to go on, which only empty lists or absent values leave.
+  return list ? 'string[]' : 'string'
+}
+
+function scalar(value: unknown): string | undefined {
+  const type = typeof value
+  return type === 'string' || type === 'number' || type === 'boolean' ? type : undefined
+}
+
+/**
+ * A record as Orama will take it. It has no date type, so a date is indexed
+ * and stored as its ISO string; and it refuses `null` for every type, so a
+ * null field is left out, as an absent one is.
+ */
+function forOrama(document: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(document)) {
+    if (value === null) continue
+    out[key] = Array.isArray(value) ? value.map(iso) : iso(value)
+  }
+  return out
+}
+
+function iso(value: unknown): unknown {
+  return value instanceof Date ? value.toISOString() : value
 }

@@ -3,6 +3,8 @@ import { readFile, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { createBuilder } from '../src/builder.ts'
+import { resolveConfig } from '../src/config/resolve.ts'
+import { coveredByCollections } from '../src/watch/index.ts'
 import { fixtureTest } from './helpers.ts'
 
 const SRC = pathToFileURL(resolve(import.meta.dirname, '../src/index.ts')).href
@@ -473,6 +475,92 @@ export default defineConfig({ collections: { posts, notes } })
     }
   })
 
+  fixtureTest('reloads for an import the config gained while watching', async ({ fixture }) => {
+    // The watcher classified events against the config it started with, so a
+    // file imported only after a reload was watched, but its edits were taken
+    // for content and never reloaded the config.
+    //
+    // No zod here: a reload after a dependency edit goes through jiti, which
+    // resolves packages from the fixture, and a temp directory has none.
+    const schema = `{ '~standard': { version: 1, vendor: 'test', validate: value => ({ value }) } }`
+    await fixture.write('contentmap.config.ts', CONFIG)
+    await fixture.write('content/a.md', '---\ntitle: A\n---\nx')
+
+    const builder = createBuilder({ root: fixture.dir })
+    await builder.build()
+    const activity = record(builder)
+    await builder.watch({ debounce: 20 })
+    try {
+      await fixture.write('extra.ts', "export const label = 'first'\n")
+      await fixture.write(
+        'contentmap.config.ts',
+        `import { defineConfig, defineCollection } from ${JSON.stringify(SRC)}
+import { label } from './extra.ts'
+const posts = defineCollection({ name: 'posts', directory: 'content', include: '**/*.md', schema: ${schema}, transform: doc => ({ ...doc, label }) })
+export default defineConfig({ collections: { posts } })
+`
+      )
+      await until(async () => {
+        expect(await readFile(join(fixture.dir, '.contentmap/posts/a.js'), 'utf8')).toContain(
+          'first'
+        )
+      }, activity)
+
+      let n = 0
+      const rewrite = periodically(2_000)
+      await until(async () => {
+        await rewrite(() =>
+          writeFile(join(fixture.dir, 'extra.ts'), `export const label = 'second-${n++}'\n`)
+        )
+        expect(await readFile(join(fixture.dir, '.contentmap/posts/a.js'), 'utf8')).toContain(
+          'second-'
+        )
+      }, activity)
+    } finally {
+      await builder.close()
+    }
+  })
+
+  fixtureTest('rebuilds when an asset outside the content changes', async ({ fixture }) => {
+    // Only collection directories were watched, so an image kept beside them
+    // (`../shared/logo.txt`) could be replaced and the page kept the old
+    // fingerprint until something else happened to rebuild it.
+    await fixture.write('shared/logo.txt', 'one')
+    await fixture.write(
+      'contentmap.config.ts',
+      `import { defineConfig, defineCollection } from ${JSON.stringify(SRC)}
+import { z } from 'zod'
+const posts = defineCollection({
+  name: 'posts', directory: 'content', include: '**/*.md',
+  schema: z.object({ title: z.string() }),
+  transform: async (doc, ctx) => ({ title: doc.title, logo: await ctx.asset('../shared/logo.txt') })
+})
+export default defineConfig({ collections: { posts } })
+`
+    )
+    await fixture.write('content/a.md', '---\ntitle: A\n---\nx')
+
+    const builder = createBuilder({ root: fixture.dir })
+    const activity = record(builder)
+    try {
+      await builder.build()
+      const first = await readFile(join(fixture.dir, '.contentmap/posts/a.js'), 'utf8')
+
+      const handle = await builder.watch({ debounce: 20 })
+      expect(handle.paths.some(p => p.endsWith('logo.txt'))).toBe(true)
+
+      let n = 0
+      const touch = periodically(2_000)
+      await until(async () => {
+        await touch(() => writeFile(join(fixture.dir, 'shared/logo.txt'), `two ${n++}`))
+        const doc = await readFile(join(fixture.dir, '.contentmap/posts/a.js'), 'utf8')
+        expect(doc).not.toBe(first)
+      }, activity)
+    } finally {
+      await builder.close()
+    }
+  })
+
   fixtureTest('rebuilds when a file named by addWatchFile changes', async ({ fixture }) => {
     // The document itself never changes on disk, so nothing else would notice.
     await fixture.write('data/extra.txt', 'one')
@@ -592,5 +680,124 @@ export default defineConfig({ collections: { news } })
     const again = await builder.build()
     expect(again.errors).toBe(0)
     expect(again.documents).toBe(1)
+  })
+})
+
+describe('watch and scan agree on hidden folders', { timeout: 60_000 }, () => {
+  const collectionIn = (directory: string, include: string | string[], transform = ''): string =>
+    `import { defineConfig, defineCollection } from ${JSON.stringify(SRC)}
+import { z } from 'zod'
+const posts = defineCollection({
+  name: 'posts', directory: ${JSON.stringify(directory)}, include: ${JSON.stringify(include)},
+  schema: z.object({ title: z.string() })${transform}
+})
+export default defineConfig({ collections: { posts } })
+`
+
+  /** Edit `file` until the document's module shows the edit. */
+  const rebuildsOnEdit = async (
+    fixture: { dir: string },
+    builder: ReturnType<typeof createBuilder>,
+    file: string,
+    module: string
+  ): Promise<void> => {
+    const activity = record(builder)
+    await builder.watch({ debounce: 20 })
+    let n = 0
+    const rewrite = periodically(2_000)
+    await until(async () => {
+      await rewrite(() => writeFile(join(fixture.dir, file), `---\ntitle: Edited ${n++}\n---\nx`))
+      const doc = await readFile(join(fixture.dir, '.contentmap/posts', module), 'utf8')
+      expect(doc).toContain('Edited')
+    }, activity)
+  }
+
+  fixtureTest('rebuilds a collection whose directory is hidden', async ({ fixture }) => {
+    // The dot rule ran over the whole path below the project root, so the
+    // `.content` above the collection directory ignored every file in it:
+    // it built, and no edit ever rebuilt it.
+    await fixture.write('contentmap.config.ts', collectionIn('.content/posts', '**/*.md'))
+    await fixture.write('.content/posts/a.md', '---\ntitle: A\n---\nx')
+    const builder = createBuilder({ root: fixture.dir })
+    try {
+      expect((await builder.build()).documents).toBe(1)
+      await rebuildsOnEdit(fixture, builder, '.content/posts/a.md', 'a.js')
+    } finally {
+      await builder.close()
+    }
+  })
+
+  fixtureTest('rebuilds a file the include reaches in a hidden folder', async ({ fixture }) => {
+    // `.drafts/*.md` names the folder, so the scan reads it; the watcher
+    // skipped it as hidden.
+    await fixture.write('contentmap.config.ts', collectionIn('content', ['*.md', '.drafts/*.md']))
+    await fixture.write('content/.drafts/a.md', '---\ntitle: A\n---\nx')
+    const builder = createBuilder({ root: fixture.dir })
+    try {
+      expect((await builder.build()).documents).toBe(1)
+      await rebuildsOnEdit(fixture, builder, 'content/.drafts/a.md', '.drafts__a.js')
+    } finally {
+      await builder.close()
+    }
+  })
+
+  fixtureTest('rebuilds when an asset in a hidden folder changes', async ({ fixture }) => {
+    // The scan does not read `.images/`, so the watcher skips it; the page
+    // still depends on the image there, so it has to be watched by name.
+    await fixture.write(
+      'contentmap.config.ts',
+      collectionIn(
+        'content',
+        '**/*.md',
+        `,\n  transform: async (doc, ctx) => ({ title: doc.title, logo: await ctx.asset('./.images/logo.txt') })`
+      )
+    )
+    await fixture.write('content/.images/logo.txt', 'one')
+    await fixture.write('content/a.md', '---\ntitle: A\n---\nx')
+    const builder = createBuilder({ root: fixture.dir })
+    const activity = record(builder)
+    try {
+      await builder.build()
+      const first = await readFile(join(fixture.dir, '.contentmap/posts/a.js'), 'utf8')
+      await builder.watch({ debounce: 20 })
+      let n = 0
+      const touch = periodically(2_000)
+      await until(async () => {
+        await touch(() => writeFile(join(fixture.dir, 'content/.images/logo.txt'), `two ${n++}`))
+        const doc = await readFile(join(fixture.dir, '.contentmap/posts/a.js'), 'utf8')
+        expect(doc).not.toBe(first)
+      }, activity)
+    } finally {
+      await builder.close()
+    }
+  })
+})
+
+describe('what the collection directories cover', () => {
+  fixtureTest('follows each collection’s include into hidden folders', async ({ fixture }) => {
+    await fixture.write(
+      'contentmap.config.ts',
+      `import { defineConfig, defineCollection } from ${JSON.stringify(SRC)}
+const schema = { '~standard': { version: 1, vendor: 'test', validate: (value: unknown) => ({ value }) } }
+const posts = defineCollection({ name: 'posts', directory: '.content/posts', include: '**/*.md', schema })
+const notes = defineCollection({ name: 'notes', directory: 'notes', include: ['*.md', '.drafts/*.md'], schema })
+const docs = defineCollection({ name: 'docs', directory: 'docs', include: '.*/*.md', schema })
+export default defineConfig({ collections: { posts, notes, docs } })
+`
+    )
+    const config = await resolveConfig({ root: fixture.dir })
+    const at = (path: string): boolean => coveredByCollections(join(fixture.dir, path), config)
+
+    // Hidden above the collection directory: the scan starts below it.
+    expect(at('.content/posts/a.md')).toBe(true)
+    // Named by the include.
+    expect(at('notes/.drafts/a.md')).toBe(true)
+    expect(at('docs/.vitepress/a.md')).toBe(true)
+    // Skipped by the scan, so not covered: watched by name if a build uses it.
+    expect(at('notes/.cache/a.md')).toBe(false)
+    expect(at('.content/posts/.hidden.md')).toBe(false)
+    expect(at('.content/posts/..drafts/a.md')).toBe(false)
+    expect(at('notes/node_modules/x/a.md')).toBe(false)
+    expect(at('elsewhere/a.md')).toBe(false)
   })
 })

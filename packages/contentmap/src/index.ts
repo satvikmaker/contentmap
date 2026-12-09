@@ -1,6 +1,7 @@
 export { defineCollection, defineConfig, defineParser } from './config/define.ts'
 export { defineLoader, http, RemoteFetchError, RemoteStore } from './loaders/index.ts'
 export { findSecret, redactSecrets, screenForSecrets, SecretLeakError } from './security/secrets.ts'
+export type { ScreenOptions } from './security/secrets.ts'
 // `collectionNameOf` is exported for packages that build on `afterBuild`:
 // the hook context takes a CollectionRef, so anything wrapping it needs to
 // resolve one to a name the same way the builder does — including a
@@ -116,6 +117,7 @@ export type {
   Promisable,
   ResolvedConfig,
   ResolvedOutput,
+  SecretPatternPolicy,
   Severity,
   StoreEntry,
   UserConfig

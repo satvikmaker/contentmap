@@ -36,12 +36,22 @@ export function defineConfig<const T extends UserConfig>(config: NoExtra<T, User
  * The return type degrades to `InvalidType` when the schema produces something
  * we cannot write to disk, so the failure surfaces at the definition site with
  * a readable sentence rather than as a serializer crash mid-build.
+ *
+ * `index` and `heavy` are kept as the literal lists written, because the
+ * generated index type is computed from them. Returning the erased
+ * CollectionDefinition widened both to `string[]`, so every custom list was
+ * ignored and the index was typed as the default.
  */
-export function defineCollection<TSchema extends StandardSchemaV1, TOut = InferSchema<TSchema>>(
-  collection: CollectionDefinition<TSchema, TOut>
+export function defineCollection<
+  TSchema extends StandardSchemaV1,
+  TOut = InferSchema<TSchema>,
+  const TIndex extends readonly string[] = readonly string[],
+  const THeavy extends readonly string[] = readonly string[]
+>(
+  collection: CollectionDefinition<TSchema, TOut> & { index?: TIndex; heavy?: THeavy }
 ): HasUnserializable<TOut> extends true
   ? InvalidType<NotSerializable, TOut>
-  : CollectionDefinition<TSchema, TOut> {
+  : CollectionDefinition<TSchema, TOut> & { index?: TIndex; heavy?: THeavy } {
   return collection as never
 }
 

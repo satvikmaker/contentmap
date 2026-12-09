@@ -1,0 +1,169 @@
+import { describe, expect, it } from 'vitest'
+import { markdown } from '../src/index.ts'
+import { createTransformContext } from '../../contentmap/src/render/context.ts'
+import type { DocumentMeta, TocEntry } from '../../contentmap/src/types.ts'
+
+const meta: DocumentMeta = {
+  id: 'a',
+  filePath: 'a.md',
+  fileName: 'a.md',
+  directory: '.',
+  extension: '.md',
+  path: 'a',
+  slug: 'a',
+  digest: 'x'
+}
+
+const ctx = (body: string) =>
+  createTransformContext({
+    meta,
+    body,
+    path: '/tmp/a.md',
+    renderer: markdown(),
+    logger: { info() {}, warn() {}, debug() {} }
+  })
+
+const flat = (entries: readonly TocEntry[]): TocEntry[] =>
+  entries.flatMap(entry => [entry, ...flat(entry.children)])
+
+describe('table of contents', () => {
+  // Every TOC entry is a link to an anchor. One the HTML did not emit is a
+  // dead link, and one the HTML has but the TOC misses is a section nobody
+  // can reach from it.
+  const source = [
+    '# Title',
+    '',
+    'Setext Section',
+    '--------------',
+    '',
+    '> ## Quoted Section',
+    '',
+    '## Install `contentmap`',
+    '',
+    '## Setext Section',
+    ''
+  ].join('\n')
+
+  const anchors = (html: string) => [...html.matchAll(/<h[1-6] id="([^"]*)"/g)].map(m => m[1])
+
+  it('lists exactly the headings the HTML has, with the same ids', async () => {
+    const c = ctx(source)
+    const html = await c.markdown()
+    const toc = flat(await c.toc({ minDepth: 1, maxDepth: 6 }))
+
+    expect(toc.map(entry => entry.id)).toEqual(anchors(html))
+  })
+
+  it('includes setext and blockquote headings', async () => {
+    const toc = flat(await ctx(source).toc())
+    expect(toc.map(entry => entry.text)).toEqual(
+      expect.arrayContaining(['Setext Section', 'Quoted Section'])
+    )
+  })
+
+  it('keeps inline code in the text and the id', async () => {
+    // The scanner blanked code spans before reading the heading, so the TOC
+    // said `install` and the HTML said `install-contentmap`.
+    const entry = flat(await ctx(source).toc()).find(e => e.text.startsWith('Install'))
+    expect(entry).toEqual(
+      expect.objectContaining({ text: 'Install contentmap', id: 'install-contentmap' })
+    )
+  })
+
+  it('numbers a repeated heading the way the HTML does', async () => {
+    // The setext heading the scanner missed left the ATX one with the bare
+    // slug, which the HTML had already given to the first.
+    const ids = flat(await ctx(source).toc()).map(entry => entry.id)
+    expect(ids).toContain('setext-section')
+    expect(ids).toContain('setext-section-1')
+  })
+
+  it('never gives two headings the same id', async () => {
+    // The second `Intro` is `intro-1`, which is also what `Intro 1` slugs
+    // to. Counting repeats of the base alone gave both of them `intro-1`.
+    const c = ctx(['## Intro', '## Intro', '## Intro 1', '## Intro', ''].join('\n\n'))
+    const ids = anchors(await c.markdown())
+
+    expect(ids).toEqual(['intro', 'intro-1', 'intro-1-1', 'intro-2'])
+    expect(flat(await c.toc()).map(entry => entry.id)).toEqual(ids)
+  })
+})
+
+describe('headings written as HTML', () => {
+  // marked passes raw HTML through untouched, so `<h2>Raw</h2>` had no id.
+  // The TOC is read from the HTML, so it listed the heading with an id it
+  // made up, and the link went nowhere. The source scanner the TOC used to
+  // come from never saw such a heading, so this arrived with the switch.
+  it('get an id the TOC can link to', async () => {
+    const c = ctx(
+      [
+        '## Intro',
+        '<h2>Intro</h2>',
+        '<h3 class="lede">Fish &amp; <em>chips</em></h3>',
+        '<h2 id="kept">Own id</h2>',
+        ''
+      ].join('\n\n')
+    )
+    const html = await c.markdown()
+    const toc = flat(await c.toc())
+
+    expect(toc.map(entry => entry.id)).toEqual(['intro', 'intro-1', 'fish-chips', 'kept'])
+    for (const { id } of toc) expect(html).toContain(`id="${id}"`)
+    // Attributes the author wrote are kept.
+    expect(html).toContain('<h3 id="fish-chips" class="lede">')
+  })
+
+  it('are left alone when headingIds is off', async () => {
+    const c = createTransformContext({
+      meta,
+      body: '<h2>Raw</h2>',
+      path: '/tmp/a.md',
+      renderer: markdown({ headingIds: false }),
+      logger: { info() {}, warn() {}, debug() {} }
+    })
+    expect(await c.markdown()).toBe('<h2>Raw</h2>')
+  })
+})
+
+describe('per-call options', () => {
+  // `ctx.markdown({ renderer })` hands `renderer` to `toHtml()` as its
+  // second argument, which core documents as the renderer's per-call
+  // options. markdown() took one argument and dropped it, so the option did
+  // nothing at all.
+  const withRenderer = (body: string, renderer = markdown()) =>
+    createTransformContext({
+      meta,
+      body,
+      path: '/tmp/a.md',
+      renderer,
+      logger: { info() {}, warn() {}, debug() {} }
+    })
+
+  it('applies them to that call, over the configured ones', async () => {
+    const c = withRenderer('## One\n\nfirst line\nsecond line')
+
+    const html = await c.markdown({ renderer: { breaks: true, headingIds: false } })
+    expect(html).toContain('first line<br>')
+    expect(html).toContain('<h2>One</h2>')
+    // The configured render, and everything derived from it, is unchanged.
+    expect(await c.markdown()).not.toContain('<br>')
+    expect(await c.markdown()).toContain('<h2 id="one">')
+    expect(await c.toc()).toEqual([expect.objectContaining({ id: 'one' })])
+  })
+
+  it('keeps a configured option the call does not set', async () => {
+    const shout = { renderer: { strong: () => '<b>!</b>' } }
+    const c = withRenderer('**loud**\nnext', markdown({ extensions: [shout] }))
+
+    const html = await c.markdown({ renderer: { breaks: true } })
+    expect(html).toContain('<b>!</b>')
+    expect(html).toContain('<br>')
+  })
+
+  it('refuses something that is not options', async () => {
+    // In an async function, as a transform is: marked renders synchronously,
+    // so the error leaves ctx.markdown() as a throw, not a rejection.
+    const call = async () => withRenderer('# A').markdown({ renderer: 'breaks' })
+    await expect(call()).rejects.toThrow(/takes markdown\(\) options/)
+  })
+})

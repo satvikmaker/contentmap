@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { spawn } from 'node:child_process'
 import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -38,6 +39,21 @@ const seed = async (fixture: { write: (p: string, c: string) => Promise<string> 
 }
 
 describe('contentmap check', () => {
+  fixtureTest('--clean does not delete the output it never writes', async ({ fixture }) => {
+    // `check` writes nothing, but `--clean` still removed the output a
+    // previous build had produced, leaving a dev server with no modules.
+    await seed(fixture)
+    const path = `${fixture.dir}/contentmap.config.ts`
+    expect((await cli(['build', '--config', path])).code).toBe(0)
+
+    const { code } = await cli(['check', '--clean', '--config', path])
+
+    expect(code).toBe(0)
+    await expect(readFile(join(fixture.dir, '.contentmap/posts/a.js'), 'utf8')).resolves.toContain(
+      '"A"'
+    )
+  })
+
   fixtureTest('validates and writes absolutely nothing', async ({ fixture }) => {
     // The whole point of `check` is CI validation without artifacts. A single
     // stray file makes it unusable in a pipeline that then diffs the tree.
@@ -73,6 +89,50 @@ describe('contentmap check', () => {
   })
 })
 
+describe('the installed CLI', () => {
+  // Spawns dist/cli.js, the file `contentmap` runs, so rebuild before
+  // trusting this: Node's warning is printed by a real process, not by `run()`.
+  const CLI = resolve(import.meta.dirname, '../dist/cli.js')
+  const DIST = pathToFileURL(resolve(import.meta.dirname, '../dist/index.js')).href
+
+  fixtureTest(
+    'loads a TypeScript config without "type": "module" quietly',
+    async ({ fixture }) => {
+      // A Next.js app moving from Contentlayer has a package.json with no
+      // "type". Node then reparses the .ts config as ESM and prints a
+      // MODULE_TYPELESS_PACKAGE_JSON warning on every build, telling the
+      // user to change a setting their framework does not want changed.
+      await fixture.write('package.json', '{ "name": "app", "private": true }\n')
+      await fixture.write(
+        'contentmap.config.ts',
+        `import { defineConfig, defineCollection } from ${JSON.stringify(DIST)}
+const schema = { '~standard': { version: 1, vendor: 'test', validate: (value: unknown) => ({ value }) } }
+const posts = defineCollection({ name: 'posts', directory: 'content', include: '**/*.md', schema })
+export default defineConfig({ collections: { posts } })
+`
+      )
+      await fixture.write('content/a.md', '---\ntitle: A\n---\nbody')
+
+      const { code, stderr } = await new Promise<{ code: number | null; stderr: string }>(
+        (done, fail) => {
+          const child = spawn(process.execPath, [CLI, 'build'], { cwd: fixture.dir })
+          let stderr = ''
+          child.stderr.on('data', chunk => (stderr += String(chunk)))
+          child.on('error', fail)
+          child.on('close', code => done({ code, stderr }))
+        }
+      )
+
+      expect(stderr).not.toContain('MODULE_TYPELESS_PACKAGE_JSON')
+      expect(code).toBe(0)
+      await expect(
+        readFile(join(fixture.dir, '.contentmap/posts/a.js'), 'utf8')
+      ).resolves.toContain('"A"')
+    },
+    30_000
+  )
+})
+
 describe('contentmap clean', () => {
   fixtureTest('removes generated output', async ({ fixture }) => {
     await seed(fixture)
@@ -83,6 +143,20 @@ describe('contentmap clean', () => {
     expect(code).toBe(0)
     expect(out).toContain('removed')
     await expect(readFile(join(fixture.dir, '.contentmap/posts/a.js'), 'utf8')).rejects.toThrow()
+  })
+
+  fixtureTest('a second clean has nothing to remove', async ({ fixture }) => {
+    // The cache survives a clean and lives inside the output directory, so
+    // the directory always existed afterwards and every run said "removed".
+    await seed(fixture)
+    await cli(['build', '--config', `${fixture.dir}/contentmap.config.ts`])
+    await cli(['clean', '--config', `${fixture.dir}/contentmap.config.ts`])
+
+    const { code, out } = await cli(['clean', '--config', `${fixture.dir}/contentmap.config.ts`])
+
+    expect(code).toBe(0)
+    expect(out).toContain('nothing to clean')
+    expect(out).not.toContain('removed')
   })
 
   fixtureTest('says so when there is nothing to remove', async ({ fixture }) => {
@@ -189,6 +263,35 @@ describe('failure reporting', () => {
     expect(err).toContain('Build failed')
   })
 
+  fixtureTest('reports a credential leak as its own error, not a crash', async ({ fixture }) => {
+    // SecretLeakError was missing from the errors the CLI knows as its own,
+    // so it was mined for a stack location and printed a code frame out of
+    // contentmap's dist bundle.
+    await fixture.write(
+      'contentmap.config.ts',
+      `import { defineConfig, defineCollection, http } from ${JSON.stringify(SRC)}
+const schema = { '~standard': { version: 1, vendor: 'test', validate: (value: unknown) => ({ value }) } }
+const docs = defineCollection({
+  name: 'docs', schema,
+  loader: http({
+    url: 'https://example.invalid/docs', id: (r: { slug: string }) => r.slug,
+    headers: () => ({ 'X-Api-Key': 'plain-key-0123456789' }),
+    fetch: async () => new Response(JSON.stringify([{ slug: 'a', echo: 'plain-key-0123456789' }]), { status: 200 })
+  })
+})
+export default defineConfig({ collections: { docs } })
+`
+    )
+
+    const { code, err } = await cli(['build', '--config', `${fixture.dir}/contentmap.config.ts`])
+
+    expect(code).toBe(1)
+    expect(err).toContain('Refusing to write a credential into collection "docs", record "a"')
+    expect(err).toContain('Move the value into a header function')
+    expect(err).not.toMatch(/\|\s+\^|src\/(?:security|builder)|dist\//)
+    expect(err).not.toContain('plain-key-0123456789')
+  })
+
   fixtureTest('--silent prints nothing on success', async ({ fixture }) => {
     await seed(fixture)
 
@@ -258,4 +361,59 @@ describe('--json', () => {
     if (out.trim().length > 0) expect(() => JSON.parse(out)).not.toThrow()
     else expect(err.length).toBeGreaterThan(0)
   })
+})
+
+describe('the config digest', () => {
+  const CLI = resolve(import.meta.dirname, '../dist/cli.js')
+  const DIST = pathToFileURL(resolve(import.meta.dirname, '../dist/index.js')).href
+
+  fixtureTest(
+    'recomputes ctx.cache() results after the lockfile changes',
+    async ({ fixture }) => {
+      // The config digest that keys ctx.cache() covered the config and its
+      // local imports only, so upgrading a remark plugin kept serving the
+      // HTML the old version had cached. Separate processes, as an upgrade
+      // is: the lockfile is read once per process.
+      await fixture.write(
+        'contentmap.config.ts',
+        `import { defineConfig, defineCollection } from ${JSON.stringify(DIST)}
+import { appendFileSync } from 'node:fs'
+const schema = { '~standard': { version: 1, vendor: 'test', validate: (value: unknown) => ({ value }) } }
+const posts = defineCollection({
+  name: 'posts', directory: 'content', include: '**/*.md', schema,
+  transform: async (doc: Record<string, unknown>, ctx) => ({
+    ...doc,
+    html: await ctx.cache(ctx.body, () => {
+      appendFileSync('calls.txt', 'x')
+      return ctx.body.toUpperCase()
+    })
+  })
+})
+export default defineConfig({ collections: { posts } })
+`
+      )
+      await fixture.write('content/a.md', '---\ntitle: A\n---\nbody')
+      const build = async (): Promise<number> => {
+        const code = await new Promise<number | null>((done, fail) => {
+          const child = spawn(process.execPath, [CLI, 'build'], { cwd: fixture.dir })
+          child.on('error', fail)
+          child.on('close', done)
+        })
+        expect(code).toBe(0)
+        return (await readFile(join(fixture.dir, 'calls.txt'), 'utf8')).length
+      }
+
+      // No lockfile anywhere is a project like any other.
+      expect(await build()).toBe(1)
+      expect(await build()).toBe(1)
+
+      await fixture.write('pnpm-lock.yaml', "lockfileVersion: '9.0'\n# remark 1\n")
+      expect(await build()).toBe(2)
+      expect(await build()).toBe(2)
+
+      await fixture.write('pnpm-lock.yaml', "lockfileVersion: '9.0'\n# remark 2\n")
+      expect(await build()).toBe(3)
+    },
+    60_000
+  )
 })

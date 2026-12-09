@@ -52,6 +52,17 @@ export interface LoaderContext {
   snapshot(): LoadedRecord[] | undefined
   /** Record a successful fetch so the next build can revalidate against it. */
   save(records: readonly LoadedRecord[]): void
+  /**
+   * Declare a credential this loader uses, such as the token it sends.
+   *
+   * A record or cache entry that contains it fails the build, as one holding
+   * a secret environment variable's value does, and it is redacted from the
+   * loader's error messages. Values shorter than 8 characters are ignored.
+   * `http()` declares the credentials in its headers and URL itself. Always
+   * present when the builder calls the loader; optional so a hand-built
+   * context in a loader's own tests stays valid.
+   */
+  secret?(value: string): void
 }
 
 export interface Loader {

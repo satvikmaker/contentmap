@@ -1,15 +1,15 @@
 import { parseArgs } from 'node:util'
 import { createBuilder } from '../builder.ts'
-import { ConfigError } from '../config/resolve.ts'
+import { ConfigError, notAFormat, notOneOf, SEVERITIES } from '../config/resolve.ts'
 import { codeFrame, DiagnosticBag, renderDiagnostics } from '../diagnostics/index.ts'
 import { init } from './init.ts'
-import { cleanOutput, exists } from '../write/emit.ts'
+import { cleanOutput } from '../write/emit.ts'
 import { resolveConfig } from '../config/resolve.ts'
 import { bold, cyan, dim, green, red, yellow } from '../utils/ansi.ts'
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
-import type { BuildResult, BuilderOptions, EmitFormat, Severity } from '../types.ts'
+import type { BuildResult, BuilderOptions, Diagnostic, EmitFormat, Severity } from '../types.ts'
 
 const HELP = `
 ${bold('contentmap')} — the type-safe content layer for every framework
@@ -30,7 +30,7 @@ ${bold('Options')}
       --cache-dir <path>         Incremental cache location (default <outdir>/.cache)
       --clean                    Remove output, keeping the cache
       --concurrency <n>          Max parallel transforms
-      --format <modules|bundle|both>
+      --format <modules|bundle>
       --on-validation-error <fail|warn|skip|ignore>
       --frozen                   Fail rather than fetch remote content (CI)
       --debounce <ms>            Coalesce watch events (dev, default 50)
@@ -88,6 +88,15 @@ export async function run(argv: readonly string[] = process.argv.slice(2)): Prom
   if (concurrency instanceof Error || debounce instanceof Error) {
     const bad = concurrency instanceof Error ? concurrency : (debounce as Error)
     process.stderr.write(`${red('✖')} ${bad.message}\n`)
+    return 1
+  }
+  const badEnum =
+    (values.format === undefined ? undefined : notAFormat('--format', values.format)) ??
+    (values['on-validation-error'] === undefined
+      ? undefined
+      : notOneOf('--on-validation-error', values['on-validation-error'], SEVERITIES))
+  if (badEnum) {
+    process.stderr.write(`${red('✖')} ${badEnum.message}\n  ${dim(badEnum.hint)}\n`)
     return 1
   }
 
@@ -215,7 +224,8 @@ async function reportFatal(error: unknown, verbose: boolean): Promise<void> {
     'SerializeError',
     'MissingRendererError',
     'MissingImageProcessorError',
-    'OutsideRootError'
+    'OutsideRootError',
+    'SecretLeakError'
   ])
   const ours = err instanceof ConfigError || OURS.has(err?.name)
 
@@ -272,9 +282,32 @@ function stripScheme(path: string): string {
   return path.replace(/^file:\/\//, '').replace(/^\/{2,}/, '/')
 }
 
+/** The diagnostic report; under --silent ("errors only") without warnings or notes. */
+function printDiagnostics(
+  result: { diagnostics: readonly Diagnostic[]; scanned: number },
+  silent: boolean
+): void {
+  const shown = silent ? result.diagnostics.filter(d => d.severity === 'error') : result.diagnostics
+  if (shown.length === 0) return
+  const bag = new DiagnosticBag()
+  for (const d of shown) bag.add(d)
+  process.stderr.write(`${renderDiagnostics(bag, { total: result.scanned })}\n`)
+}
+
 async function build(options: BuilderOptions, values: Values, checkOnly = false): Promise<number> {
   const builder = createBuilder(options)
   const silent = values['silent'] === true
+
+  // What transforms and the builder log, as `dev` prints it. Only `dev`
+  // subscribed, so a warning from `ctx.logger` — or the builder's own, about
+  // an asset outside the root or a stale remote cache — never reached a
+  // `build` or a CI `check`. To stderr, so --json output stays parseable.
+  builder.on(event => {
+    if (silent || event.type !== 'log') return
+    if (event.level !== 'debug' || values['verbose'] === true) {
+      process.stderr.write(`${dim(event.message)}\n`)
+    }
+  })
 
   // Slow builds announce themselves; fast ones stay quiet. No spinner, no dep.
   const notice = setTimeout(() => {
@@ -295,16 +328,21 @@ async function build(options: BuilderOptions, values: Values, checkOnly = false)
     return result.errors > 0 ? 1 : 0
   }
 
-  if (result.diagnostics.length > 0) {
-    const bag = new DiagnosticBag()
-    for (const d of result.diagnostics) bag.add(d)
-    process.stderr.write(`${renderDiagnostics(bag, { total: result.scanned })}\n`)
-  }
+  printDiagnostics(result, silent)
 
   if (result.errors > 0) {
+    // Only a validation failure has a policy that builds anyway, so only it
+    // gets the hint. `skip` leaves the invalid documents out, as Contentlayer
+    // did; `warn` would emit documents that break their own types.
+    const invalid = result.diagnostics.some(
+      d => d.code === 'CM_VALIDATION' && d.severity === 'error'
+    )
+    const hint = invalid
+      ? ` ${dim('Run with --on-validation-error=skip to build without the invalid documents.')}`
+      : ''
     process.stderr.write(
-      `${red('✖')} ${bold('Build failed')} — ${result.errors} error${result.errors === 1 ? '' : 's'}. ` +
-        `${dim('Run with --on-validation-error=warn to build anyway.')}\n`
+      `${red('✖')} ${bold('Build failed')} — ${result.errors} error${result.errors === 1 ? '' : 's'}.` +
+        `${hint}\n`
     )
     return 1
   }
@@ -382,11 +420,7 @@ async function dev(
   })
 
   const report = (result: Awaited<ReturnType<typeof builder.build>>): void => {
-    if (result.diagnostics.length > 0) {
-      const bag = new DiagnosticBag()
-      for (const d of result.diagnostics) bag.add(d)
-      process.stderr.write(`${renderDiagnostics(bag, { total: result.scanned })}\n`)
-    }
+    printDiagnostics(result, silent)
     if (silent) return
     const ms = Math.round(result.durationMs)
     const mark = result.errors > 0 ? red('✖') : green('✔')
@@ -444,10 +478,11 @@ async function scaffold(options: BuilderOptions, values: Values): Promise<number
 
 async function clean(options: BuilderOptions): Promise<number> {
   const config = await resolveConfig(options)
-  const had = await exists(config.output.dir)
-  await cleanOutput(config)
+  // Whether anything went, not whether the directory existed: the cache
+  // usually lives inside it and survives, so it always exists afterwards.
+  const removed = await cleanOutput(config)
   process.stdout.write(
-    had ? `${green('✔')} removed ${cyan(config.output.dir)}\n` : `${dim('nothing to clean')}\n`
+    removed ? `${green('✔')} removed ${cyan(config.output.dir)}\n` : `${dim('nothing to clean')}\n`
   )
   return 0
 }

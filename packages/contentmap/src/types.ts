@@ -8,6 +8,9 @@ export type Promisable<T> = T | Promise<T>
 /** How a class of problem affects the build. */
 export type Severity = 'fail' | 'warn' | 'skip' | 'ignore'
 
+/** See `UserConfig.onSecretPattern`. */
+export type SecretPatternPolicy = 'fail' | 'warn' | 'ignore'
+
 export type DiagnosticSeverity = 'error' | 'warning' | 'info'
 
 export interface Diagnostic {
@@ -253,9 +256,20 @@ export interface TransformContext {
    * itself through `documents()` is reported as a cycle.
    */
   siblings<T = AnyDocument>(): Promise<T[]>
-  /** Embed one document. Missing ids fail the build, naming the file. */
+  /**
+   * Embed one document. Missing ids fail the build, naming the file.
+   *
+   * From another collection the document is fully transformed, as
+   * `documents()` returns it. From this document's own collection (a page
+   * naming its parent page) it is the schema-validated, pre-transform form
+   * that `siblings()` returns, for the same reason: the transformed form would
+   * make the collection depend on itself.
+   */
   resolve<C extends CollectionRef>(collection: C, id: string): Promise<DocumentOf<C>>
-  /** Embed several. Every missing id is reported, not just the first. */
+  /**
+   * Embed several. Every missing id is reported, not just the first. From
+   * this document's own collection they are pre-transform, as in `resolve()`.
+   */
   resolveMany<C extends CollectionRef>(
     collection: C,
     ids: readonly string[]
@@ -303,7 +317,7 @@ export type DocumentOf<C> =
   C extends CollectionDefinition<infer S, infer O>
     ? (unknown extends O ? InferOutput<S> : O) extends infer Data
       ? Data extends Record<string, unknown>
-        ? Data & { _meta: DocumentMeta }
+        ? Data & { _meta: Omit<DocumentMeta, 'digest'> }
         : AnyDocument
       : AnyDocument
     : AnyDocument
@@ -379,8 +393,12 @@ export interface CollectionDefinition<
   format?: EmitFormat
 }
 
-/** A document as a `sort` comparator sees it: schema output plus `_meta`. */
-export type AnyDocument = Record<string, unknown> & { _meta: DocumentMeta }
+/**
+ * A document as a `sort` comparator, a transform's `ctx.resolve()` and an
+ * `afterBuild` hook see it: schema output plus `_meta`. The build-internal
+ * `digest` is stripped before documents are handed over, so it is not offered.
+ */
+export type AnyDocument = Record<string, unknown> & { _meta: Omit<DocumentMeta, 'digest'> }
 
 /**
  * Compile-time rejection carrying a human-readable sentence.
@@ -435,6 +453,14 @@ export type HasUnserializable<T, Depth extends readonly unknown[] = []> = Depth[
                     : false
                   : false
 
+/**
+ * `modules` writes one module per document behind a lazy index; `bundle`
+ * inlines every document in the index.
+ *
+ * `both` is deprecated and will be removed in 2.0: it writes exactly what
+ * `modules` writes. Setting it builds as `modules` and prints a
+ * DeprecationWarning.
+ */
 export type EmitFormat = 'modules' | 'bundle' | 'both'
 
 export interface OutputOptions {
@@ -455,8 +481,11 @@ export interface OutputOptions {
  * `name` is optional on the way in and guaranteed on the way out, so the
  * builder never has to re-derive it and a user never has to repeat the key
  * they just wrote.
+ *
+ * `key` is where the definition sits in the user's `collections`. It is not
+ * always `name`, and the generated `.d.ts` looks the definition up by it.
  */
-export type ResolvedCollection = CollectionDefinition & { name: string }
+export type ResolvedCollection = CollectionDefinition & { name: string; key: string }
 
 /**
  * What an `afterBuild` hook receives.
@@ -512,6 +541,21 @@ export interface UserConfig {
   onValidationError?: Severity
   onUnknownField?: Severity
   /**
+   * What a remote record that merely looks like it holds a credential does
+   * to the build. Default `warn`.
+   *
+   * Records from a loader are screened before they are written to the output
+   * and the remote cache. One containing a value the build knows is secret,
+   * an environment variable whose name looks secret or a credential the
+   * loader sent (`http()` headers, `ctx.secret()`), always fails the build
+   * with a `SecretLeakError`. One that only has a credential's shape, such as
+   * API documentation that says `Authorization: Bearer YOUR_API_TOKEN`, is a
+   * `CM_SECRET_PATTERN` warning under `warn`, is not reported under `ignore`,
+   * and fails the build with a `SecretLeakError` under `fail`, which is what
+   * every shape did before 1.3.
+   */
+  onSecretPattern?: SecretPatternPolicy
+  /**
    * Run after every build that succeeds — the first, and each rebuild in
    * watch mode — with every collection's documents in hand.
    *
@@ -549,7 +593,11 @@ export interface ResolvedConfig {
   configPath: string
   /** Files whose change should reload the config. */
   configDeps: readonly string[]
-  /** sha256 over the config source and its local imports. Namespaces the cache. */
+  /**
+   * sha256 over the config source, its local imports and the nearest
+   * lockfile at or above the root, so upgrading a plugin is a config change.
+   * Namespaces the cache.
+   */
   configDigest: string
   collections: Record<string, ResolvedCollection>
   output: ResolvedOutput
@@ -562,6 +610,7 @@ export interface ResolvedConfig {
   readConcurrency: number
   onValidationError: Severity
   onUnknownField: Severity
+  onSecretPattern: SecretPatternPolicy
   afterBuild: readonly AfterBuildHook[]
 }
 

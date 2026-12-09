@@ -1,7 +1,7 @@
 import { readFile, stat } from 'node:fs/promises'
-import { dirname, isAbsolute, resolve } from 'node:path'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { cacheKey } from '../utils/digest.ts'
+import { cacheKey, digest as digestOf } from '../utils/digest.ts'
 
 /**
  * Error codes Node raises when it cannot handle a TypeScript file itself.
@@ -73,11 +73,23 @@ function isDeadModuleRunner(error: unknown): boolean {
   return typeof message === 'string' && message.includes('module runner has been closed')
 }
 
+/**
+ * Content each local dependency had when Node's ESM loader first evaluated it.
+ *
+ * Only the config's own URL carries a digest. Node caches every module it
+ * imports by URL for the life of the process, so once `schema.ts` had been
+ * evaluated, a reload after editing it re-ran the new config against the old
+ * schema: the watcher logged "config changed, reloading" and nothing changed.
+ */
+const evaluated = new Map<string, string>()
+
 export async function loadModule(path: string): Promise<LoadedModule> {
   const abs = isAbsolute(path) ? path : resolve(path)
   const source = await readFile(abs, 'utf8')
   const deps = await scanDeps(abs, source)
-  const digest = cacheKey(source, ...(await Promise.all(deps.map(readOrEmpty))))
+  const contents = await Promise.all(deps.map(readOrEmpty))
+  const digest = cacheKey(source, ...contents)
+  const depDigests = contents.map(content => cacheKey(content))
 
   // The digest, not Date.now() and not mtimeMs. Date.now() leaks a module into
   // Node's ESM registry on every reload and grows memory monotonically. mtimeMs
@@ -89,24 +101,87 @@ export async function loadModule(path: string): Promise<LoadedModule> {
   // identical content always reuses the same module.
   const url = `${pathToFileURL(abs).href}?t=${digest}`
 
-  try {
-    const mod: unknown = await import(url)
+  // A dependency Node already holds in a different version cannot be
+  // re-imported natively, so that load goes through jiti without its module
+  // cache. Unchanged dependencies, the common case, stay native.
+  const stale = deps.some((dep, i) => {
+    const seen = evaluated.get(dep)
+    return seen !== undefined && seen !== depDigests[i]
+  })
+  const native = (mod: unknown): LoadedModule => {
+    deps.forEach((dep, i) => {
+      if (!evaluated.has(dep)) evaluated.set(dep, depDigests[i]!)
+    })
     return { value: unwrap(mod), deps, digest, loader: 'native' }
-  } catch (error) {
-    // Retry outside the bundler's graph before deciding anything is wrong with
-    // the config. Only for a runner that has already shut down: any other
-    // failure is the real answer and retrying it just produces a second,
-    // more confusing error.
-    if (isDeadModuleRunner(error) && compiledImport !== undefined) {
-      const mod: unknown = await compiledImport(url)
-      return { value: unwrap(mod), deps, digest, loader: 'native' }
-    }
-    if (!isRecoverable(error)) throw error
-    const { createJiti } = await import('jiti')
-    const jiti = createJiti(import.meta.url, { tsconfigPaths: true, interopDefault: true })
-    const mod: unknown = await jiti.import(abs, {})
-    return { value: unwrap(mod), deps, digest, loader: 'jiti' }
   }
+
+  if (!stale) {
+    try {
+      return native(await withoutTypelessWarning(() => import(url)))
+    } catch (error) {
+      // Retry outside the bundler's graph before deciding anything is wrong
+      // with the config. Only for a runner that has already shut down: any
+      // other failure is the real answer and retrying it just produces a
+      // second, more confusing error.
+      if (isDeadModuleRunner(error) && compiledImport !== undefined) {
+        const load = compiledImport
+        return native(await withoutTypelessWarning(() => load(url)))
+      }
+      if (!isRecoverable(error)) throw error
+    }
+  }
+  const { createJiti } = await import('jiti')
+  // No module cache: jiti shares Node's CommonJS cache otherwise, which would
+  // serve an edited dependency stale exactly as the ESM cache does.
+  const jiti = createJiti(import.meta.url, {
+    tsconfigPaths: true,
+    interopDefault: true,
+    moduleCache: false
+  })
+  const mod: unknown = await jiti.import(abs, {})
+  return { value: unwrap(mod), deps, digest, loader: 'jiti' }
+}
+
+const TYPELESS = 'MODULE_TYPELESS_PACKAGE_JSON'
+let quieted = 0
+let emitWarning: typeof process.emitWarning | undefined
+
+/**
+ * Run a config import without Node's MODULE_TYPELESS_PACKAGE_JSON warning.
+ *
+ * With no `"type"` in the nearest package.json, as in most Next.js apps and
+ * every project migrating from Contentlayer, Node parses the `.ts` config as
+ * CommonJS, fails, reparses it as ESM and warns on every build, telling the
+ * user to change a field their framework may depend on. The reparse is the
+ * only way Node loads that file, so the warning is filtered here, by its code
+ * alone and only while a config is imported; every other warning passes
+ * through untouched. Counted, so overlapping loads restore the original once.
+ */
+async function withoutTypelessWarning<T>(load: () => Promise<T>): Promise<T> {
+  if (quieted++ === 0) {
+    const original = process.emitWarning
+    emitWarning = original
+    process.emitWarning = function (this: unknown, warning: string | Error, ...rest: unknown[]) {
+      if (warningCode(warning, rest) === TYPELESS) return
+      return (original as (...args: unknown[]) => void).call(process, warning, ...rest)
+    } as typeof process.emitWarning
+  }
+  try {
+    return await load()
+  } finally {
+    if (--quieted === 0 && emitWarning !== undefined) {
+      process.emitWarning = emitWarning
+      emitWarning = undefined
+    }
+  }
+}
+
+/** The code of a warning, from any of `emitWarning`'s call shapes. */
+function warningCode(warning: string | Error, rest: readonly unknown[]): unknown {
+  const [second, third] = rest
+  if (second && typeof second === 'object') return (second as { code?: unknown }).code
+  if (typeof third === 'string') return third
+  return (warning as { code?: unknown }).code
 }
 
 function unwrap(mod: unknown): unknown {
@@ -114,6 +189,51 @@ function unwrap(mod: unknown): unknown {
     return (mod as { default: unknown }).default
   }
   return mod
+}
+
+/** What each package manager writes, in the order they are looked for. */
+const LOCKFILES = ['pnpm-lock.yaml', 'package-lock.json', 'yarn.lock', 'bun.lock', 'bun.lockb']
+
+/** Lockfile path -> digest, read once per process. */
+const lockfiles = new Map<string, string>()
+
+/**
+ * Digest of the installed dependencies: the nearest lockfile at or above
+ * `root`, or '' when there is none.
+ *
+ * Part of the config digest, which keys `ctx.cache()`. The config's own
+ * source and local imports were all it covered, so upgrading a remark plugin
+ * or a parser served the results the old version had cached.
+ *
+ * Nearest, because a monorepo app has no lockfile of its own; every lockfile
+ * in that directory, in case two package managers have both left one. Read
+ * once per process: the plugins this process runs were loaded from what was
+ * installed when it started, and Node keeps them for its lifetime. A dev
+ * session that re-read the lockfile after an upgrade would store results of
+ * the old code under the new digest, where the next fresh build would find
+ * them. Restarting is what loads the new code, and is what changes the digest.
+ */
+export async function lockfileDigest(root: string): Promise<string> {
+  for (let dir = resolve(root); ; ) {
+    const found: string[] = []
+    for (const name of LOCKFILES) {
+      const path = join(dir, name)
+      let known = lockfiles.get(path)
+      if (known === undefined) {
+        try {
+          known = `${name}:${digestOf(await readFile(path))}`
+        } catch {
+          continue // absent, or not a file
+        }
+        lockfiles.set(path, known)
+      }
+      found.push(known)
+    }
+    if (found.length > 0) return found.join('\n')
+    const parent = dirname(dir)
+    if (parent === dir) return ''
+    dir = parent
+  }
 }
 
 async function readOrEmpty(p: string): Promise<string> {
@@ -135,15 +255,38 @@ const DYNAMIC_IMPORT_RE = /\bimport\s*\(\s*['"](\.[^'"]+)['"]\s*\)/g
 
 const EXTENSIONS = ['', '.ts', '.mts', '.js', '.mjs', '/index.ts', '/index.js']
 
+/** Files worth scanning for imports of their own; a JSON import has none. */
+const SCRIPT_RE = /\.(?:[cm]?[jt]s|[jt]sx)$/
+
 /**
- * Collect local (relative) imports one level deep, so the watcher knows which
+ * Collect local (relative) imports, transitively, so the watcher knows which
  * files should trigger a config reload. Regex rather than a real parser: this
  * is exactly what Tailwind v4 does, and it avoids an esbuild dependency whose
  * only purpose would be `metafile.inputs`.
+ *
+ * Transitively, because these files also make up the config digest that keys
+ * `ctx.cache()`. Scanning one level deep left a helper imported by the
+ * config's own imports out of it, so editing that helper kept every cached
+ * result, and the watcher never saw the edit.
  */
 async function scanDeps(entry: string, source: string): Promise<string[]> {
+  const seen = new Set<string>([entry])
+  const queue: { file: string; source: string }[] = [{ file: entry, source }]
+  for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
+    for (const dep of await directDeps(next.file, next.source)) {
+      if (seen.has(dep)) continue
+      seen.add(dep)
+      if (SCRIPT_RE.test(dep)) queue.push({ file: dep, source: await readOrEmpty(dep) })
+    }
+  }
+  seen.delete(entry)
+  return [...seen].sort()
+}
+
+/** The relative imports of one file, resolved to paths that exist. */
+async function directDeps(file: string, source: string): Promise<string[]> {
   const found = new Set<string>()
-  const base = dirname(entry)
+  const base = dirname(file)
   for (const re of [IMPORT_RE, BARE_IMPORT_RE, REQUIRE_RE, DYNAMIC_IMPORT_RE]) {
     re.lastIndex = 0
     let m: RegExpExecArray | null
@@ -168,5 +311,5 @@ async function scanDeps(entry: string, source: string): Promise<string[]> {
       }
     }
   }
-  return resolved.sort()
+  return resolved
 }

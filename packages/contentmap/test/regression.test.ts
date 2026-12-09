@@ -169,6 +169,77 @@ export default defineConfig({ collections: { site } })`)
     expect(dts).not.toContain('Query<Site')
   })
 
+  fixtureTest('types a collection by its config key when its name differs', async ({ fixture }) => {
+    await fixture.write(
+      'contentmap.config.ts',
+      config(`
+const posts = defineCollection({
+  name: 'articles', directory: 'content', include: '**/*.md',
+  schema: z.object({ title: z.string() })
+})
+export default defineConfig({ collections: { blog: posts } })`)
+    )
+    await fixture.write('content/a.md', '---\ntitle: A\n---\nbody')
+    const r = await createBuilder({ root: fixture.dir }).build()
+    expect(r.errors).toBe(0)
+
+    // The declaration looks the definition up in the config, where it lives
+    // under `blog`. Emitting the name, "articles", indexed a key that does
+    // not exist, and every type for the collection came out `never`.
+    // verify:types compiles this against the built package.
+    const dts = await readFile(join(fixture.dir, '.contentmap/index.d.ts'), 'utf8')
+    expect(dts).toContain('export type Article = InferDoc<typeof __config, "blog">')
+    expect(dts).toContain('export type ArticleIndex = InferIndex<typeof __config, "blog">')
+    // The export is still the name, matching the module that defines it.
+    expect(dts).toContain('export declare const articles: Query<Article, keyof ArticleIndex>')
+    expect(dts).not.toContain('"articles"')
+  })
+
+  fixtureTest('types the rows of a bundle collection as whole documents', async ({ fixture }) => {
+    // `bundle` writes every document whole into the index, so a row carries
+    // all of `_meta` and every field, whatever `index` and `heavy` say. The
+    // declaration typed it as a `modules` row, so reading `row._meta.fileName`
+    // or a field outside `index` stopped compiling though the value is there.
+    // The format is per collection: the global one, or the collection's own.
+    // verify:types compiles a mixed config against the built package.
+    await fixture.write(
+      'contentmap.config.ts',
+      config(`
+const files = { directory: 'content', include: '**/*.md' } as const
+const schema = z.object({ title: z.string(), tag: z.string(), content: z.string() })
+export default defineConfig({ collections: {
+  posts: defineCollection({ ...files, schema }),
+  cards: defineCollection({ ...files, schema, index: ['title'], format: 'bundle' }),
+  legacy: defineCollection({ ...files, schema, format: 'both' })
+} })`)
+    )
+    await fixture.write('content/a.md', '---\ntitle: A\ntag: news\n---\nbody A')
+    const dts = () => readFile(join(fixture.dir, '.contentmap/index.d.ts'), 'utf8')
+
+    expect((await createBuilder({ root: fixture.dir }).build()).errors).toBe(0)
+    let types = await dts()
+    expect(types).toContain('export type CardIndex = Card\n')
+    expect(types).toContain(
+      "export declare const cards: Query<Card, keyof Card, keyof Card, Card['_meta']>"
+    )
+    expect(types).toContain('export declare const posts: Query<Post, keyof PostIndex>')
+    // `both` writes what `modules` writes.
+    expect(types).toContain('export declare const legacy: Query<Legacy, keyof LegacyIndex>')
+    // The rows really are whole documents, which is what the type now says.
+    const cards = await readFile(join(fixture.dir, '.contentmap/cards/index.js'), 'utf8')
+    expect(cards).toContain('tag: "news"')
+    expect(cards).toContain('fileName: "a.md"')
+
+    // A global `bundle` (here from --format) reaches every collection that
+    // does not set its own format.
+    expect((await createBuilder({ root: fixture.dir, format: 'bundle' }).build()).errors).toBe(0)
+    types = await dts()
+    expect(types).toContain(
+      "export declare const posts: Query<Post, keyof Post, keyof Post, Post['_meta']>"
+    )
+    expect(types).toContain('export declare const legacy: Query<Legacy, keyof LegacyIndex>')
+  })
+
   fixtureTest('a single collection matching several files is an error', async ({ fixture }) => {
     await fixture.write(
       'contentmap.config.ts',
@@ -334,6 +405,297 @@ export default defineConfig({ collections: { posts }, renderer: markdown() })`)
   )
 })
 
+describe('ctx.emitFile()', () => {
+  fixtureTest('refuses a name that escapes the output directory', async ({ fixture }) => {
+    // The name was joined onto `<out>/files` unchecked, so `../../../x` wrote
+    // wherever it pointed: outside the output, outside the project.
+    await fixture.write(
+      'contentmap.config.ts',
+      config(`
+const posts = defineCollection({
+  name: 'posts', directory: 'content', include: '**/*.md',
+  schema: z.object({ title: z.string() }),
+  transform: async (doc, ctx) => ({ ...doc, file: await ctx.emitFile('../../escaped.txt', 'x') })
+})
+export default defineConfig({ collections: { posts } })`)
+    )
+    await fixture.write('content/a.md', '---\ntitle: A\n---\nbody')
+
+    const result = await createBuilder({ root: fixture.dir }).build()
+
+    expect(result.errors).toBe(1)
+    const d = result.diagnostics.find(x => x.code === 'CM_TRANSFORM')
+    expect(d?.file).toBe('a.md')
+    expect(d?.message).toMatch(/outside the output directory/)
+    await expect(stat(join(fixture.dir, 'escaped.txt'))).rejects.toThrow()
+  })
+
+  fixtureTest('still writes nested names inside it', async ({ fixture }) => {
+    await fixture.write(
+      'contentmap.config.ts',
+      config(`
+const posts = defineCollection({
+  name: 'posts', directory: 'content', include: '**/*.md',
+  schema: z.object({ title: z.string() }),
+  transform: async (doc, ctx) => ({ ...doc, file: await ctx.emitFile('og/a.txt', 'x') })
+})
+export default defineConfig({ collections: { posts } })`)
+    )
+    await fixture.write('content/a.md', '---\ntitle: A\n---\nbody')
+
+    expect((await createBuilder({ root: fixture.dir }).build()).errors).toBe(0)
+    await expect(readFile(join(fixture.dir, '.contentmap/files/og/a.txt'), 'utf8')).resolves.toBe(
+      'x'
+    )
+  })
+})
+
+describe('clean runs once per builder', () => {
+  fixtureTest('a rebuild keeps files emitted by unchanged documents', async ({ fixture }) => {
+    // `output.clean` ran before every build. A watch rebuild then reused the
+    // unchanged documents, whose transforms never ran again to re-emit their
+    // files, so every `ctx.emitFile()` output but the edited one vanished.
+    await fixture.write(
+      'contentmap.config.ts',
+      config(`
+const posts = defineCollection({
+  name: 'posts', directory: 'content', include: '**/*.md',
+  schema: z.object({ title: z.string() }),
+  transform: async (doc, ctx) => ({ ...doc, file: await ctx.emitFile(doc.title + '.txt', doc.title) })
+})
+export default defineConfig({ collections: { posts }, output: { clean: true } })`)
+    )
+    await fixture.write('content/a.md', '---\ntitle: A\n---\nbody')
+    await fixture.write('content/b.md', '---\ntitle: B\n---\nbody')
+    const builder = createBuilder({ root: fixture.dir })
+    await builder.build()
+
+    await fixture.write('content/b.md', '---\ntitle: B\n---\nedited')
+    const second = await builder.build()
+
+    expect(second.cacheHits).toBe(1)
+    await expect(readFile(join(fixture.dir, '.contentmap/files/A.txt'), 'utf8')).resolves.toBe('A')
+  })
+})
+
+describe('large corpora', () => {
+  fixtureTest(
+    'a data file with 200k records builds',
+    async ({ fixture }) => {
+      // The fresh documents were appended with `entries.push(...fresh)`, one
+      // argument each, which overflows the stack past ~125k documents.
+      await fixture.write(
+        'contentmap.config.ts',
+        config(`
+const rows = defineCollection({
+  name: 'rows', directory: 'data', include: '*.json', format: 'bundle',
+  schema: { '~standard': { version: 1, vendor: 'test', validate: value => ({ value }) } }
+})
+export default defineConfig({ collections: { rows } })`)
+      )
+      await fixture.write(
+        'data/rows.json',
+        JSON.stringify(Array.from({ length: 200_000 }, (_, n) => ({ n })))
+      )
+
+      const result = await createBuilder({ root: fixture.dir }).build()
+
+      expect(result.diagnostics).toEqual([])
+      expect(result.documents).toBe(200_000)
+    },
+    60_000
+  )
+
+  fixtureTest(
+    'ctx.documents() of a 200k-document collection works, and again incrementally',
+    async ({ fixture }) => {
+      // The dependency digest of documents() was `cacheKey(...emitKeys)`, one
+      // argument per document, so past ~125k the transform asking for them
+      // failed with "Maximum call stack size exceeded".
+      await fixture.write(
+        'contentmap.config.ts',
+        config(`
+const schema = { '~standard': { version: 1, vendor: 'test', validate: value => ({ value }) } }
+const rows = defineCollection({ name: 'rows', directory: 'data', include: '*.json', format: 'bundle', schema })
+const summary = defineCollection({
+  name: 'summary', directory: 'one', include: '*.json', schema,
+  transform: async (doc, ctx) => ({ ...doc, count: (await ctx.documents('rows')).length })
+})
+export default defineConfig({ collections: { rows, summary } })`)
+      )
+      await fixture.write(
+        'data/rows.json',
+        JSON.stringify(Array.from({ length: 200_000 }, (_, n) => ({ n })))
+      )
+      await fixture.write('one/a.json', '{ "title": "all" }')
+
+      const builder = createBuilder({ root: fixture.dir })
+      const first = await builder.build()
+      expect(first.diagnostics).toEqual([])
+      expect(await readFile(join(fixture.dir, '.contentmap/summary/a.js'), 'utf8')).toContain(
+        'count: 200000'
+      )
+      // The reuse check digests the same list.
+      const second = await builder.build()
+      expect(second.diagnostics).toEqual([])
+    },
+    120_000
+  )
+})
+
+describe('field suggestions', () => {
+  const SCHEMA = `
+const posts = defineCollection({
+  name: 'posts', directory: 'content', include: '**/*.md',
+  schema: z.object({ title: z.string(), category: z.string().optional() })
+})
+export default defineConfig({ collections: { posts } })`
+
+  fixtureTest('point an unknown key at an optional field it misspells', async ({ fixture }) => {
+    // Suggestions came from the validated output, which holds only the fields
+    // the file had. An optional field the file misspelt was absent from it,
+    // so `catgeory` got no suggestion at all.
+    await fixture.write('contentmap.config.ts', config(SCHEMA))
+    await fixture.write('content/a.md', '---\ntitle: A\ncatgeory: x\n---\nbody')
+
+    const result = await createBuilder({ root: fixture.dir }).build()
+
+    const d = result.diagnostics.find(x => x.code === 'CM_UNKNOWN_FIELD')
+    expect(d?.field).toBe('catgeory')
+    expect(d?.hint).toBe('Did you mean "category"?')
+  })
+
+  fixtureTest('name the schema field, not the typo, for a missing one', async ({ fixture }) => {
+    // A required `title` missing beside a `tilte` in the file asked "Did you
+    // mean "tilte"?", recommending the typo over the field the schema wants.
+    await fixture.write('contentmap.config.ts', config(SCHEMA))
+    await fixture.write('content/a.md', '---\ntilte: A\n---\nbody')
+
+    const result = await createBuilder({ root: fixture.dir }).build()
+
+    const d = result.diagnostics.find(x => x.code === 'CM_VALIDATION')
+    expect(d?.field).toBe('title')
+    expect(d?.hint).toBe('The file has "tilte". Did you mean "title"?')
+  })
+})
+
+describe('diagnostics survive an incremental build', () => {
+  fixtureTest('a reused document still reports its warning', async ({ fixture }) => {
+    // Reused documents skipped parse and validation, so their diagnostics were
+    // simply not produced again: the second build of a dev session reported a
+    // clean bill of health for a file that still had the problem.
+    await fixture.write('contentmap.config.ts', config(POSTS()))
+    await fixture.write('content/a.md', '---\ntitle: A\ncatgeory: x\n---\nbody')
+    await fixture.write('content/b.md', '---\ntitle: B\n---\nbody')
+    const builder = createBuilder({ root: fixture.dir })
+
+    const first = await builder.build()
+    expect(first.diagnostics.map(d => d.code)).toEqual(['CM_UNKNOWN_FIELD'])
+
+    await fixture.write('content/b.md', '---\ntitle: B2\n---\nbody')
+    const second = await builder.build()
+    expect(second.cacheHits).toBe(1)
+    expect(second.diagnostics.map(d => d.code)).toEqual(['CM_UNKNOWN_FIELD'])
+  })
+
+  fixtureTest('a failed record in a reused data file still fails', async ({ fixture }) => {
+    // The file's other records survived, so it counted as built and was
+    // reused: the error vanished and the build passed without the record.
+    await fixture.write(
+      'contentmap.config.ts',
+      config(`
+const tags = defineCollection({
+  name: 'tags', directory: 'tags', include: '*.yaml', schema: z.object({ name: z.string() })
+})
+const posts = defineCollection({
+  name: 'posts', directory: 'content', include: '*.md', schema: z.object({ title: z.string() })
+})
+export default defineConfig({ collections: { tags, posts } })`)
+    )
+    await fixture.write('tags/all.yaml', '- name: one\n- name: 2\n- name: three\n')
+    await fixture.write('content/a.md', '---\ntitle: A\n---\nbody')
+    const builder = createBuilder({ root: fixture.dir })
+
+    const first = await builder.build()
+    expect(first.errors).toBe(1)
+
+    await fixture.write('content/a.md', '---\ntitle: A2\n---\nbody')
+    const second = await builder.build()
+    expect(second.errors).toBe(1)
+    expect(second.diagnostics[0]?.file).toBe('all.yaml')
+  })
+})
+
+describe('a document named __proto__', () => {
+  fixtureTest('is an own key of the module map, not its prototype', async ({ fixture }) => {
+    // `{ "__proto__": () => import(...) }` is a prototype setter, quoted or
+    // not, so the document vanished from the map and every lookup on it saw
+    // a function's properties instead.
+    await fixture.write('contentmap.config.ts', config(POSTS()))
+    await fixture.write('content/__proto__.md', '---\ntitle: Proto\n---\nbody')
+    await fixture.write('content/a.md', '---\ntitle: A\n---\nbody')
+
+    expect((await createBuilder({ root: fixture.dir }).build()).errors).toBe(0)
+
+    const source = await readFile(join(fixture.dir, '.contentmap/posts/index.js'), 'utf8')
+    const start = source.indexOf('const modules = ') + 'const modules = '.length
+    const literal = source.slice(start, source.indexOf('\n}\n', start) + 2)
+    const modules = new Function(`return ${literal}`)() as Record<string, unknown>
+    expect(Object.getPrototypeOf(modules)).toBe(Object.prototype)
+    expect(Object.keys(modules).sort()).toEqual(['__proto__', 'a'])
+  })
+})
+
+describe('a field named __proto__', () => {
+  const PASSTHROUGH = (format: string) => `
+const rows = defineCollection({
+  name: 'rows', directory: 'data', include: '*.{json,md}', format: '${format}',
+  schema: { '~standard': { version: 1, vendor: 'test', validate: value => ({ value }) } }
+})
+export default defineConfig({ collections: { rows } })`
+
+  for (const format of ['modules', 'bundle']) {
+    fixtureTest(`is emitted as a field, not a prototype (${format})`, async ({ fixture }) => {
+      // JSON.parse and YAML both give `__proto__` as an ordinary own key. The
+      // index row copied it by assignment, which set the row's prototype, and
+      // the build failed with "Class instances cannot be serialized (got
+      // Object)". Past that, the serializer wrote `__proto__: {...}`, which
+      // in an object literal sets the prototype instead of the field.
+      await fixture.write('contentmap.config.ts', config(PASSTHROUGH(format)))
+      await fixture.write('data/a.json', '{ "title": "A", "__proto__": { "polluted": true } }')
+      await fixture.write('data/b.md', '---\ntitle: B\n__proto__:\n  polluted: true\n---\nbody')
+
+      const result = await createBuilder({ root: fixture.dir }).build()
+      expect(result.diagnostics).toEqual([])
+
+      const index = await readFile(join(fixture.dir, '.contentmap/rows/index.js'), 'utf8')
+      const start = index.indexOf('const index = ') + 'const index = '.length
+      const rows = new Function(
+        `return ${index.slice(start, index.indexOf('\n]\n', start) + 2)}`
+      )() as Record<string, unknown>[]
+      const docs =
+        format === 'modules'
+          ? await Promise.all(
+              ['a', 'b'].map(async id => {
+                const path = join(fixture.dir, `.contentmap/rows/${id}.js`)
+                const source = await readFile(path, 'utf8')
+                return new Function(
+                  `return ${source.slice(source.indexOf('export default ') + 15)}`
+                )() as Record<string, unknown>
+              })
+            )
+          : rows
+      for (const value of [...rows, ...docs]) {
+        expect(Object.getPrototypeOf(value)).toBe(Object.prototype)
+        expect(Object.hasOwn(value, '__proto__')).toBe(true)
+        expect(Object.getOwnPropertyDescriptor(value, '__proto__')?.value).toEqual({
+          polluted: true
+        })
+      }
+    })
+  }
+})
+
 describe('module names cannot collide', () => {
   it('leaves an already-safe id readable', () => {
     // No digest suffix for the common case, or every filename in the output
@@ -387,6 +749,35 @@ export default defineConfig({ collections: { posts } })
       expect(clash?.message).toContain('both emit the module')
     }
   )
+
+  fixtureTest('keeps ids that differ only in case apart', async ({ fixture }) => {
+    // `About` and `about` emitted About.js and about.js, which are one file on
+    // macOS and Windows: the build reported two documents and wrote one, and
+    // both index entries loaded whichever was written last.
+    await fixture.write(
+      'contentmap.config.ts',
+      `import { defineConfig, defineCollection, defineLoader } from ${JSON.stringify(SRC)}
+import { z } from 'zod'
+const pages = defineCollection({
+  loader: defineLoader({ name: 'cms', load: () => ({ fromCache: false, records: [
+    { id: 'About', data: { title: 'capital' }, digest: '1' },
+    { id: 'about', data: { title: 'lower' }, digest: '2' }
+  ] }) }),
+  schema: z.object({ title: z.string() })
+})
+export default defineConfig({ collections: { pages } })
+`
+    )
+    const result = await createBuilder({ root: fixture.dir }).build()
+    expect(result.errors).toBe(0)
+
+    const dir = join(fixture.dir, '.contentmap/pages')
+    const modules = (await readdir(dir)).filter(f => f !== 'index.js')
+    expect(new Set(modules.map(f => f.toLowerCase())).size).toBe(2)
+    const titles = await Promise.all(modules.map(f => readFile(join(dir, f), 'utf8')))
+    expect(titles.join('\n')).toContain('"capital"')
+    expect(titles.join('\n')).toContain('"lower"')
+  })
 
   it('is stable for the same id', () => {
     // The filename is referenced from the index, so it has to be a pure

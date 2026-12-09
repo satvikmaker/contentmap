@@ -1,18 +1,22 @@
-import { stat } from 'node:fs/promises'
+import { realpath, stat } from 'node:fs/promises'
 import { availableParallelism } from 'node:os'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import type {
   AfterBuildHook,
   BuilderOptions,
   CollectionDefinition,
+  EmitFormat,
   ResolvedConfig,
   ResolvedOutput,
+  SecretPatternPolicy,
+  Severity,
   UserConfig,
   ResolvedCollection
 } from '../types.ts'
 import { DEFAULT_ASSET_EXTENSIONS } from '../assets/index.ts'
-import { isIdentifier } from '../utils/paths.ts'
-import { loadModule } from './load.ts'
+import { isIdentifier, isWithin, suggest } from '../utils/paths.ts'
+import { cacheKey } from '../utils/digest.ts'
+import { lockfileDigest, loadModule } from './load.ts'
 import { pascalSingular } from './type-name.ts'
 
 export class ConfigError extends Error {
@@ -94,8 +98,15 @@ export async function resolveConfig(options: BuilderOptions = {}): Promise<Resol
     assets: resolve(base, out.assets ?? 'public/_content'),
     assetsBase: out.assetsBase ?? '/_content/',
     assetsName: out.assetsName ?? '[name]-[hash:8].[ext]',
-    format: options.format ?? out.format ?? 'modules',
-    types: out.types ?? 'trampoline',
+    format: formatOf(
+      options.format === undefined ? 'output.format' : 'format',
+      options.format ?? out.format ?? 'modules',
+      configPath
+    ),
+    types:
+      out.types === false
+        ? false
+        : oneOf('output.types', out.types ?? 'trampoline', TYPES, configPath),
     clean: options.clean ?? out.clean ?? false
   }
 
@@ -118,6 +129,13 @@ export async function resolveConfig(options: BuilderOptions = {}): Promise<Resol
   }
 
   const collections = validateCollections(user.collections, base)
+  await refuseOutputOver(output.dir, base, configPath, collections)
+  const concurrency = countOption(
+    'concurrency',
+    options.concurrency ?? user.concurrency ?? availableParallelism(),
+    configPath
+  )
+  const readConcurrency = countOption('readConcurrency', user.readConcurrency ?? 64, configPath)
 
   return {
     dryRun: options.dryRun ?? false,
@@ -125,7 +143,8 @@ export async function resolveConfig(options: BuilderOptions = {}): Promise<Resol
     root: base,
     configPath,
     configDeps: loaded.deps,
-    configDigest: loaded.digest,
+    // The installed packages too: a plugin's output is part of the cache.
+    configDigest: cacheKey(loaded.digest, await lockfileDigest(base)),
     collections,
     output,
     parsers: user.parsers ?? [],
@@ -135,12 +154,164 @@ export async function resolveConfig(options: BuilderOptions = {}): Promise<Resol
     assetExtensions: (user.assetExtensions ?? DEFAULT_ASSET_EXTENSIONS).map(e =>
       e.startsWith('.') ? e.toLowerCase() : `.${e.toLowerCase()}`
     ),
-    concurrency: options.concurrency ?? user.concurrency ?? availableParallelism(),
-    readConcurrency: user.readConcurrency ?? 64,
-    onValidationError: options.onValidationError ?? user.onValidationError ?? 'fail',
-    onUnknownField: user.onUnknownField ?? 'warn',
+    concurrency,
+    readConcurrency,
+    onValidationError: oneOf(
+      options.onValidationError === undefined ? 'onValidationError' : 'onValidationError option',
+      options.onValidationError ?? user.onValidationError ?? 'fail',
+      SEVERITIES,
+      configPath
+    ),
+    onUnknownField: oneOf('onUnknownField', user.onUnknownField ?? 'warn', SEVERITIES, configPath),
+    onSecretPattern: oneOf(
+      'onSecretPattern',
+      user.onSecretPattern ?? 'warn',
+      SECRET_PATTERN_POLICIES,
+      configPath
+    ),
     afterBuild: afterBuildHooks(user.afterBuild, configPath)
   }
+}
+
+export const SEVERITIES: readonly Severity[] = ['fail', 'warn', 'skip', 'ignore']
+export const FORMATS: readonly EmitFormat[] = ['modules', 'bundle']
+const SECRET_PATTERN_POLICIES: readonly SecretPatternPolicy[] = ['fail', 'warn', 'ignore']
+const TYPES = ['trampoline', 'explicit'] as const
+
+/**
+ * Why `value` is not one of `allowed`, or undefined when it is.
+ *
+ * Shared with the CLI so a flag and a config key are refused in the same
+ * words. Unchecked, a typo fell through every comparison: a policy of `wran`
+ * matched neither `fail` nor `warn` and behaved like `skip`, dropping every
+ * invalid document without a word.
+ */
+export function notOneOf(
+  label: string,
+  value: unknown,
+  allowed: readonly string[]
+): { message: string; hint: string } | undefined {
+  if (typeof value === 'string' && allowed.includes(value)) return undefined
+  const guess = typeof value === 'string' ? suggest(value, allowed) : undefined
+  return {
+    message: `${label} must be one of ${allowed.map(a => `"${a}"`).join(', ')}, got ${JSON.stringify(value) ?? String(value)}`,
+    hint: guess ? `Did you mean "${guess}"?` : `Use one of: ${allowed.join(', ')}.`
+  }
+}
+
+/**
+ * `notOneOf` for an emit format. `both` is accepted while it is deprecated,
+ * and left out of the did-you-mean list so nobody is pointed at it.
+ */
+export function notAFormat(
+  label: string,
+  value: unknown
+): { message: string; hint: string } | undefined {
+  if (value === 'both') return undefined
+  return notOneOf(label, value, FORMATS)
+}
+
+/**
+ * Validate an emit format, and turn the deprecated `both` into `modules`.
+ *
+ * `both` wrote exactly what `modules` writes, and nothing documented what else
+ * it was meant to do. 1.x deprecates before it removes, so a config that sets
+ * it keeps building, byte for byte the same, and is told what to write.
+ */
+function formatOf(label: string, value: unknown, configPath?: string): EmitFormat {
+  const problem = notAFormat(label, value)
+  if (problem) throw new ConfigError(problem.message, problem.hint, configPath)
+  if (value === 'both') {
+    process.emitWarning(
+      `${label} "both" is deprecated and will be removed in 2.0. It writes exactly what "modules" writes: use "modules", the default, and the output stays the same.`,
+      { type: 'DeprecationWarning', code: 'CM_FORMAT_BOTH' }
+    )
+    return 'modules'
+  }
+  return value as EmitFormat
+}
+
+function oneOf<T extends string>(
+  label: string,
+  value: unknown,
+  allowed: readonly T[],
+  configPath?: string
+): T {
+  const problem = notOneOf(label, value, allowed)
+  if (problem) throw new ConfigError(problem.message, problem.hint, configPath)
+  return value as T
+}
+
+/**
+ * The output directory must hold nothing but output.
+ *
+ * `clean` removes it, and every build writes `index.js` and `package.json`
+ * into it. Pointed at the project root or a content directory — one typo in
+ * `output.dir` — `--clean` deleted the content and the config with it.
+ *
+ * Compared as written and, when the output directory exists, as the
+ * filesystem resolves both paths. On macOS and Windows `Content` and
+ * `content` are one directory, and a symlink can make two spellings one: the
+ * paths alone said "different", and `--clean` deleted the content.
+ */
+async function refuseOutputOver(
+  dir: string,
+  root: string,
+  configPath: string,
+  collections: Record<string, ResolvedCollection>
+): Promise<void> {
+  const guarded: [string, string][] = [
+    ['the project root', root],
+    ['the config file', configPath]
+  ]
+  for (const collection of Object.values(collections)) {
+    if (collection.directory) {
+      guarded.push([`the directory of collection "${collection.name}"`, collection.directory])
+    }
+  }
+  const real = await onDisk(dir)
+  for (const [what, path] of guarded) {
+    let contains = isWithin(dir, path)
+    let target: string | undefined
+    if (!contains && real !== undefined) {
+      target = await onDisk(path)
+      contains = target !== undefined && isWithin(real, target)
+    }
+    if (!contains) continue
+    throw new ConfigError(
+      `output.dir (${dir}) contains ${what}${target === undefined ? '' : ` (on disk, ${target})`}`,
+      'The output directory is removed by `clean` and overwritten by every build. Point it at a directory of its own, such as `.contentmap` (the default).',
+      configPath
+    )
+  }
+}
+
+/**
+ * The path as the filesystem spells it, or undefined when it does not exist.
+ * `fs/promises` realpath is the native one, which also canonicalises case.
+ */
+async function onDisk(path: string): Promise<string | undefined> {
+  try {
+    return await realpath(path)
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * A parallelism limit that is actually a number.
+ *
+ * `Number(process.env.UNSET)` is NaN, and NaN passed every check downstream:
+ * `concurrency` built 0 documents and exited 0, `readConcurrency` crashed
+ * inside the reader. Naming the option here is the only place that can.
+ */
+function countOption(name: string, value: unknown, configPath: string): number {
+  if (typeof value === 'number' && !Number.isNaN(value)) return value
+  throw new ConfigError(
+    `\`${name}\` must be a number, got ${typeof value === 'number' ? 'NaN' : (JSON.stringify(value) ?? typeof value)}`,
+    'A value read from an environment variable that is not set becomes NaN. Give it a default, or leave the option out.',
+    configPath
+  )
 }
 
 /** One hook or several, as a list; anything else is a mistake worth naming now. */
@@ -248,6 +419,9 @@ function validateCollections(
       )
     }
 
+    const format =
+      def.format === undefined ? undefined : formatOf(`Collection "${name}" format`, def.format)
+
     const typeName = def.typeName ?? pascalSingular(name)
     const clash = typeNames.get(typeName)
     if (clash !== undefined) {
@@ -273,8 +447,10 @@ function validateCollections(
     out[name] = {
       ...def,
       name,
+      key,
       typeName,
       ...(def.directory === undefined ? {} : { directory: resolve(base, def.directory) }),
+      ...(format === undefined ? {} : { format }),
       heavy
     }
   }

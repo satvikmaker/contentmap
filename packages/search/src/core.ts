@@ -36,6 +36,11 @@ export interface Row {
   collection: string
   /** Only what was asked for: `fields`, `store`, and the id. */
   data: Record<string, unknown>
+  /**
+   * The whole document, for the options that take one — `url`, `filters`.
+   * Never handed to an engine: `data` is what gets indexed and stored.
+   */
+  document: AnyDocument
 }
 
 /**
@@ -66,7 +71,8 @@ export function collect(ctx: AfterBuildContext, options: IndexOptions): Row[] {
       rows.push({
         id: options.id?.(document, name) ?? `${name}/${document._meta.id}`,
         collection: name,
-        data
+        data,
+        document
       })
     }
   }
@@ -90,8 +96,38 @@ export function warnOnCorpus(ctx: AfterBuildContext, options: IndexOptions, what
   )
 }
 
+/**
+ * The two keys an engine's record reserves for itself.
+ *
+ * `id` is `<collection>/<_meta.id>` unless the `id` option says otherwise,
+ * and it is what makes a record unique across collections: a frontmatter
+ * `id: 1` in two of them, spread over it, gave two records the same id and
+ * the engine refused the index. So the engine's own values win, and a field
+ * of the same name is said to be lost rather than silently missing from
+ * every hit.
+ */
+export const RESERVED: readonly string[] = ['id', 'collection']
+
+/** A record for an engine: the projected fields, then the keys it owns. */
+export function record(row: Row): Record<string, unknown> {
+  return { ...row.data, id: row.id, collection: row.collection }
+}
+
+export function warnOnReserved(ctx: AfterBuildContext, options: IndexOptions, what: string): void {
+  const named = [...new Set([...options.fields, ...(options.store ?? [])])].filter(field =>
+    RESERVED.includes(field)
+  )
+  for (const field of named) {
+    ctx.logger.warn(
+      `${what}: \`${field}\` is the index's own ${field === 'id' ? 'document id' : 'collection name'}, ` +
+        `so your field of that name is not indexed or stored.` +
+        (field === 'id' ? ' Pass the `id` option to make it the identity instead.' : '')
+    )
+  }
+}
+
 /** Dotted, so `_meta.path` works as a field name. */
-function read(document: AnyDocument, path: string): unknown {
+export function read(document: AnyDocument, path: string): unknown {
   if (!path.includes('.')) return (document as Record<string, unknown>)[path]
   let value: unknown = document
   for (const key of path.split('.')) {
