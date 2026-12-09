@@ -81,6 +81,19 @@ function headingIdExtension(): MarkedExtension {
       preprocess(source: string) {
         seen.clear()
         return source
+      },
+      // marked passes a heading written as HTML through as written, so it
+      // has no id, and the TOC, which core reads from this HTML, linked it
+      // to one it made up. It gets one here, once marked's own headings have
+      // taken theirs, as rehype-slug does for raw HTML in @contentmap/unified.
+      // Code is escaped by now, so only real tags match.
+      postprocess(html: string) {
+        return html.replace(RAW_HEADING, (whole, depth: string, attrs = '', inner: string) => {
+          if (/\sid\s*=/i.test(attrs)) return whole
+          const text = decodeEntities(inner.replace(/<[^>]*>/g, '')).trim()
+          if (text === '') return whole
+          return `<h${depth} id="${escapeAttr(uniqueSlug(text, seen))}"${attrs}>${inner}</h${depth}>`
+        })
       }
     },
     renderer: {
@@ -133,6 +146,20 @@ function uniqueSlug(text: string, seen: Map<string, number>): string {
   }
   seen.set(id, 0)
   return id
+}
+
+/** An `<h1>`…`<h6>` element in rendered HTML: depth, attributes, content. */
+const RAW_HEADING = /<h([1-6])(\s[^>]*)?>([\s\S]*?)<\/h\1>/gi
+
+const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" }
+
+function decodeEntities(text: string): string {
+  return text.replace(/&(#x[0-9a-f]+|#[0-9]+|[a-z]+);/gi, (whole, name: string) => {
+    if (name[0] !== '#') return ENTITIES[name.toLowerCase()] ?? whole
+    const code =
+      name[1] === 'x' || name[1] === 'X' ? parseInt(name.slice(2), 16) : parseInt(name.slice(1), 10)
+    return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : whole
+  })
 }
 
 function escapeAttr(value: string): string {

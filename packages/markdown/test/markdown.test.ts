@@ -89,6 +89,42 @@ describe('table of contents', () => {
   })
 })
 
+describe('headings written as HTML', () => {
+  // marked passes raw HTML through untouched, so `<h2>Raw</h2>` had no id.
+  // The TOC is read from the HTML, so it listed the heading with an id it
+  // made up, and the link went nowhere. The source scanner the TOC used to
+  // come from never saw such a heading, so this arrived with the switch.
+  it('get an id the TOC can link to', async () => {
+    const c = ctx(
+      [
+        '## Intro',
+        '<h2>Intro</h2>',
+        '<h3 class="lede">Fish &amp; <em>chips</em></h3>',
+        '<h2 id="kept">Own id</h2>',
+        ''
+      ].join('\n\n')
+    )
+    const html = await c.markdown()
+    const toc = flat(await c.toc())
+
+    expect(toc.map(entry => entry.id)).toEqual(['intro', 'intro-1', 'fish-chips', 'kept'])
+    for (const { id } of toc) expect(html).toContain(`id="${id}"`)
+    // Attributes the author wrote are kept.
+    expect(html).toContain('<h3 id="fish-chips" class="lede">')
+  })
+
+  it('are left alone when headingIds is off', async () => {
+    const c = createTransformContext({
+      meta,
+      body: '<h2>Raw</h2>',
+      path: '/tmp/a.md',
+      renderer: markdown({ headingIds: false }),
+      logger: { info() {}, warn() {}, debug() {} }
+    })
+    expect(await c.markdown()).toBe('<h2>Raw</h2>')
+  })
+})
+
 describe('per-call options', () => {
   // `ctx.markdown({ renderer })` hands `renderer` to `toHtml()` as its
   // second argument, which core documents as the renderer's per-call
