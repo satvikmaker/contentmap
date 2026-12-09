@@ -3,6 +3,7 @@ import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { mapLimit } from '../src/utils/limit.ts'
+import { applySort } from '../src/builder.ts'
 import { writeFileAtomic } from '../src/utils/fd.ts'
 import { stableStringify } from '../src/utils/digest.ts'
 import { idFromPath, isIdentifier, suggest } from '../src/utils/paths.ts'
@@ -54,6 +55,24 @@ describe('mapLimit', () => {
     // no workers at all, so every result came back undefined and a build
     // reported 0 documents with exit code 0.
     expect(await mapLimit([1, 2, 3], Number.NaN, async n => n * 2)).toEqual([2, 4, 6])
+  })
+})
+
+describe('applySort', () => {
+  it('sorts a corpus larger than the argument limit', () => {
+    // The reordered entries were put back with `splice(0, n, ...sorted)`,
+    // which passes every entry as an argument: past ~125k documents a
+    // collection with `sort` died with "Maximum call stack size exceeded".
+    const n = 200_000
+    const entries = Array.from({ length: n }, (_, i) => ({
+      id: String(i),
+      data: { rank: n - i },
+      meta: { id: String(i) }
+    })) as unknown as Parameters<typeof applySort>[0]
+    applySort(entries, (a, b) => (a['rank'] as number) - (b['rank'] as number))
+    expect(entries).toHaveLength(n)
+    expect(entries[0]!.id).toBe(String(n - 1))
+    expect(entries[n - 1]!.id).toBe('0')
   })
 })
 

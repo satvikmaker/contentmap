@@ -407,6 +407,35 @@ export default defineConfig({ collections: { posts }, output: { clean: true } })
   })
 })
 
+describe('large corpora', () => {
+  fixtureTest(
+    'a data file with 200k records builds',
+    async ({ fixture }) => {
+      // The fresh documents were appended with `entries.push(...fresh)`, one
+      // argument each, which overflows the stack past ~125k documents.
+      await fixture.write(
+        'contentmap.config.ts',
+        config(`
+const rows = defineCollection({
+  name: 'rows', directory: 'data', include: '*.json', format: 'bundle',
+  schema: { '~standard': { version: 1, vendor: 'test', validate: value => ({ value }) } }
+})
+export default defineConfig({ collections: { rows } })`)
+      )
+      await fixture.write(
+        'data/rows.json',
+        JSON.stringify(Array.from({ length: 200_000 }, (_, n) => ({ n })))
+      )
+
+      const result = await createBuilder({ root: fixture.dir }).build()
+
+      expect(result.diagnostics).toEqual([])
+      expect(result.documents).toBe(200_000)
+    },
+    60_000
+  )
+})
+
 describe('field suggestions', () => {
   const SCHEMA = `
 const posts = defineCollection({
