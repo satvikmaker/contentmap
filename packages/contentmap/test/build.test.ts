@@ -370,6 +370,25 @@ export default defineConfig({ collections: { posts }, ${key}: Number(undefined) 
     }
   })
 
+  fixtureTest('refuses an output directory that holds the project', async ({ fixture }) => {
+    // `clean` removes the output directory. Pointed at the content, or at the
+    // project root, it deleted the very files the build reads.
+    for (const dir of ['content', '.', 'content/..']) {
+      await fixture.write(
+        'contentmap.config.ts',
+        config(`
+const posts = defineCollection({ name: 'posts', directory: 'content/posts', include: '*.md', schema: z.object({ title: z.string() }) })
+export default defineConfig({ collections: { posts }, output: { dir: ${JSON.stringify(dir)}, clean: true } })`)
+      )
+      await fixture.write('content/posts/a.md', '---\ntitle: A\n---\n')
+      await expect(createBuilder({ root: fixture.dir }).build()).rejects.toThrow(
+        /output\.dir .* contains/
+      )
+      await expect(stat(join(fixture.dir, 'content/posts/a.md'))).resolves.toBeTruthy()
+      await expect(stat(join(fixture.dir, 'contentmap.config.ts'))).resolves.toBeTruthy()
+    }
+  })
+
   fixtureTest('does not walk up to a parent directory config', async ({ fixture }) => {
     // velite recurses three levels up and can silently adopt a monorepo
     // parent's config.
