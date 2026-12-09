@@ -1839,8 +1839,8 @@ function selfDigest(doc: AnyDocument): string {
 
 /** A validated document without its build-internal digest, as toDocument strips it. */
 function withoutDigest(doc: AnyDocument): AnyDocument {
-  const { digest: _digest, ...meta } = doc._meta
-  return { ...doc, _meta: meta as DocumentMeta }
+  const { digest: _digest, ...meta } = doc._meta as DocumentMeta
+  return { ...doc, _meta: meta }
 }
 
 /**
@@ -1852,7 +1852,7 @@ function withoutDigest(doc: AnyDocument): AnyDocument {
  */
 function toDocument(entry: StoreEntry): AnyDocument {
   const { digest: _digest, ...meta } = entry.meta
-  return { ...entry.data, _meta: meta as DocumentMeta }
+  return { ...entry.data, _meta: meta }
 }
 
 /**
