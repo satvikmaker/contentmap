@@ -96,6 +96,43 @@ describe('cli', () => {
     }
   )
 
+  fixtureTest('rejects a misspelled policy or format, with a did-you-mean', async ({ fixture }) => {
+    // Any string was accepted. `--on-validation-error wran` matched none of
+    // the policy checks and behaved like `skip`: invalid documents vanished.
+    await fixture.write('contentmap.config.ts', config(POSTS))
+    await fixture.write('content/a.md', '---\ntitle: A\n---\nBody')
+    const path = `${fixture.dir}/contentmap.config.ts`
+
+    const policy = await capture(() =>
+      run(['build', '--on-validation-error', 'wran', '--config', path])
+    )
+    expect(policy.code).toBe(1)
+    expect(policy.err).toContain('--on-validation-error')
+    expect(policy.err).toContain('Did you mean "warn"?')
+
+    const format = await capture(() => run(['build', '--format', 'bundel', '--config', path]))
+    expect(format.code).toBe(1)
+    expect(format.err).toContain('Did you mean "bundle"?')
+  })
+
+  fixtureTest('rejects a misspelled policy in the config', async ({ fixture }) => {
+    for (const [key, value] of [
+      ['onValidationError', "'wran'"],
+      ['onUnknownField', "'fial'"],
+      ['output', "{ format: 'module' }"],
+      ['output', "{ types: 'trampolin' }"]
+    ] as const) {
+      await fixture.write(
+        'contentmap.config.ts',
+        config(POSTS.replace('collections: { posts }', `collections: { posts }, ${key}: ${value}`))
+      )
+      await expect(
+        createBuilder({ root: fixture.dir }).build(),
+        `${key}: ${value}`
+      ).rejects.toThrow(/must be one of/)
+    }
+  })
+
   fixtureTest('--verbose prints the phase table it promises', async ({ fixture }) => {
     await fixture.write('contentmap.config.ts', config(POSTS))
     await fixture.write('content/a.md', '---\ntitle: A\n---\nBody')

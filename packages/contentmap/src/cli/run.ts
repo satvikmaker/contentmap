@@ -1,6 +1,6 @@
 import { parseArgs } from 'node:util'
 import { createBuilder } from '../builder.ts'
-import { ConfigError } from '../config/resolve.ts'
+import { ConfigError, FORMATS, notOneOf, SEVERITIES } from '../config/resolve.ts'
 import { codeFrame, DiagnosticBag, renderDiagnostics } from '../diagnostics/index.ts'
 import { init } from './init.ts'
 import { cleanOutput, exists } from '../write/emit.ts'
@@ -88,6 +88,15 @@ export async function run(argv: readonly string[] = process.argv.slice(2)): Prom
   if (concurrency instanceof Error || debounce instanceof Error) {
     const bad = concurrency instanceof Error ? concurrency : (debounce as Error)
     process.stderr.write(`${red('✖')} ${bad.message}\n`)
+    return 1
+  }
+  const badEnum =
+    (values.format === undefined ? undefined : notOneOf('--format', values.format, FORMATS)) ??
+    (values['on-validation-error'] === undefined
+      ? undefined
+      : notOneOf('--on-validation-error', values['on-validation-error'], SEVERITIES))
+  if (badEnum) {
+    process.stderr.write(`${red('✖')} ${badEnum.message}\n  ${dim(badEnum.hint)}\n`)
     return 1
   }
 
