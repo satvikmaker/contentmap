@@ -1031,8 +1031,10 @@ function policies(options: ts.ObjectLiteralExpression | undefined, notes: Note[]
       hint: "Keep the default and fix what it reports, or set `onValidationError: 'skip'` for contentlayer's behaviour."
     })
   } else {
+    // The three values contentlayer2's `Flags` type allows. `skip-ignore`
+    // drops the document without a word, which is contentmap's `ignore`.
     const mapped = (
-      { 'skip-warn': 'skip', skip: 'ignore', fail: 'fail' } as Record<string, string>
+      { 'skip-warn': 'skip', 'skip-ignore': 'ignore', fail: 'fail' } as Record<string, string>
     )[missing]
     if (mapped && mapped !== 'fail') out.push(`onValidationError: '${mapped}'`)
     notes.push({

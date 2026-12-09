@@ -252,6 +252,34 @@ describe('source options', () => {
   })
 })
 
+describe('validation policies', () => {
+  it("maps contentlayer's quiet skip onto contentmap's", () => {
+    // `'skip-ignore'` is one of the three values contentlayer2's types allow.
+    // The table mapped `'skip'`, which is not one of them, so this was
+    // reported as having no equivalent and the build fell back to failing.
+    const result = fixture('skip-ignore')
+    expect(result.config).toContain("onValidationError: 'ignore'")
+    expect(note(result, 'onMissingOrIncompatibleData')?.message).toBe(
+      "`'skip-ignore'` became `onValidationError: 'ignore'`"
+    )
+  })
+
+  it('maps every value contentlayer accepts, and only those', () => {
+    const source = (value: string) =>
+      readFileSync(join(FIXTURES, 'skip-ignore', 'contentlayer.config.ts'), 'utf8').replace(
+        "'skip-ignore'",
+        `'${value}'`
+      )
+    const policy = (value: string) =>
+      migrate(source(value), 'contentlayer2').config.match(/onValidationError: '(\w+)'/)?.[1]
+    expect(policy('skip-warn')).toBe('skip')
+    expect(policy('skip-ignore')).toBe('ignore')
+    // `fail` is contentmap's default, so nothing needs writing.
+    expect(policy('fail')).toBeUndefined()
+    expect(policy('skip')).toBeUndefined()
+  })
+})
+
 describe('velite spreads', () => {
   const result = fixture('velite-spreads')
 
