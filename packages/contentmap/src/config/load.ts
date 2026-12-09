@@ -73,11 +73,23 @@ function isDeadModuleRunner(error: unknown): boolean {
   return typeof message === 'string' && message.includes('module runner has been closed')
 }
 
+/**
+ * Content each local dependency had when Node's ESM loader first evaluated it.
+ *
+ * Only the config's own URL carries a digest. Node caches every module it
+ * imports by URL for the life of the process, so once `schema.ts` had been
+ * evaluated, a reload after editing it re-ran the new config against the old
+ * schema: the watcher logged "config changed, reloading" and nothing changed.
+ */
+const evaluated = new Map<string, string>()
+
 export async function loadModule(path: string): Promise<LoadedModule> {
   const abs = isAbsolute(path) ? path : resolve(path)
   const source = await readFile(abs, 'utf8')
   const deps = await scanDeps(abs, source)
-  const digest = cacheKey(source, ...(await Promise.all(deps.map(readOrEmpty))))
+  const contents = await Promise.all(deps.map(readOrEmpty))
+  const digest = cacheKey(source, ...contents)
+  const depDigests = contents.map(content => cacheKey(content))
 
   // The digest, not Date.now() and not mtimeMs. Date.now() leaks a module into
   // Node's ESM registry on every reload and grows memory monotonically. mtimeMs
@@ -89,24 +101,44 @@ export async function loadModule(path: string): Promise<LoadedModule> {
   // identical content always reuses the same module.
   const url = `${pathToFileURL(abs).href}?t=${digest}`
 
-  try {
-    const mod: unknown = await import(url)
+  // A dependency Node already holds in a different version cannot be
+  // re-imported natively, so that load goes through jiti without its module
+  // cache. Unchanged dependencies, the common case, stay native.
+  const stale = deps.some((dep, i) => {
+    const seen = evaluated.get(dep)
+    return seen !== undefined && seen !== depDigests[i]
+  })
+  const native = (mod: unknown): LoadedModule => {
+    deps.forEach((dep, i) => {
+      if (!evaluated.has(dep)) evaluated.set(dep, depDigests[i]!)
+    })
     return { value: unwrap(mod), deps, digest, loader: 'native' }
-  } catch (error) {
-    // Retry outside the bundler's graph before deciding anything is wrong with
-    // the config. Only for a runner that has already shut down: any other
-    // failure is the real answer and retrying it just produces a second,
-    // more confusing error.
-    if (isDeadModuleRunner(error) && compiledImport !== undefined) {
-      const mod: unknown = await compiledImport(url)
-      return { value: unwrap(mod), deps, digest, loader: 'native' }
-    }
-    if (!isRecoverable(error)) throw error
-    const { createJiti } = await import('jiti')
-    const jiti = createJiti(import.meta.url, { tsconfigPaths: true, interopDefault: true })
-    const mod: unknown = await jiti.import(abs, {})
-    return { value: unwrap(mod), deps, digest, loader: 'jiti' }
   }
+
+  if (!stale) {
+    try {
+      return native(await import(url))
+    } catch (error) {
+      // Retry outside the bundler's graph before deciding anything is wrong
+      // with the config. Only for a runner that has already shut down: any
+      // other failure is the real answer and retrying it just produces a
+      // second, more confusing error.
+      if (isDeadModuleRunner(error) && compiledImport !== undefined) {
+        return native(await compiledImport(url))
+      }
+      if (!isRecoverable(error)) throw error
+    }
+  }
+  const { createJiti } = await import('jiti')
+  // No module cache: jiti shares Node's CommonJS cache otherwise, which would
+  // serve an edited dependency stale exactly as the ESM cache does.
+  const jiti = createJiti(import.meta.url, {
+    tsconfigPaths: true,
+    interopDefault: true,
+    moduleCache: false
+  })
+  const mod: unknown = await jiti.import(abs, {})
+  return { value: unwrap(mod), deps, digest, loader: 'jiti' }
 }
 
 function unwrap(mod: unknown): unknown {

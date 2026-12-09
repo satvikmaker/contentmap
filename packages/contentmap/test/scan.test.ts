@@ -5,6 +5,13 @@ import { resolveConfig } from '../src/config/resolve.ts'
 import { fixtureTest } from './helpers.ts'
 const SRC = pathToFileURL(resolve(import.meta.dirname, '../src/index.ts')).href
 
+/**
+ * A schema with no imports. A reload of an edited dependency goes through
+ * jiti, which resolves packages from the config's own directory, and a temp
+ * fixture has no node_modules to find zod in.
+ */
+const SCHEMA = `{ '~standard': { version: 1, vendor: 'test', validate: value => ({ value }) } }`
+
 describe('config dependency scanning', () => {
   fixtureTest('captures each import syntax', async ({ fixture }) => {
     await fixture.write(
@@ -48,9 +55,8 @@ export default defineConfig({ collections: { posts } })
     await fixture.write(
       'contentmap.config.ts',
       `import { defineConfig, defineCollection } from ${JSON.stringify(SRC)}
-import { z } from 'zod'
 import { s } from './schema.ts'
-const posts = defineCollection({ name: 'posts', directory: 'c', include: '*.md', schema: z.object({}) })
+const posts = defineCollection({ name: 'posts', directory: 'c', include: '*.md', schema: ${SCHEMA} })
 export default defineConfig({ collections: { posts } })
 `
     )
@@ -64,6 +70,27 @@ export default defineConfig({ collections: { posts } })
     await fixture.write('lib/deep.ts', 'export const deep = 2\n')
     const after = await resolveConfig({ root: fixture.dir })
     expect(after.configDigest).not.toBe(before.configDigest)
+  })
+
+  fixtureTest('a reload runs the edited code of an imported file', async ({ fixture }) => {
+    // Only the config's URL carried a digest. Node caches every other module
+    // by URL for the life of the process, so after editing `schema.ts` a dev
+    // server logged "config changed, reloading" and kept the old schema.
+    await fixture.write('schema.ts', "export const label = 'first'\n")
+    await fixture.write(
+      'contentmap.config.ts',
+      `import { defineConfig, defineCollection } from ${JSON.stringify(SRC)}
+import { label } from './schema.ts'
+const posts = defineCollection({ name: 'posts', typeName: label, directory: 'c', include: '*.md', schema: ${SCHEMA} })
+export default defineConfig({ collections: { posts } })
+`
+    )
+    const before = await resolveConfig({ root: fixture.dir })
+    expect(before.collections['posts']?.typeName).toBe('first')
+
+    await fixture.write('schema.ts', "export const label = 'second'\n")
+    const after = await resolveConfig({ root: fixture.dir })
+    expect(after.collections['posts']?.typeName).toBe('second')
   })
 
   fixtureTest('survives an import cycle', async ({ fixture }) => {
