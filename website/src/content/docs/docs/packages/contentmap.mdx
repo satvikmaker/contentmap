@@ -1,0 +1,218 @@
+---
+title: contentmap
+description: The core package. The builder, the CLI, the 795-byte runtime, the built-in parsers and the http loader, and every export grouped by purpose.
+sidebar:
+  order: 1
+---
+import { Aside, LinkCard, CardGrid } from '@astrojs/starlight/components'
+import Install from '~/components/Install.astro'
+
+`contentmap` is the only package every project installs. It finds your config, reads and parses your files, validates each document against its schema, runs your transforms, caches the results and writes one typed module per document. It also ships the CLI that does all of that from a terminal, and the small runtime the generated modules import.
+
+<Install pkg="contentmap zod" />
+
+The second package is your validator. zod is the common choice; valibot, arktype and effect are tested for parity, and anything that implements [Standard Schema](https://standardschema.dev) works.
+
+Requirements: Node `^22.11.0 || >=24`. TypeScript is an optional peer (`^5`, `^6` or `^7`); you need it only for type checking, not to build.
+
+## What it costs
+
+Measured on 2026-12-09 with `pnpm verify:footprint`:
+
+| | Packages | Installed |
+| --- | --- | --- |
+| `contentmap` and its dependencies | 9 | 2.7 MB |
+| with zod | 10 | 8.6 MB |
+
+Its five direct dependencies are `@standard-schema/spec`, `chokidar` (watch mode), `confbox` (YAML, TOML, JSON5 and JSONC), `jiti` (loading a TypeScript config where Node cannot) and `tinyglobby` (matching `include` patterns). Renderers, the MDX compiler, the image decoder and search engines are [separate packages](/contentmap/docs/packages/), so none of their weight lands here unless you add them.
+
+## A complete config
+
+```ts title="contentmap.config.ts"
+import { defineCollection, defineConfig } from 'contentmap'
+import { z } from 'zod'
+
+const authors = defineCollection({
+  directory: 'content/authors',
+  include: '*.yaml',
+  schema: z.object({ name: z.string(), url: z.url().optional() })
+})
+
+const posts = defineCollection({
+  directory: 'content/posts',
+  include: '**/*.md',
+  schema: z.object({
+    title: z.string(),
+    date: z.coerce.date(),
+    author: z.string(),
+    content: z.string()
+  }),
+  transform: async (doc, ctx) => ({
+    ...doc,
+    slug: ctx.meta.slug,
+    author: await ctx.resolve(authors, doc.author),
+    readingTime: await ctx.readingTime()
+  })
+})
+
+export default defineConfig({ collections: { authors, posts } })
+```
+
+```sh
+npx contentmap build
+```
+
+Nothing here needs another package. `ctx.readingTime()`, `ctx.plain()` and `ctx.excerpt()` work without a renderer: they fall back to the raw body. `ctx.markdown()` and `ctx.toc()` need one, and `ctx.mdx()` needs `@contentmap/mdx`; see [rendering](/contentmap/docs/guides/rendering/).
+
+## What is in the package
+
+### The builder
+
+Config discovery, collection, parsing, validation, transforms, the incremental cache, emission and watch mode. It looks for `contentmap.config.ts`, `.mts`, `.js` or `.mjs` in the project root only, and never walks up into a parent directory, so a monorepo's root config cannot be picked up by accident. The [how it works](/contentmap/docs/start/how-it-works/) page walks through the pipeline; [configuration](/contentmap/docs/reference/configuration/) lists every option.
+
+### The CLI
+
+The package installs a `contentmap` binary:
+
+```txt
+contentmap build      Build once. Non-zero exit on error.
+contentmap dev        Build and watch.
+contentmap check      Validate only; emit nothing. For CI.
+contentmap clean      Remove generated output, keeping the cache.
+contentmap init       Scaffold config, sample content and tsconfig path.
+```
+
+Every command and flag is in the [CLI reference](/contentmap/docs/reference/cli/). Framework adapters run the same builder, so `next build` or `vite build` fails on exactly what fails `contentmap build`.
+
+### The runtime
+
+`contentmap/runtime` is the only contentmap code that reaches your users. The generated modules import it, and it implements the query API: `select`, `where`, `sortBy`, `groupBy`, `limit`, `skip`, `all`, `first`, `count`, `ids`, `load` and `loadAll`.
+
+It is **795 bytes** minified and gzipped (1.3.0, measured 2026-12-09 by `pnpm bench:bundle`), against a budget of 1,024 bytes that fails CI if it is crossed. It has no dependencies, and contains no `eval`, no `Function` and no `Proxy`, so it runs under a strict Content Security Policy and on React Native.
+
+You rarely import it yourself. A generated collection module looks like this:
+
+```js
+// .contentmap/posts/index.js — generated
+import { collection } from 'contentmap/runtime'
+
+const index = [/* the fields every list needs */]
+const modules = { 'hello-world': () => import('./hello-world.js') /* , … */ }
+
+export const posts = collection(index, modules)
+export default posts
+```
+
+`collection(index, modules)` returns a `Query`. Unless a collection sets `index`, the index carries every field except the heavy ones (`content`, `html`, `mdx`, `body` and `raw` by default), and `load()` is the only method that triggers a dynamic import. The [query guide](/contentmap/docs/guides/querying/) shows how to use it; the [runtime reference](/contentmap/docs/reference/runtime/) has every signature.
+
+### Parsers
+
+Dispatched per file by extension, so one collection can mix formats:
+
+| Parser | Extensions | Body |
+| --- | --- | --- |
+| `frontmatterParser` | `.md`, `.mdx`, `.markdown` | yes |
+| `yamlParser` | `.yaml`, `.yml` | no |
+| `jsonParser` | `.json` (read as JSON5, so comments and trailing commas parse) | no |
+| `jsoncParser` | `.jsonc` | no |
+| `tomlParser` | `.toml` | no |
+| `rawParser` | none by default; set `parser: 'raw'` | the whole file |
+
+A structured file whose root is an array yields one document per element. Write your own with `defineParser`; see [custom parsers](/contentmap/docs/guides/custom-parsers/).
+
+### The http loader
+
+`http()` turns a JSON API into a collection, with digest-keyed revalidation, `--frozen` for offline CI, and credentials kept out of the cache. `defineLoader` is the general form. Both are covered in [remote content](/contentmap/docs/guides/remote-content/).
+
+### What `contentmap/generated` is
+
+Not an export of this package. It is an alias for your output directory (`.contentmap` unless you set `output.dir`): `contentmap init` adds `"contentmap/generated": ["./.contentmap"]` to your tsconfig `paths`, and each framework adapter registers the same alias with its bundler. The package itself exports only `.` and `./runtime`.
+
+## Exports by purpose
+
+The full list, with exact signatures, is generated into [`api/contentmap.md`](https://github.com/satvikmaker/contentmap/blob/main/api/contentmap.md) and [`api/contentmap_runtime.md`](https://github.com/satvikmaker/contentmap/blob/main/api/contentmap_runtime.md), and CI fails on any signature change nobody intended. Most projects use only the first group.
+
+### Configuration
+
+| Export | What it is |
+| --- | --- |
+| `defineConfig` | Declares the config. Rejects option names that do not exist, so a misspelling is a type error rather than a silently ignored key. |
+| `defineCollection` | Declares a collection and infers its document type from the schema and the transform's return value. Rejects a transform that returns functions or symbols, which cannot be written to disk. |
+| `UserConfig`, `CollectionDefinition`, `OutputOptions` | The shapes those two accept. |
+| `TransformContext` | What `ctx` is inside a transform. See the [transform context reference](/contentmap/docs/reference/transform-context/). |
+| `AfterBuildContext`, `AfterBuildHook` | What an [`afterBuild`](/contentmap/docs/guides/after-build/) hook receives, and its type. |
+| `InferDoc`, `InferIndex`, `InferSchema`, `DocumentOf`, `AnyDocument` | Types for a collection's full document, its index row, and a schema's output. |
+| `CollectionRef` | A collection named by its definition, its name, or `{ name }`. |
+| `Severity`, `EmitFormat` | `'fail' \| 'warn' \| 'skip' \| 'ignore'`, and `'modules' \| 'bundle' \| 'both'` (`'both'` is deprecated: it builds as `'modules'`). |
+
+### Loaders and parsers
+
+| Export | What it is |
+| --- | --- |
+| `http` | A loader for JSON over HTTP. Options: `HttpLoaderOptions`. |
+| `defineLoader`, `Loader`, `LoaderContext`, `LoadResult`, `LoadedRecord`, `MetaStore` | The interface for writing your own source. |
+| `Revalidate`, `RemoteErrorPolicy` | `'etag' \| 'always' \| { seconds }`, and `'cache' \| 'fail' \| 'empty'`. |
+| `RemoteStore` | The on-disk cache remote collections are kept in. |
+| `defineParser`, `Parser`, `ParsedFile` | The interface for a custom file format. |
+| `builtinParsers` and the six parsers above, plus `frontmatterOnlyParser` | The built-in parsers. `frontmatterOnlyParser` reads frontmatter and discards the body. |
+| `resolveParser`, `splitFrontmatter`, `parseFrontmatterBlock` | The dispatch and frontmatter helpers the built-ins use. |
+
+### Builder API
+
+For framework adapters, scripts and tests. An application does not need these.
+
+| Export | What it is |
+| --- | --- |
+| `createBuilder`, `Builder` | Build, watch and query a project programmatically: `build()`, `watch()`, `on()`, `documentsOf()`, `close()`. |
+| `BuilderOptions`, `BuildOptions`, `BuildResult`, `BuilderEvent` | Their options, result and event types. |
+| `resolveConfig`, `findConfig`, `ResolvedConfig`, `ResolvedOutput` | Load a config and fill in every default. |
+| `startWatch`, `WatchOptions`, `WatchHandle`, `WatchHooks` | The watcher `contentmap dev` uses. |
+| `run` | The CLI: `run(argv)` resolves to an exit code. |
+| `init`, `InitOptions`, `InitResult` | What `contentmap init` does, as a function. |
+| `formatDiagnostics` | A build's diagnostics, rendered the way the CLI prints them. |
+| `collectionNameOf` | Resolve a `CollectionRef` to its name the way the builder does, including a definition that never set `name`. |
+
+### Interfaces for extension packages
+
+`Renderer`, `MdxCompiler` and `ImageProcessor` are what `renderer`, `mdx` and `images` accept, with `RenderInput`, `Heading`, `Image`, `Asset`, `ImageMeasurement` and `ImagePlaceholder`. `@contentmap/markdown`, `@contentmap/mdx` and `@contentmap/image` implement them; so can you. A renderer only has to provide `toHtml`, because core derives plain text and headings from the HTML when `toPlain` and `headings` are absent.
+
+### Helpers
+
+Exported because the builder uses them and integrations find them useful. Each is small and does one thing.
+
+| Group | Exports |
+| --- | --- |
+| Text | `slugify`, `htmlToPlain`, `htmlToHeadings`, `buildToc`, `excerptOf`, `readingTimeOf` |
+| Assets | `rewriteHtml`, `expandTemplate`, `joinUrl`, `splitUrl`, `isRelativeUrl`, `isImageExtension`, `DEFAULT_ASSET_EXTENSIONS`, `AssetStore` |
+| Transforms | `createTransformContext`, `SKIP`, `SkipSignal` |
+| Data | `serialize` (values to evaluable JavaScript, keeping `Date`, `Map`, `Set`, `BigInt`, `RegExp` and `URL`), `stableStringify`, `digest`, `cacheKey`, `validate`, `dotPath`, `mapLimit` |
+| Diagnostics | `codeFrame`, `findKeyPosition`, `normalizeParserError`, `DiagnosticBag`, `renderDiagnostics`, `Diagnostic`, `DiagnosticSeverity` |
+| Secrets | `screenForSecrets`, `findSecret`, `redactSecrets` |
+
+### Errors
+
+Each carries a `name` you can match on, and most carry a `hint` naming the fix.
+
+| Error | Thrown when |
+| --- | --- |
+| `ConfigError` | The config is missing, has no default export, or defines something invalid. Carries `hint` and `file`. |
+| `BuildFailedError` | An integration's production build has errors. Its `message` is the full report and `result` is the `BuildResult`. |
+| `MissingRendererError` | `ctx.markdown()` or `ctx.toc()` runs with no `renderer` configured. |
+| `MissingMdxCompilerError` | `ctx.mdx()` runs with no `mdx` compiler configured. |
+| `MissingImageProcessorError` | `ctx.image()` runs with no `images` processor configured. Before 1.3.0 it returned a 0×0 image instead; see [images](/contentmap/docs/guides/images-and-assets/#without-an-image-processor). |
+| `RemoteFetchError` | A remote source could not be fetched and `onError` is `'fail'`, or there is no cached copy to fall back on (including under `--frozen`). |
+| `SecretLeakError` | A value about to be written to the remote-content cache looks like a credential. |
+| `SerializeError` | A value cannot be written as JavaScript: a function, a symbol or a circular reference. Carries the field `path`. |
+
+<Aside type="tip">
+`BuildFailedError` and `formatDiagnostics` exist so an integration can fail a build, or report one, exactly as the CLI does. If you are writing an adapter for a framework not on the [frameworks](/contentmap/docs/frameworks/) list, start there.
+</Aside>
+
+## Next
+
+<CardGrid>
+  <LinkCard title="Quick start" href="/contentmap/docs/start/quick-start/" />
+  <LinkCard title="Collections" href="/contentmap/docs/guides/collections/" />
+  <LinkCard title="Transforms" href="/contentmap/docs/guides/transforms/" />
+  <LinkCard title="Configuration reference" href="/contentmap/docs/reference/configuration/" />
+</CardGrid>

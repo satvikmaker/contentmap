@@ -11,7 +11,12 @@ on:
         default: true
 
 permissions:
-  contents: read
+  # Pushes the release tags and creates the GitHub release.
+  contents: write
+  # Starts a website deploy once the release exists. A release created with
+  # GITHUB_TOKEN does not trigger other workflows' `release` events, so the
+  # website is asked directly.
+  actions: write
   # Required for npm trusted publishing. Classic automation tokens were
   # permanently revoked on 2025-12-09, so there is no NPM_TOKEN anywhere in
   # this repository and there should never be one.
@@ -23,6 +28,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Every tag, so the notes can name the previous version and tagging
+          # can see which tags already exist.
+          fetch-depth: 0
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
@@ -67,6 +76,19 @@ jobs:
       - name: Plan the publish
         run: pnpm changeset publish-plan
 
+      - name: Version being released
+        id: version
+        run: echo "version=$(node -p "require('./packages/contentmap/package.json').version")" >> "$GITHUB_OUTPUT"
+
+      # A release without hand-written notes still gets notes, built from the
+      # CHANGELOGs, but a dry run says so while there is time to write them.
+      - name: Check the release notes
+        run: |
+          node scripts/release-notes.mjs "${{ steps.version.outputs.version }}" --check \
+            || echo "::warning::No .github/release-notes/${{ steps.version.outputs.version }}.md; the GitHub release will be built from CHANGELOG entries."
+          echo "--- $(node scripts/release-notes.mjs "${{ steps.version.outputs.version }}" --title)"
+          node scripts/release-notes.mjs "${{ steps.version.outputs.version }}"
+
       - name: Publish
         if: ${{ inputs.dry-run == false }}
         # Provenance is set here rather than in .npmrc because it needs an OIDC
@@ -75,3 +97,35 @@ jobs:
         env:
           NPM_CONFIG_PROVENANCE: 'true'
         run: pnpm release
+
+      # `changeset publish` tags what it published inside this runner, and a
+      # tag that never leaves the runner is lost. git-tag adds any tag still
+      # missing (it checks the remote, so a re-run is harmless), and the push
+      # sends them.
+      - name: Tag the release
+        if: ${{ inputs.dry-run == false }}
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          pnpm changeset git-tag
+          git push origin --tags
+
+      - name: Create the GitHub release
+        if: ${{ inputs.dry-run == false }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          node scripts/release-notes.mjs "$VERSION" > "$RUNNER_TEMP/notes.md"
+          title="$(node scripts/release-notes.mjs "$VERSION" --title)"
+          if gh release view "contentmap@$VERSION" > /dev/null 2>&1; then
+            gh release edit "contentmap@$VERSION" --title "$title" --notes-file "$RUNNER_TEMP/notes.md"
+          else
+            gh release create "contentmap@$VERSION" --verify-tag --latest --title "$title" --notes-file "$RUNNER_TEMP/notes.md"
+          fi
+
+      - name: Rebuild the website
+        if: ${{ inputs.dry-run == false }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run pages.yml --ref main

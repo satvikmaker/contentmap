@@ -1,0 +1,163 @@
+# The roadmap, as data. The website's /roadmap page and ROADMAP.md both
+# describe this file; edit it here and the page follows on the next deploy.
+#
+# status: now       — being built for the next minor release
+#         next      — committed, after "now"
+#         later     — committed, not yet scheduled
+#         exploring — a real use case exists; not committed
+- key: git
+  title: '@contentmap/git'
+  status: now
+  area: Content
+  summary: Last-modified dates, authors and full history read from git, so "updated on" stops depending on frontmatter someone forgot to touch.
+  detail: Exposed as ctx.git() inside a transform. Cached by blob digest, so a history walk happens once per change, not once per build. Shallow clones in CI are detected and reported rather than silently producing wrong dates.
+
+- key: drafts
+  title: Drafts and preview builds
+  status: now
+  area: Content
+  summary: A first-class draft convention — included by contentmap dev, excluded by contentmap build — with a --drafts flag for preview deployments.
+  detail: Today every project reinvents this with a where() filter, and every project eventually ships a draft by accident. One option on the collection, honoured by the CLI and every integration.
+
+- key: feeds
+  title: Feeds and sitemaps
+  status: now
+  area: Content
+  summary: RSS, Atom, JSON Feed and sitemap.xml generated from collections you already declared, as ready-made afterBuild hooks.
+  detail: A @contentmap/feed package. Each format is validated against its spec in CI, and the output is byte-stable so a deploy does not churn.
+
+- key: json-schema
+  title: Frontmatter autocomplete
+  status: now
+  area: Types and editors
+  summary: Emit JSON Schema for every collection so VS Code and any YAML language server complete and validate frontmatter as you type it.
+  detail: Derived from the Standard Schema validator you already wrote, written beside the generated modules, and wired up by contentmap init.
+
+- key: migration-guides
+  title: Migration guides from the ten most-used content tools
+  status: now
+  area: Ecosystem
+  summary: A guide and an honest comparison page for each of the ten most-downloaded alternatives — Fumadocs MDX, next-mdx-remote, mdx-bundler, Nuxt Content, Content Collections, Keystatic, Velite, Contentlayer2, Contentlayer and Astro's content collections.
+  detail: Contentlayer, Velite and Content Collections already have codemod-backed guides, each proven by migrating a real project nobody here wrote. The other seven are written by hand, and every comparison page ends with where the other tool is the better choice.
+
+- key: llms-txt
+  title: llms.txt from your content
+  status: next
+  area: AI
+  summary: Generate llms.txt and llms-full.txt from your collections, so AI assistants read your docs the way you structured them.
+  detail: An afterBuild helper that respects select() projections, so you choose exactly which fields reach a model.
+
+- key: embeddings
+  title: Build-time embeddings
+  status: next
+  area: AI
+  summary: Semantic search and RAG indexes computed at build time and cached by content digest — an unchanged document is never re-embedded.
+  detail: Bring your own embedding function; contentmap handles chunking, caching and emitting a compact index that @contentmap/search can query.
+
+- key: references-typed
+  title: Typed references everywhere
+  status: next
+  area: Types and editors
+  summary: ctx.documents() and reference() narrowed to the referenced collection's exact type, with no annotations.
+  detail: Already correct at runtime; this closes the inference gap so a typo in a referenced field is a type error, not undefined.
+
+- key: explicit-dts
+  title: Explicit .d.ts emission
+  status: next
+  area: Types and editors
+  summary: Structural type declarations as an alternative to the trampoline, for projects whose tooling cannot resolve the config type.
+  detail: output.types already accepts "explicit"; this finishes it for every schema library and adds it to the user-project typecheck gate.
+
+- key: more-codemods
+  title: Codemods for more tools
+  status: next
+  area: Ecosystem
+  summary: '@contentmap/migrate extended from Contentlayer, Velite and Content Collections to Fumadocs MDX, Nuxt Content and Astro''s content collections, whose configs declare collections and schemas the codemod can convert.'
+  detail: Each converter ships with fixtures migrated and built in CI, and a report that lists whatever still needs a human, as the existing three do.
+
+- key: image-transforms
+  title: Responsive images
+  status: next
+  area: Content
+  summary: AVIF and WebP variants and srcset generation in @contentmap/image, content-hashed and cached like every other asset.
+  detail: Optional and sharp-backed, so a project that only wants dimensions and placeholders keeps today's footprint.
+
+- key: runtimes
+  title: Bun and Deno in CI
+  status: next
+  area: Ecosystem
+  summary: Both runtimes verified in the CI matrix with the same gates as Node, instead of assumed to work.
+
+- key: stable-ids-and-paths
+  title: Stable ids and paths
+  status: next
+  area: Content
+  summary: Three behaviours that are wrong but that existing projects may rely on, changed together in one release with upgrade notes.
+  detail: A data file holding a one-item array gives that document the file's own id, so adding a second item renames it from "authors" to "authors[0]" and breaks every reference to it. "-c" resolves against the working directory while "-o" and "--cache-dir" resolve against the config's directory. And ctx.emitFile() returns an absolute path on the build machine, which can end up in output. Each fix changes ids or paths a project may already depend on, so they ship together in one release, with notes on how to move.
+
+- key: perf-history
+  title: Published performance history
+  status: next
+  area: Performance
+  summary: The pinned benchmark container run automatically for every release on dedicated hardware, so a regression is visible the day it lands.
+  detail: The container, the dedicated server and the dated history on the website exist since 1.2; runs are still started by hand. Next is running the suite for every release and failing it on a regression.
+
+- key: cms-loaders
+  title: First-party CMS loaders
+  status: later
+  area: Sources
+  summary: Sanity, Contentful, Storyblok, Payload and Notion on top of the http() primitive — typed, cached and frozen-build safe.
+
+- key: i18n
+  title: Localised collections
+  status: later
+  area: Content
+  summary: Locale-aware collections with fallback chains and per-locale queries. No tool in this space does it properly yet.
+
+- key: more-frameworks
+  title: More frameworks proven in CI
+  status: later
+  area: Ecosystem
+  summary: Remix, Eleventy, Docusaurus and Angular (Analog) added to the example applications CI builds on every commit.
+
+- key: monorepo
+  title: Monorepo support
+  status: later
+  area: Ecosystem
+  summary: Several configs in one repository, shared collections and project references, without builds stepping on each other.
+
+- key: link-check
+  title: Broken-link and reference checks
+  status: later
+  area: Content
+  summary: contentmap check catches a link to a document that does not exist, or a reference to one that was renamed, before a reader does.
+
+- key: static-queries
+  title: Static query extraction
+  status: exploring
+  area: Performance
+  summary: Scan application code for select() calls and emit exactly the projected shape, skipping the index entirely.
+
+- key: mcp
+  title: An MCP server for your content
+  status: exploring
+  area: AI
+  summary: contentmap mcp exposes your collections to AI agents as typed, queryable tools — the same query API your app uses.
+
+- key: live-collections
+  title: Live collections
+  status: exploring
+  area: Sources
+  summary: Request-time loaders with in-band errors, for content that cannot be built ahead of time.
+
+- key: lsp
+  title: Editor integration
+  status: exploring
+  area: Types and editors
+  summary: Go to definition from a reference to the document it names, and hover cards showing a document's validated data.
+
+- key: plugin-api
+  title: A documented plugin API
+  status: exploring
+  area: Ecosystem
+  summary: A stable surface for third-party renderers, loaders and parsers, recorded under api/ like everything else.

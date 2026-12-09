@@ -1,0 +1,231 @@
+---
+title: Rendering content
+description: Turn Markdown and MDX into something a page can show. Choosing a renderer, highlighting code, headings and tables of contents, excerpts, and rendering safely.
+sidebar:
+  order: 11
+---
+import { Aside, Tabs, TabItem } from '@astrojs/starlight/components'
+import Install from '~/components/Install.astro'
+
+contentmap ships no renderer. A collection of YAML files never needs one, so core does not carry one, and you add the one your content needs. Rendering happens in your [transform](/contentmap/docs/guides/transforms/), at build time: the HTML, or the compiled MDX, becomes a field of the document like any other, and your page reads it.
+
+## Choosing a renderer
+
+| | [`@contentmap/markdown`](/contentmap/docs/packages/markdown/) | [`@contentmap/unified`](/contentmap/docs/packages/unified/) | [`@contentmap/mdx`](/contentmap/docs/packages/mdx/) |
+| --- | --- | --- | --- |
+| Built on | marked | remark and rehype | @mdx-js/mdx |
+| Config key | `renderer` | `renderer` | `mdx` |
+| Called with | `ctx.markdown()` | `ctx.markdown()` | `ctx.mdx()` |
+| Produces | an HTML string | an HTML string | a JavaScript function body, for `run()` |
+| Plugins | marked extensions | remark and rehype plugins | remark, rehype and recma plugins |
+| GFM, heading ids | on by default | on by default | add `remark-gfm` and `rehype-slug` yourself |
+| Raw HTML in the source | passed through | dropped unless `allowDangerousHtml` | compiled as JSX |
+| Weight | one package, no dependencies | the remark and rehype tree | most of a unified pipeline |
+
+The short version:
+
+- **Plain Markdown** → `@contentmap/markdown`. It is the default for a reason: small, fast, and enough for most sites.
+- **Markdown that needs a remark or rehype plugin** → `@contentmap/unified`. marked cannot run them, and there is no adapter.
+- **Components in your content** → `@contentmap/mdx`. It takes remark and rehype plugins too, so it does not need unified alongside.
+
+`renderer` and `mdx` are separate config keys, so one project can render `.md` collections with a renderer and `.mdx` collections with the MDX compiler.
+
+## A complete setup
+
+```ts title="contentmap.config.ts"
+import { defineCollection, defineConfig } from 'contentmap'
+import { markdown } from '@contentmap/markdown'
+import { shiki } from '@contentmap/shiki'
+import { z } from 'zod'
+
+const posts = defineCollection({
+  directory: 'content/posts',
+  include: '**/*.md',
+  schema: z.object({
+    title: z.string(),
+    date: z.coerce.date(),
+    content: z.string()
+  }),
+  transform: async (doc, ctx) => ({
+    ...doc,
+    slug: ctx.meta.slug,
+    html: await ctx.markdown(),
+    toc: await ctx.toc(),
+    excerpt: await ctx.excerpt({ length: 200 }),
+    readingTime: await ctx.readingTime()
+  }),
+  // Rendered output and the TOC are only needed on the post's own page.
+  heavy: ['content', 'html', 'toc']
+})
+
+export default defineConfig({
+  renderer: markdown({
+    extensions: [await shiki({ theme: { light: 'github-light', dark: 'github-dark' } })]
+  }),
+  collections: { posts }
+})
+```
+
+<Install pkg="@contentmap/markdown @contentmap/shiki" />
+
+Every helper in that transform shares **one** render. The first call renders the body; `excerpt()` and `readingTime()` reuse it, and so does a second `ctx.markdown()`. `toc()` reads its headings from that render too, so every entry and id matches the HTML. Before 1.3.0 `@contentmap/markdown` read them from the source in a separate pass, which missed setext headings and dropped inline code from ids. The one extra render is an excerpt marker, below, which renders only the text before it.
+
+## The helpers
+
+### `ctx.markdown(options?)`
+
+The document's body as HTML, from the configured `renderer`, with relative asset URLs rewritten and the files they point at copied (see [images and assets](/contentmap/docs/guides/images-and-assets/)). Without a renderer it fails the document with `No renderer configured, but ctx.markdown() was called`.
+
+It always renders the document's own body. It does not take a string; to render some other Markdown, call your renderer yourself.
+
+| Option | Default | What it does |
+| --- | --- | --- |
+| `assets` | `true` | Rewrite relative asset URLs and copy the files. `false` leaves every URL as written. |
+| `renderer` | none | Per-call options, passed to the renderer's `toHtml()` as its second argument. `@contentmap/markdown` and `@contentmap/unified` apply them over their configured options for this call, so `ctx.markdown({ renderer: { breaks: true } })` works; a list such as `extensions` or `remarkPlugins` replaces the configured one. Before 1.3.0 both ignored it. |
+
+A call with options renders again rather than reusing the memo, so that `ctx.markdown({ assets: false })` really gets unrewritten output.
+
+### `ctx.plain()`
+
+The body as plain text: tags removed, `<script>` and `<style>` contents dropped, entities decoded, whitespace collapsed. It is derived from the same rendered HTML, so it reads the way the page does. Without a renderer it falls back to stripping tags from the raw body, which keeps reading time and excerpts working for plain-text sources.
+
+### `ctx.excerpt(options?)`
+
+| Option | Default | What it does |
+| --- | --- | --- |
+| `length` | `260` | Maximum characters, when there is no marker. |
+| `separator` | `'<!--more-->'` | A marker in the source. `false` ignores markers. |
+
+If the body contains the separator, the excerpt is the plain text of everything before it, rendered first so `**bold**` comes out as prose, and not truncated. Otherwise it is the plain text cut to at most `length` characters, at the last space before the limit (or at the limit itself, if one word runs through the last 40% of it), with trailing punctuation trimmed and `…` appended. Text no longer than `length` is returned whole.
+
+```md title="content/posts/hello.md"
+---
+title: Hello
+date: 2026-12-01
+---
+This paragraph is the excerpt, **bold** and all.
+
+<!--more-->
+
+The rest of the post.
+```
+
+### `ctx.toc(options?)`
+
+| Option | Default | What it does |
+| --- | --- | --- |
+| `minDepth` | `2` | Shallowest heading level included. |
+| `maxDepth` | `3` | Deepest heading level included. |
+
+Returns a tree: `{ depth, text, id, children }[]`, with `h3`s nested under the `h2` before them. `h1` is left out by default because it is usually the page title. It needs a renderer; without one it fails like `ctx.markdown()`.
+
+```tsx
+function Toc({ entries }: { entries: TocEntry[] }) {
+  return (
+    <ul>
+      {entries.map(entry => (
+        <li key={entry.id}>
+          <a href={`#${entry.id}`}>{entry.text}</a>
+          {entry.children.length > 0 && <Toc entries={entry.children} />}
+        </li>
+      ))}
+    </ul>
+  )
+}
+```
+
+`TocEntry` is exported from `contentmap`.
+
+### `ctx.readingTime(options?)`
+
+Returns `{ minutes, words, characters }`, counted from `ctx.plain()`. `wpm` defaults to 265. `minutes` is rounded up and never less than 1. Chinese, Japanese and Korean text has no spaces to split on, so those characters are counted individually and weighted rather than undercounted as one long word.
+
+## Headings and ids
+
+A table of contents is only useful if its links land. Each renderer assigns heading ids, and `ctx.toc()` returns the same ids:
+
+- **`@contentmap/markdown`** gives every heading an id (`headingIds: true`) and reads the TOC from the source with the same slug function, masking code first so a `#` line in a fenced block is not a heading.
+- **`@contentmap/unified`** runs `rehype-slug`. The TOC is read back out of the rendered HTML, keeping whatever id each heading ended up with, so a rehype plugin that changes ids changes the TOC to match.
+- **`@contentmap/mdx`** assigns none unless you add `rehype-slug`, and `ctx.toc()` goes through the `renderer`, not the MDX compiler. See the [MDX limits](/contentmap/docs/packages/mdx/#limits-worth-knowing).
+
+Either way, ids are lowercase with punctuation removed and spaces turned into hyphens: `## Getting Started` is `getting-started`, and a repeated heading gets a suffix, `getting-started-1`. The two differ on accented letters: `@contentmap/markdown` strips the accent (`café` becomes `cafe`), while `rehype-slug` keeps the letter as written.
+
+## Keep rendered output out of the index
+
+Each collection emits an index, which every list query reads, and one module per document, which only `load()` reads. Which fields go where is decided by `heavy`: a heavy field is left out of the index. The default list is `content`, `html`, `mdx`, `body` and `raw`.
+
+So the field name matters. `html: await ctx.markdown()` stays out of the index; `rendered: await ctx.markdown()` goes into it, and a page listing ten titles ships every post's HTML. The same goes for `code: await ctx.mdx()`, which is why the MDX examples on this site name the field `mdx`.
+
+Two ways to control it:
+
+```ts
+// Add to the heavy list. This replaces the default, so repeat the ones you keep.
+heavy: ['content', 'html', 'toc'],
+
+// Or name exactly what the index carries. `_meta` is always included.
+index: ['title', 'slug', 'date', 'excerpt'],
+```
+
+Listing a field in both `index` and `heavy` is a config error, since it cannot be both. The [querying guide](/contentmap/docs/guides/querying/) shows how `select`, `load` and the index fit together.
+
+## Highlighting code
+
+| Renderer | Use |
+| --- | --- |
+| `@contentmap/markdown` | [`@contentmap/shiki`](/contentmap/docs/packages/shiki/), in `extensions`, as above |
+| `@contentmap/unified` | `@shikijs/rehype` or `rehype-pretty-code`, in `rehypePlugins` |
+| `@contentmap/mdx` | the same rehype plugins, in `mdx({ rehypePlugins })` |
+
+All three highlight at build time, so the browser gets coloured HTML and no highlighter. With a light and dark theme pair, add the CSS that switches them; it is on the [shiki page](/contentmap/docs/packages/shiki/#light-and-dark).
+
+## Rendering on the page
+
+The HTML is a string field. Insert it the way your framework inserts HTML:
+
+<Tabs syncKey="framework">
+  <TabItem label="React">
+
+```tsx
+const post = await posts.load(id)
+return <article dangerouslySetInnerHTML={{ __html: post.html }} />
+```
+
+  </TabItem>
+  <TabItem label="Vue">
+
+```vue
+<article v-html="post.html" />
+```
+
+  </TabItem>
+  <TabItem label="Svelte">
+
+```svelte
+<article>{@html post.html}</article>
+```
+
+  </TabItem>
+  <TabItem label="Astro">
+
+```astro
+<article set:html={post.html} />
+```
+
+  </TabItem>
+</Tabs>
+
+Compiled MDX is not HTML; it is rendered with `run()` and your JSX runtime, as shown on the [MDX page](/contentmap/docs/packages/mdx/#rendering-it).
+
+### Rendering on the page safely
+
+Every one of those inserts HTML without escaping it, so what the renderer produced is what the browser runs. Whether that is safe depends on who wrote the content:
+
+- **`@contentmap/markdown` passes raw HTML through.** A `<script>` tag or an `onclick` attribute in a Markdown file reaches the page unchanged. Fine for content you and your team write; not for anything else.
+- **`@contentmap/unified` drops raw HTML** unless you set `allowDangerousHtml: true`. For untrusted content that must keep some HTML, turn it on and add a sanitiser such as `rehype-sanitize` to `rehypePlugins`, after `rehype-raw` has parsed it.
+- **MDX is code.** JSX and expressions in an MDX file execute when the page renders. Only compile MDX from people you would let commit to your repository.
+
+`ctx.plain()`, `ctx.excerpt()` and the `text` of each TOC entry are **decoded text**, not HTML: `&lt;script&gt;` in the source comes back as `<script>`. Render them as text, which every framework does by default (`{post.excerpt}`), and never through `dangerouslySetInnerHTML`, `v-html`, `{@html}` or `set:html`.
+
+<Aside type="tip">
+Rendering at build time means none of this costs your users anything. The renderer, the highlighter and the MDX compiler run in your build; the browser receives a string.
+</Aside>

@@ -1,0 +1,28 @@
+---
+title: Release history
+description: Every contentmap release, newest first, with its date and what it changed, read from GitHub Releases at build time.
+sidebar:
+  order: 1
+---
+
+import { LinkCard, CardGrid } from '@astrojs/starlight/components'
+import ReleaseHistory from '~/components/ReleaseHistory.astro'
+
+All 13 packages share one version number and are released together, so `contentmap@1.2.1` and `@contentmap/vite@1.2.1` always belong to the same release. A **feature** release adds options or packages without breaking existing code; a **patch** release only fixes bugs. The [stability policy](/contentmap/docs/project/stability/) says exactly what each kind may change.
+
+This list is built from [GitHub Releases](https://github.com/satvikmaker/contentmap/releases) by contentmap itself, through the `http()` loader, so it can't drift from what was published. Each version links to its full release notes.
+
+<CardGrid>
+  <LinkCard title="Release notes" href="/contentmap/releases/" description="Every release in full, with upgrade instructions." />
+  <LinkCard title="RSS feed" href="/contentmap/releases/rss.xml" description="New releases in your feed reader." />
+</CardGrid>
+
+## Every release
+
+<ReleaseHistory />
+
+## How a release is made
+
+Changes land on `main` with a [changeset](https://github.com/changesets/changesets) describing them. Once `changeset version` has bumped the packages on `main`, a release is cut by hand from the release workflow. It runs the build, type checks and tests again, publishes every package to npm with provenance through trusted publishing, tags the commit, and creates the GitHub release from a hand-written note in [`.github/release-notes/`](https://github.com/satvikmaker/contentmap/tree/main/.github/release-notes). That note is written for someone upgrading, not as a commit log, and this site is rebuilt as soon as it's published. [Contributing](/contentmap/docs/project/contributing/) has the details.
+
+Per-package changelogs, with every change and the commit that made it, live beside each package, for example [`packages/contentmap/CHANGELOG.md`](https://github.com/satvikmaker/contentmap/blob/main/packages/contentmap/CHANGELOG.md).

@@ -1,0 +1,75 @@
+{
+  "schema": 1,
+  "source": "readme",
+  "date": "2026-08-21",
+  "title": "First published comparison, 1,000 Markdown documents",
+  "command": "pnpm bench:compare",
+  "script": "scripts/bench-compare.mjs",
+  "commit": "24f07ee",
+  "corpus": 1000,
+  "machine": {
+    "cpu": "not recorded",
+    "os": "not recorded"
+  },
+  "timingsReliable": false,
+  "note": "Recovered from the README at commit 24f07ee, before results were saved as files. Install sizes and package counts were published in MB to one decimal place, and are stored here at that precision. Build times were not published, because every timing available was taken on a machine under heavy load. The bundle figure is the published share of the corpus (17.9%) applied to the corpus, which the script generates identically on every run. Exact versions were not recorded: the versions shown are the newest that matched the ranges the script installed on that day.",
+  "tools": [
+    {
+      "id": "contentmap",
+      "label": "contentmap",
+      "version": "0.1.0",
+      "validator": "zod 4",
+      "packages": 10,
+      "installBytes": 7340032
+    },
+    {
+      "id": "content-collections",
+      "label": "Content Collections",
+      "version": "0.15.2",
+      "validator": "zod 3",
+      "packages": 41,
+      "installBytes": 65745715
+    },
+    {
+      "id": "velite",
+      "label": "Velite",
+      "version": "0.4.0",
+      "validator": "built in",
+      "packages": 131,
+      "installBytes": 57252250
+    },
+    {
+      "id": "contentlayer2",
+      "label": "Contentlayer2",
+      "version": "0.5.8",
+      "validator": "built in",
+      "packages": 287,
+      "installBytes": 140509184
+    }
+  ],
+  "bundle": {
+    "command": "pnpm bench:bundle",
+    "script": "scripts/bundle-size.mjs",
+    "documents": 5000,
+    "question": "What does a page that renders 10 cards from a 5,000-document collection ship?",
+    "corpusKb": 7482.7,
+    "contentmapKb": 1339.4,
+    "contentmapGzipKb": 146,
+    "contentCollectionsKb": 16739.5,
+    "contentCollectionsDate": "2026-08-19",
+    "runtimeGzipBytes": 684,
+    "runtimeBudgetBytes": 1024
+  },
+  "footprint": {
+    "command": "pnpm verify:footprint",
+    "script": "scripts/footprint.mjs",
+    "core": {
+      "packages": 9,
+      "mb": 2.7
+    },
+    "withZod": {
+      "packages": 10,
+      "mb": 7.0
+    }
+  }
+}

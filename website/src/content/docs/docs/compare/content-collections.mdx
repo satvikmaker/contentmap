@@ -1,0 +1,160 @@
+---
+title: contentmap vs Content Collections
+description: Both take Standard Schema and fail on invalid content. They differ in what they emit, how relations resolve, how you query and which frameworks they support.
+sidebar:
+  order: 10
+  label: Content Collections
+---
+
+import { LinkCard } from '@astrojs/starlight/components'
+import BenchmarkVs from '~/components/BenchmarkVs.astro'
+
+[Content Collections](https://www.content-collections.dev), by Sebastian Sdorra, turns Markdown, MDX, YAML and JSON files into typed arrays, validated with any [Standard Schema](https://standardschema.dev) library, with adapters for Next.js, Vite, Remix and SolidStart and a CLI for everything else. It had 1.1 million npm downloads in the month to 9 December 2026. It is actively maintained: as of that date its latest release is `@content-collections/core` 0.15.5, published on 2 December 2026.
+
+It is the closest tool to contentmap. Both define a collection with `defineCollection({ name, directory, include, schema, transform })`, and both fail the build on a document that breaks its schema. The difference is what they emit: Content Collections writes one array per collection, so a page that imports it imports every document with its content; contentmap writes an index of light fields plus one module per document, with typed queries over the index.
+
+## At a glance
+
+|                                     | contentmap 1.2                                                        | Content Collections 0.15                                                   |
+| ----------------------------------- | --------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| Tied to                             | nothing: a CLI, plus integrations for Vite, Next.js, Nuxt, Astro and webpack | nothing: a CLI, plus adapters for Next.js, Vite, Remix (Vite), SolidStart and Vinxi |
+| Schema                              | any Standard Schema validator                                         | any Standard Schema validator                                              |
+| A document fails its schema         | the build fails                                                       | the build fails                                                            |
+| Output                              | an index of light fields, plus a module per document                  | one array per collection (`allPosts`), every document with its content     |
+| Querying                            | generated queries: `where`, `select`, `sortBy`, `groupBy`, `limit`, `load` | the array, with `Array` methods                                        |
+| Another collection in a transform   | `ctx.resolve()`, `ctx.documents()`: built on demand, always transformed | `context.documents()`: transformed only if declared earlier in `content` |
+| Markdown and MDX                    | `ctx.markdown()` with marked or unified; `ctx.mdx()` with `@mdx-js/mdx` | `compileMarkdown()` with unified; `compileMDX()` with mdx-bundler, which bundles imports |
+| Images                              | `ctx.image()`: copied, hashed, measured, with a thumbhash placeholder | no image helper; your own code in a transform                              |
+| Remote content                      | the `http()` loader, with `revalidate` and `--frozen`                 | `fetch` inside a transform, memoised with `cache()`                        |
+| After the build                     | one `afterBuild` hook that sees every collection                      | `onSuccess` on each collection                                             |
+| Parsers                             | frontmatter, frontmatter-only, YAML, JSON (as JSON5), JSONC, TOML, raw, your own | frontmatter, frontmatter-only, JSON, YAML, your own                        |
+| Activity, as of 9 Dec 2026          | 1.2.1 released 9 Dec 2026                                             | 0.15.5 released 2 Dec 2026                                                 |
+
+The Content Collections rows were read from the published 0.15.5 packages, their types and source, and its documentation. The schema-violation and `documents()` rows were checked by building the same files with both tools on 9 December 2026.
+
+## Measured
+
+<BenchmarkVs tool="content-collections" />
+
+## Where contentmap is better
+
+### A listing page ships the listing, not the corpus
+
+Content Collections generates `.content-collections/generated/allPosts.js`, one array holding every post with its content. A page that lists ten titles imports that array, so it carries every body, and it grows with the collection:
+
+```ts title="app/page.tsx (Content Collections)"
+import { allPosts } from 'content-collections'
+
+const latest = allPosts.slice(0, 10).map(post => post.title)
+```
+
+contentmap writes an index of light fields and a module per document. Fields named `content`, `html`, `mdx`, `body` or `raw` stay out of the index by default, so the same page imports no bodies at all:
+
+```ts title="app/page.tsx"
+import { posts } from 'contentmap/generated'
+
+const latest = posts.select('title', 'slug').sortBy('date', 'desc').limit(10).all()
+```
+
+The page that renders one post calls `await posts.load(id)`, which imports that post's module and nothing else. The bundle row in the table above measures a listing page like this one. [Querying](/contentmap/docs/guides/querying/#what-your-bundle-pays-for) explains which calls import what.
+
+### Relations do not depend on declaration order
+
+In Content Collections 0.15.5, `context.documents(authors)` inside the posts transform returns authors as their own transform left them only when `authors` comes before `posts` in `content: [...]`. Declared after it, the same call returns them as the schema left them, without the fields their transform adds. On 9 December 2026, with an `authors` transform that adds `initials`, the posts saw `_meta, content, initials, name` with `content: [authors, posts]` and `_meta, content, name` with `content: [posts, authors]`.
+
+contentmap builds a collection on demand when a transform asks for it, so the answer is the same whatever the order:
+
+```ts title="contentmap.config.ts"
+import { defineCollection, defineConfig } from 'contentmap'
+import { z } from 'zod'
+
+const authors = defineCollection({
+  directory: 'content/authors',
+  include: '*.md',
+  schema: z.object({ name: z.string() }),
+  transform: author => ({ ...author, initials: author.name.slice(0, 1) })
+})
+
+const posts = defineCollection({
+  directory: 'content/posts',
+  include: '*.md',
+  schema: z.object({ title: z.string(), author: z.string() }),
+  transform: async (post, ctx) => ({
+    ...post,
+    // always the transformed author, initials included
+    author: await ctx.resolve(authors, post.author)
+  })
+})
+
+// posts first: it changes nothing
+export default defineConfig({ collections: { posts, authors } })
+```
+
+`ctx.resolve()` also fails the build, naming the file, when the id does not exist, where a `find()` over `documents()` returns `undefined` and leaves the check to you. For large targets, `ctx.reference()` stores the id and the target loads on its own. See [references](/contentmap/docs/guides/references/).
+
+### Queries, typed by what you select
+
+Content Collections gives you the array, which is simple and familiar. contentmap generates a query for each collection, and `select()` narrows the row type, so a field you did not select is a type error rather than an `undefined` at runtime:
+
+```ts
+import { posts } from 'contentmap/generated'
+
+const cards = posts.where({ draft: false }).select('title', 'slug').all()
+cards[0].date // type error: 'date' was not selected
+
+const byCategory = posts.select('title', 'slug').groupBy('category')
+// Map<string, Pick<Post, 'title' | 'slug'>[]>
+
+const page2 = posts.sortBy('date', 'desc').skip(10).limit(10).all()
+```
+
+See [querying](/contentmap/docs/guides/querying/) and the [query API](/contentmap/docs/reference/query-api/).
+
+### Integrations for Nuxt, Astro and webpack
+
+Content Collections' documentation lists adapters for Next.js, Vite, Remix and SolidStart, with SvelteKit and Qwik through its Vite adapter and a CLI for anything else. contentmap has integrations for [Vite](/contentmap/docs/frameworks/vite/), [Next.js](/contentmap/docs/frameworks/next/), [Nuxt](/contentmap/docs/frameworks/nuxt/), [Astro](/contentmap/docs/frameworks/astro/) and [webpack](/contentmap/docs/frameworks/webpack/), and every one runs the same build as `contentmap build`: in a production build it fails on exactly what makes the CLI exit 1, with the same report. CI builds real Next.js, Nuxt, Astro and webpack apps with their own toolchains, and compares a Vite build with the plugin against the same app built by the CLI. On Astro, `@contentmap/astro` is a loader for Astro's own content layer, so `getCollection()` serves what contentmap built.
+
+### Images, remote content and one hook after the build
+
+Three jobs Content Collections leaves to your own code in a transform are built in:
+
+```ts
+transform: async (post, ctx) => ({
+  ...post,
+  cover: await ctx.image(post.cover) // { src, width, height, aspectRatio, placeholder, ... }
+})
+```
+
+- **Images.** With [`@contentmap/image`](/contentmap/docs/packages/image/), `ctx.image()` copies the file into the output under a hashed name and returns its dimensions, and a thumbhash placeholder when sharp is installed. Content Collections 0.15.5 has no image helper, so measuring or copying an image is your own code.
+- **Remote content.** A collection can take [`loader: http({ url })`](/contentmap/docs/guides/remote-content/) instead of files, validated and transformed like any other. `--frozen` builds from the last snapshot without touching the network, and fails rather than quietly building something different.
+- **`afterBuild`.** One [hook](/contentmap/docs/guides/after-build/) runs after every successful build with every collection's documents, which is where a search index or a feed that spans collections belongs. Content Collections' `onSuccess` runs per collection.
+
+### The same choice on invalid content, with more options
+
+Both tools fail the build on a schema violation by default. contentmap's `onValidationError` lets you choose what a violation does, and `--on-validation-error` overrides it for one run:
+
+| `onValidationError` | The document | The build |
+| --- | --- | --- |
+| `'fail'` (default) | dropped, reported as an error | fails |
+| `'warn'` | kept as written, reported | passes |
+| `'skip'` | dropped, reported | passes |
+| `'ignore'` | dropped silently | passes |
+
+Each violation is reported with the file and the field, and with the line and a code frame when the field is in the file. See [diagnostics and CI](/contentmap/docs/guides/diagnostics-and-ci/).
+
+## Where Content Collections is the better choice
+
+- **MDX that imports things.** `compileMDX()` bundles each file's imports with mdx-bundler, so an `.mdx` file can import a component or a data file. [`@contentmap/mdx`](/contentmap/docs/packages/mdx/) compiles each file on its own, and you pass components in when rendering.
+- **A longer track record.** Content Collections has been on npm since January 2024 and is widely used; contentmap first shipped on 21 August 2026.
+- **Remix and SolidStart.** It has dedicated adapters for both. contentmap reaches them through `@contentmap/vite`, and those setups are not built in contentmap's CI.
+- **Small collections.** If a collection is small enough that shipping it whole costs nothing, a plain array is the simpler thing to hold.
+
+## Moving over
+
+`npx @contentmap/migrate` reads `content-collections.ts` and writes `contentmap.config.ts` beside it. Your schema is lifted as written, because both tools take the same validators.
+
+<LinkCard
+  title="Migrating from Content Collections"
+  href="/contentmap/docs/migrate/from-content-collections/"
+  description="The schema lifted as-is, _meta onto the context, onSuccess to afterBuild, and the svgl migration."
+/>

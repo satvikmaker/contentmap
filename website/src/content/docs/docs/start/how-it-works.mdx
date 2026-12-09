@@ -1,0 +1,207 @@
+---
+title: How it works
+description: The pipeline from config to typed modules, the runtime that queries them, the caches that keep rebuilds small, and why the CLI is the product.
+sidebar:
+  order: 2
+---
+import { FileTree, Aside } from '@astrojs/starlight/components'
+
+A build is one pipeline, run the same way by `contentmap build`, `contentmap dev` and every framework integration:
+
+```
+config → collect → read → parse → validate → transform → emit → types → afterBuild
+```
+
+Each stage below links to the source that implements it. Several of the design choices exist because another tool in this space got that stage wrong, and the comments in the source say which.
+
+## 1. Find and load the config
+
+contentmap looks for `contentmap.config.ts`, `.mts`, `.js` or `.mjs`, in that order, in the project root (the directory you run the command in), unless you name a file with `--config`. It never walks up into parent directories, so a package inside a monorepo cannot silently pick up the workspace's config.
+
+The config is loaded with Node's own `import()`, which strips TypeScript types natively, and falls back to [jiti](https://github.com/unjs/jiti) only when Node cannot handle the file. The import URL is cache-busted with a digest of the config's source and its local imports, so an edit always reloads it and identical content never leaks a second copy into Node's module registry. Its relative imports, one level deep and including `await import('./schema.ts')`, are recorded too, so `contentmap dev` reloads the config when you edit one.
+
+Then the config is checked before anything is read. Every collection needs a name that is a valid JavaScript identifier, because it becomes an export; names and generated type names must be unique; a collection has either `directory` and `include`, or a `loader`, never both; `schema` must implement Standard Schema; and a field cannot be listed in both `index` and `heavy`. A mistake here is a `ConfigError` naming the fix, not a confusing failure three stages later.
+
+Source: [`config/resolve.ts`](https://github.com/satvikmaker/contentmap/blob/main/packages/contentmap/src/config/resolve.ts), [`config/load.ts`](https://github.com/satvikmaker/contentmap/blob/main/packages/contentmap/src/config/load.ts)
+
+## 2. Collect
+
+Each file-based collection globs its `include` patterns inside `directory`, minus `exclude`, with [tinyglobby](https://github.com/SuperchupuDev/tinyglobby). Only files match, wildcards skip dotfiles and dot-directories, and the list is sorted so two machines see the same order.
+
+Creating a builder does no I/O at all. Nothing is globbed, read or reported until `build()` runs, and events emitted before a listener subscribes are replayed to it. That ordering is deliberate: a tool that starts reading in its constructor can report read errors before anyone is listening, and they vanish.
+
+## 3. Read, with bounded concurrency
+
+Files are read at most 64 at a time (`readConcurrency` in the config), never with an unbounded `Promise.all`. An unbounded read of a large corpus can exhaust the process's file descriptors, and a build that then drops the failures has quietly built half your site. Reads, writes and directory scans that hit `EMFILE` or `ENFILE` retry with a short backoff, because peers release descriptors as they finish.
+
+A file that still cannot be read is a `CM_READ` error naming it. It is never skipped in silence. CI holds this to account on every pull request: [`fd-limit-gate.sh`](https://github.com/satvikmaker/contentmap/blob/main/scripts/fd-limit-gate.sh) builds 3,000 documents under `ulimit -n 64` and passes only if all 3,000 come out, or the build exits non-zero.
+
+On a rebuild in the same process, a file whose size and modification time match the last build is not read again. Under a watcher, the watcher is authoritative: a file it did not report is not even checked, and a file it did report is always re-read, even when its mtime looks the same, because mtime has millisecond resolution and two saves inside one millisecond are ordinary while editing.
+
+Source: [`collect/read.ts`](https://github.com/satvikmaker/contentmap/blob/main/packages/contentmap/src/collect/read.ts), [`utils/limit.ts`](https://github.com/satvikmaker/contentmap/blob/main/packages/contentmap/src/utils/limit.ts)
+
+## 4. Parse
+
+A parser is chosen per file, by extension, unless the collection sets `parser`. Your own parsers are tried before the built-in ones.
+
+| Extension | Parser | Body |
+| --- | --- | --- |
+| `.md`, `.mdx`, `.markdown` | frontmatter: YAML between `---`, TOML between `+++`, or JSON between `;;;` | Everything after the frontmatter, in `content` |
+| `.yaml`, `.yml` | YAML | none |
+| `.json` | JSON, read leniently as JSON5 | none |
+| `.jsonc` | JSON with comments | none |
+| `.toml` | TOML | none |
+
+YAML is parsed through [confbox](https://github.com/unjs/confbox), so `time: 12:30` stays the string `"12:30"` instead of becoming the number 750, as a YAML 1.1 parser reads it. Unquoted dates such as `2026-01-01` arrive as `Date` objects; quote a value to keep it a string. A structured file whose root is an array yields one document per item. When the parser reports a position, the error carries the line and column in the original file, frontmatter offset included, and prints a code frame.
+
+Source: [`parsers/`](https://github.com/satvikmaker/contentmap/tree/main/packages/contentmap/src/parsers)
+
+## 5. Validate
+
+Each parsed record goes through your schema's Standard Schema `validate` function. contentmap depends on [`@standard-schema/spec`](https://standardschema.dev), which is types only, and on no validator, so the validator in your `package.json` is the one that runs. Synchronous validators skip the `await`.
+
+A failure is a `CM_VALIDATION` diagnostic with the field path (`nested.deep`, `list[0].a`), a code frame at the key's line when the key is in the file, and, when a required key is missing but the file holds one a couple of edits away, a did-you-mean hint. By default it fails the build. Then contentmap compares the keys that went in with the keys that came out: a frontmatter key your schema discarded is reported as `CM_UNKNOWN_FIELD`, because most validators strip unknown keys without a word and a typo like `catgeory: news` would otherwise do nothing forever. Both policies are configurable; [Schemas](/contentmap/docs/guides/schemas/) has the details.
+
+## 6. Transform
+
+`transform` runs on the validated document with a context, `ctx`, that renders Markdown and MDX, measures images, copies assets, reads other collections and caches expensive work. Whatever it returns becomes the document, and its type becomes the document's type. Files are parsed, validated and transformed up to `concurrency` at a time, which defaults to the machine's available parallelism.
+
+A transform that throws is a `CM_TRANSFORM` error naming the document; it does not crash the build or lose the filename. `ctx.skip()` drops a document on purpose; it is reported as information, not as an error. When a transform reads another collection through `ctx.documents()` or `ctx.resolve()`, that collection is built on demand, so declaration order in the config never changes the result. Two collections that read each other are reported as a reference cycle.
+
+After transforms, documents are checked for duplicate ids (`a.md` and `a/index.md` both mean `a`), sorted by id so output is reproducible, then by the collection's own `sort`. A `single` collection must have exactly one document.
+
+See [Transforms](/contentmap/docs/guides/transforms/) and the [transform context reference](/contentmap/docs/reference/transform-context/).
+
+## 7. Emit
+
+Each collection gets a directory. In the default `modules` format, every document is written as its own module, and the collection's `index.js` holds one small row per document plus a loader for each module:
+
+```js title=".contentmap/posts/index.js"
+// Generated by contentmap. Do not edit.
+import { collection } from 'contentmap/runtime'
+
+const index = [
+{
+    title: "Hello world",
+    date: new Date("2026-01-01T00:00:00.000Z"),
+    draft: false,
+    slug: "hello-world",
+    _meta: {
+      id: "hello-world",
+      path: "hello-world",
+      slug: "hello-world",
+      filePath: "hello-world.md"
+    }
+  }
+]
+
+const modules = {
+  "hello-world": () => import('./hello-world.js')
+}
+
+export const posts = collection(index, modules)
+export default posts
+```
+
+A row carries every field except the heavy ones (`content`, `html`, `mdx`, `body` and `raw` by default), or only the fields you list in `index`, plus a trimmed `_meta`. The document module carries everything.
+
+Output is JavaScript, not JSON, so a `Date` is still a `Date` when you import it, with no revival step. `Map`, `Set`, `bigint`, `RegExp`, `URL` and `undefined` survive the same way. A function, a symbol, a class instance or a circular structure cannot be written, and is a `CM_SERIALIZE` error naming the document and the field.
+
+Writing is careful in three ways:
+
+- **Byte-compare first.** A file whose bytes are unchanged is not rewritten, so its mtime does not move and your dev server does not fire a reload for nothing.
+- **Atomic.** Every generated file is written to a temporary file and renamed into place, so nothing ever reads half a module.
+- **Orphans are removed.** A document you deleted or renamed takes its module with it. Copied assets are tracked in a manifest and cleaned up the same way.
+
+Module filenames come from document ids. A `/` becomes `__`, so `guides/getting-started` is written as `guides__getting-started.js`. Any other character that is not filename-safe is replaced and a short digest of the id appended, so `a b` and `a+b` get different files. The one residual clash, a file literally named `a__b` beside a folder `a` holding `b`, is reported as a `CM_MODULE_COLLISION` error naming both documents.
+
+Source: [`write/emit.ts`](https://github.com/satvikmaker/contentmap/blob/main/packages/contentmap/src/write/emit.ts), [`write/serialize.ts`](https://github.com/satvikmaker/contentmap/blob/main/packages/contentmap/src/write/serialize.ts)
+
+## 8. Types
+
+The generated `index.d.ts` does not contain your types. It imports your config and lets TypeScript infer them:
+
+```ts title=".contentmap/index.d.ts"
+// Generated by contentmap. Do not edit.
+import type __config from "../contentmap.config.ts"
+import type { InferDoc, InferIndex, Query } from 'contentmap'
+
+export type Post = InferDoc<typeof __config, "posts">
+export type PostIndex = InferIndex<typeof __config, "posts">
+export declare const posts: Query<Post, keyof PostIndex>
+
+export {}
+```
+
+Because the types are inferred from the config rather than generated from it, they can never fall out of step with it, and they follow whatever your transform returns, async or not. `output.types: false` skips the file. The schema-level helpers are covered in [Schemas](/contentmap/docs/guides/schemas/#type-helpers).
+
+## 9. After the build
+
+When a build finishes without errors, `afterBuild` hooks run with every document in hand: the place for a search index, a feed, or tag counts. They do not run after a failed build, whose documents are incomplete, or under `contentmap check`, which writes nothing. See [After the build](/contentmap/docs/guides/after-build/).
+
+## What ends up on disk
+
+<FileTree>
+
+- .contentmap/
+  - .cache/ survives `contentmap clean`
+    - assets.json manifest of copied assets, for orphan cleanup
+    - remote/
+      - releases.json last payload and revalidation state of a loader collection
+    - transforms/
+      - posts.json results of `ctx.cache()`
+  - posts/
+    - index.js the index: one row per document, and a lazy loader per module
+    - hello-world.js one document, every field
+    - guides__getting-started.js the document `guides/getting-started`
+  - releases/
+    - index.js
+    - v1.js
+  - site/
+    - index.js a `single` collection: the document itself, not a query
+  - index.js re-exports every collection
+  - index.d.ts types, inferred from your config
+  - package.json `{ "type": "module" }`, so Node never guesses CommonJS
+- public/
+  - _content/
+    - logo-b3284f7c.png an asset copied by `ctx.asset()`, content-hashed
+
+</FileTree>
+
+`remote/` exists only for collections whose loader saves a snapshot, as `http()` does, and `transforms/` only once a transform calls `ctx.cache()`. A `files/` directory appears if a transform calls `ctx.emitFile()`. The output directory (`output.dir`, default `.contentmap`), the cache (`output.cacheDir`, default `.contentmap/.cache`) and the asset directory (`output.assets`, default `public/_content`) are all configurable; see the [configuration reference](/contentmap/docs/reference/configuration/).
+
+## The runtime
+
+`contentmap/runtime` is the only contentmap code that reaches your users. It has no dependencies and uses no `eval`, `Function` or `Proxy`, so it runs under a strict Content Security Policy and on React Native. Minified and gzipped it measured 795 bytes for 1.3.0 on 2026-12-09, against a 1,024-byte budget that CI enforces.
+
+`collection(index, modules)` returns a [`Query`](/contentmap/docs/reference/query-api/). `select`, `where`, `sortBy`, `limit` and `skip` each return a new query over the same index rows. None of them copies a row, and the fields `select` asks for are picked once, by the terminal method: `all()`, `first()`, `count()`, `ids()` or `groupBy()`. All of those read only the index.
+
+`load(id)` and `loadAll()` are the only methods that call a module loader, and every loader is a dynamic `import()`. Bundlers split each dynamic import into its own chunk, so a page that lists posts ships the index and none of the bodies; a page that shows one post fetches that one module. This is why listing never loads bodies: the bodies are not in the module you imported.
+
+The `bundle` format trades this away for small collections. It writes whole documents into the index and no per-document modules, and `load()` resolves from the index instead, so your code does not change. See [`format`](/contentmap/docs/guides/collections/#format).
+
+## Caches and rebuilds
+
+Three things make a rebuild cost what changed rather than what exists.
+
+**In a long-running process** (`contentmap dev`, or a framework integration in dev), the builder keeps the last build in memory. An unchanged file is not re-read, re-parsed, re-validated or re-transformed. A document is rebuilt anyway when something it depends on changed: an image or asset it referenced, a document it embedded with `ctx.resolve()`, a collection it read with `ctx.documents()`, or a file it named with `ctx.addWatchFile()`. Output for each document is keyed by a digest of all of those inputs, not just its source, so a page whose image changed is rewritten even though its Markdown was not.
+
+**Across processes,** `ctx.cache(input, fn)` stores results on disk in `.cache/transforms/`, one file per collection. The key is a digest of the input (with object keys sorted, so `{ a, b }` and `{ b, a }` hit the same entry), your optional `key`, and the config's own digest, so editing the config invalidates everything without you thinking about it. Entries for documents that no longer exist are dropped when the cache is written. Remote collections keep their last payload in `.cache/remote/`, which is what makes `--frozen` builds and `304 Not Modified` responses cheap.
+
+**On disk,** the byte-compare before every write means even a cold `contentmap build` leaves unchanged modules untouched.
+
+The on-disk caches are keyed by content digests, never by modification time. Modification time appears in exactly one place, the in-process check above that saves reading an unchanged file, and there the watcher's report overrides it.
+
+`contentmap clean` and `--clean` remove the generated output but keep the cache, because the cache may hold the only copy of remote content: `build --clean --frozen` in CI would otherwise delete it and then refuse to fetch it again. `--cache-dir` moves the cache, for a CI cache volume or a bundler that empties its output directory. See [Watch mode and caching](/contentmap/docs/guides/watch-and-cache/).
+
+## The CLI is the product
+
+Every integration (`@contentmap/next`, `/vite`, `/nuxt`, `/astro` and `/webpack`) calls the same `createBuilder()` and `build()` the CLI does. None reads, validates or emits content its own way; the Astro loader then hands the built documents to Astro's content store. When a production build has errors, the integration throws a `BuildFailedError` carrying the report `contentmap build` would print, so `next build`, `vite build`, `nuxt build`, `astro build` and webpack fail on exactly what the CLI fails on.
+
+That is tested rather than intended. The test suite asserts that the Vite plugin produces exactly what the CLI does, and that every integration fails where the CLI fails and runs `afterBuild` the same way; `pnpm verify:examples` builds four real applications with their real toolchains on every pull request.
+
+It matters because bundlers change. A content layer that exists only as a bundler plugin stops working the day your framework moves to a bundler without that plugin API. Turbopack has none, which is why `@contentmap/next` builds content before Next starts rather than from inside the bundler. If an integration ever gets in your way, delete it and run `contentmap build` before your build. Nothing is lost.
+
+<Aside type="tip">
+`Builder` is public. If you are writing your own integration, `createBuilder(options).build()` returns the same `BuildResult` the CLI reports from, and `formatDiagnostics(result)` renders it the way the CLI does. See the [runtime reference](/contentmap/docs/reference/runtime/).
+</Aside>

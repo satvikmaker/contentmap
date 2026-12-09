@@ -1,0 +1,235 @@
+---
+title: Custom parsers
+description: The built-in parsers for Markdown, MDX, YAML, JSON, JSONC, TOML and raw text, how each file gets one, and how to add your own with defineParser.
+sidebar:
+  order: 7
+---
+
+A parser turns a file's text into data (and, for prose formats, a body) before your schema validates it. contentmap ships parsers for the common formats and picks one per file by extension. For anything else, `defineParser` adds yours.
+
+## Built-in parsers
+
+| Name               | Extensions                  | Body | Notes                                                                 |
+| ------------------ | --------------------------- | ---- | --------------------------------------------------------------------- |
+| `frontmatter`      | `.md`, `.mdx`, `.markdown`  | Yes  | YAML, TOML or JSON frontmatter; the rest of the file is the body      |
+| `yaml`             | `.yaml`, `.yml`             | No   | YAML 1.2                                                              |
+| `json`             | `.json`                     | No   | Parsed as JSON5, so comments and trailing commas are accepted         |
+| `jsonc`            | `.jsonc`                    | No   | JSON with comments                                                    |
+| `toml`             | `.toml`                     | No   |                                                                       |
+| `raw`              | none                        | Yes  | The whole file is the body; data is empty. Select it by name          |
+| `frontmatter-only` | none                        | No   | Frontmatter as data, body discarded. Select it by name                |
+
+YAML is parsed as YAML 1.2, so `time: 12:30` stays the string `"12:30"`, where a YAML 1.1 parser such as js-yaml 3 reads it as 750 (base 60). A number with a leading zero is still a number: `zip: 01234` is read as `1234`, not as octal 668, but the zero is lost. Quote values whose digits matter, such as `zip: "01234"`, or validate them with `z.string()` so a missing quote fails the build instead of reaching the page.
+
+## How a file gets its parser
+
+Dispatch is **per file, by extension**, not fixed per collection. A collection can mix formats, and each file goes through its own parser:
+
+```ts
+const notes = defineCollection({
+  directory: 'content/notes',
+  include: ['**/*.md', '**/*.yaml'],
+  schema: z.object({ title: z.string() })
+})
+```
+
+For each file, contentmap looks for a parser in this order:
+
+1. The collection's `parser` option, if set, for **every** file in the collection.
+2. Your config's `parsers`, by extension.
+3. The built-in parsers, by extension.
+
+Because your `parsers` come before the built-ins, a custom parser that claims `.md` replaces the built-in frontmatter parser in every collection. Extensions are matched case-insensitively.
+
+A file whose extension has no parser is a `CM_PARSE` error, not a silent skip:
+
+```
+  Parse (1)
+  └─ data/export.xyz
+                  No parser for ".xyz"
+                  Register one with defineParser, or narrow the collection `include` pattern.
+```
+
+### Overriding per collection
+
+`parser` takes a name or a parser object. A name is looked up among your config's `parsers` first, then the built-ins:
+
+```ts
+const snippets = defineCollection({
+  directory: 'content/snippets',
+  include: '**/*.sh',
+  parser: 'raw',
+  schema: z.object({ content: z.string() })
+})
+```
+
+An unknown name stops the build with `Unknown parser "…"`.
+
+## Frontmatter
+
+The `frontmatter` parser reads a block at the very start of the file. The opening delimiter picks the format:
+
+```md title="YAML"
+---
+title: Hello
+tags: [intro]
+---
+
+The body.
+```
+
+```md title="TOML"
++++
+title = "Hello"
+tags = ["intro"]
++++
+
+The body.
+```
+
+```md title="JSON"
+;;;
+{ "title": "Hello", "tags": ["intro"] }
+;;;
+
+The body.
+```
+
+The JSON form is parsed as JSON5 too. A leading byte-order mark is ignored. A file with no frontmatter block is all body, with empty data. Frontmatter must be a mapping: a list or a bare value at the top is a parse error. Parse errors are reported with line numbers relative to the whole file, not the block, and a code frame pointing at the line.
+
+## Bodies and the `content` field
+
+A parser with a body (`frontmatter`, `raw`, or your own with `hasBody: true`) hands it on in two places:
+
+- **`ctx.body`**, in the transform, always.
+- **The `content` field**, passed to your schema, unless the file's data already has a `content` key. Declare `content` in the schema to keep the body in the document; leave it out and it is dropped, without an unknown-field warning.
+
+`content` is one of the default [heavy fields](/contentmap/docs/guides/collections/), so it stays out of the eager index and arrives with `load()`.
+
+## Several documents from one file
+
+When a structured file holds an **array** at its root, each item becomes its own document:
+
+```yaml title="content/team/people.yaml"
+- name: Ada
+  role: Engineering
+- name: Grace
+  role: Research
+```
+
+The ids are the file's id with the index appended: `people[0]`, `people[1]`. An array of one item keeps the plain id, `people`. Every item must be an object; anything else is a parse error such as `yaml: array item 1 must be an object`. All the items share the file's `_meta.path` and `_meta.slug`, so give the items a field of their own (`slug`, `key`) if pages need to tell them apart in a URL.
+
+## Writing a parser: `defineParser`
+
+A `Parser` has four members:
+
+- **`name`**: used in diagnostics and by a collection's `parser` option.
+- **`extensions`**: lower-case, with the leading dot. Empty if it should only be selected by name.
+- **`hasBody`**: whether `parse` returns a body.
+- **`parse({ content, path })`**: returns `{ data, body? }`, or an array of them for several documents from one file. It may be `async`.
+
+Here is a complete CSV parser, one document per row:
+
+```ts title="contentmap.config.ts"
+import { defineCollection, defineConfig, defineParser } from 'contentmap'
+import { z } from 'zod'
+
+/** One CSV line into cells, honouring double-quoted fields. */
+function cells(line: string): string[] {
+  const out: string[] = []
+  let cell = ''
+  let quoted = false
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i]
+    if (quoted && ch === '"' && line[i + 1] === '"') {
+      cell += '"'
+      i++
+    } else if (ch === '"') {
+      quoted = !quoted
+    } else if (ch === ',' && !quoted) {
+      out.push(cell)
+      cell = ''
+    } else {
+      cell += ch
+    }
+  }
+  out.push(cell)
+  return out
+}
+
+const csv = defineParser({
+  name: 'csv',
+  extensions: ['.csv'],
+  hasBody: false,
+  parse({ content }) {
+    const [header, ...rows] = content.trim().split(/\r?\n/)
+    if (header === undefined) return []
+    const keys = cells(header)
+    return rows.map((row, index) => {
+      const values = cells(row)
+      if (values.length !== keys.length) {
+        // A numeric `line` gives the diagnostic a code frame at that line.
+        throw Object.assign(new Error(`expected ${keys.length} cells, found ${values.length}`), {
+          line: index + 2
+        })
+      }
+      return { data: Object.fromEntries(keys.map((key, i) => [key, values[i]])) }
+    })
+  }
+})
+
+const products = defineCollection({
+  directory: 'content/products',
+  include: '*.csv',
+  schema: z.object({
+    sku: z.string(),
+    name: z.string(),
+    price: z.coerce.number()
+  })
+})
+
+export default defineConfig({ parsers: [csv], collections: { products } })
+```
+
+Every cell arrives as a string, which is why the schema uses `z.coerce.number()`: parsing stays dumb, and the schema decides what a field means. A file `content/products/catalogue.csv` with several rows produces documents `catalogue[0]`, `catalogue[1]` and so on; with one row, just `catalogue`.
+
+### Errors from a parser
+
+Anything `parse` throws becomes a `CM_PARSE` error against the file, with the hint `Parsed with the "csv" parser.` The first line of the error message is used. To put a caret on the right line, give the error a numeric `line` (and optionally `column`), counted from 1 in the whole file, as above. contentmap also reads a position from a message ending in `(line:column)`, or containing `line N, column M`, which covers most parsing libraries without any work.
+
+### A parser with a body
+
+For a prose format, set `hasBody: true` and return the body alongside the data. This one reads email-style headers, then a blank line, then text:
+
+```ts
+const letter = defineParser({
+  name: 'letter',
+  extensions: ['.letter'],
+  hasBody: true,
+  parse({ content }) {
+    const [head = '', ...rest] = content.split(/\r?\n\r?\n/)
+    const data = Object.fromEntries(
+      head
+        .split(/\r?\n/)
+        .filter(line => line.includes(':'))
+        .map(line => {
+          const at = line.indexOf(':')
+          return [line.slice(0, at).trim().toLowerCase(), line.slice(at + 1).trim()]
+        })
+    )
+    return { data, body: rest.join('\n\n') }
+  }
+})
+```
+
+The body then works with `ctx.markdown()`, `ctx.excerpt()` and the rest, exactly as a Markdown file's does.
+
+### Reusing the built-ins
+
+The built-in parsers are exported (`frontmatterParser`, `frontmatterOnlyParser`, `yamlParser`, `jsonParser`, `jsoncParser`, `tomlParser`, `rawParser`, and `builtinParsers`), as are `splitFrontmatter` and `parseFrontmatterBlock`. To give the frontmatter parser another extension, spread it under a new name:
+
+```ts
+import { defineParser, frontmatterParser } from 'contentmap'
+
+const markdoc = defineParser({ ...frontmatterParser, name: 'markdoc', extensions: ['.mdoc'] })
+```

@@ -33,7 +33,8 @@ pnpm-debug.log*
 .bench-*/
 .bundle-*/
 
-docs/
+# Anchored: an unanchored docs/ also ignored the website's src/content/docs/
+/docs/
 .wb-*/
 .vite-e2e-*/
 .types-*/
@@ -53,6 +54,12 @@ examples/*/.next
 examples/*/next-env.d.ts
 examples/*/.nuxt
 examples/*/.output
+# Astro's generated types and content store
+website/.astro/
 
 # contentmap generated output
 .contentmap
+
+# Claude Code: agent worktrees and the local preview config
+.claude/worktrees/
+.claude/launch.json

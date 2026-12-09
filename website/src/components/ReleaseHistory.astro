@@ -1,0 +1,133 @@
+---
+/**
+ * Every published version, newest first, from the same GitHub Releases feed the
+ * releases page reads. A release published on GitHub appears here on the next
+ * site build without anyone editing this page.
+ */
+import { releases } from 'contentmap/generated'
+import { isoDate, shortDate, url } from '~/lib/format'
+
+const all = releases
+  .select('version', 'name', 'date', 'summary', 'kind', 'url')
+  .where(r => !r.draft && !r.prerelease)
+  .sortBy('order', 'desc')
+  .all()
+
+// One group per release line (1.2, 1.1, …), the way people talk about versions.
+const lines = new Map<string, typeof all>()
+for (const r of all) {
+  const line = r.version.split('.').slice(0, 2).join('.')
+  lines.set(line, [...(lines.get(line) ?? []), r])
+}
+const label = { major: 'Major', minor: 'Feature', patch: 'Patch' } as const
+---
+
+<div class="cm-history not-content">
+  {
+    [...lines].map(([line, items]) => (
+      <section>
+        <h3 id={`line-${line.replace('.', '-')}`}>
+          {line}
+          <span>
+            {items.length} release{items.length === 1 ? '' : 's'}
+          </span>
+        </h3>
+        <ol>
+          {items.map(r => (
+            <li class={r.kind}>
+              <a class="version" href={url(`releases/#v${r.version}`)}>
+                {r.version}
+              </a>
+              <time datetime={isoDate(r.date)}>{shortDate(r.date)}</time>
+              <span class="kind">{label[r.kind as keyof typeof label]}</span>
+              <div class="body">
+                <strong>{r.name}</strong>
+                <p>{r.summary}</p>
+              </div>
+            </li>
+          ))}
+        </ol>
+      </section>
+    ))
+  }
+</div>
+
+<style>
+  .cm-history section + section {
+    margin-top: 2rem;
+  }
+  .cm-history h3 {
+    display: flex;
+    align-items: baseline;
+    gap: 0.6rem;
+    font-size: var(--sl-text-h4);
+    color: var(--sl-color-white);
+    margin: 0 0 0.6rem;
+  }
+  .cm-history h3 span {
+    font-size: var(--sl-text-sm);
+    font-weight: 400;
+    color: var(--sl-color-gray-3);
+  }
+  ol {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    border: 1px solid var(--cm-border);
+    border-radius: var(--cm-radius-sm);
+    overflow: hidden;
+  }
+  li {
+    display: grid;
+    grid-template-columns: 4.5rem 6.5rem 4.5rem 1fr;
+    gap: 0.9rem;
+    align-items: baseline;
+    padding: 0.8rem 1rem;
+    margin: 0;
+    font-size: var(--sl-text-sm);
+  }
+  li + li {
+    border-top: 1px solid var(--cm-border);
+  }
+  .version {
+    font-family: var(--sl-font-mono);
+    font-weight: 600;
+    color: var(--sl-color-text-accent);
+    text-decoration: none;
+  }
+  .version:hover {
+    text-decoration: underline;
+  }
+  time {
+    color: var(--sl-color-gray-3);
+    font-variant-numeric: tabular-nums;
+  }
+  .kind {
+    justify-self: start;
+    font-size: var(--sl-text-xs);
+    padding: 0.05rem 0.45rem;
+    border-radius: 99px;
+    border: 1px solid var(--cm-border-strong);
+    color: var(--sl-color-gray-2);
+  }
+  .minor .kind,
+  .major .kind {
+    border-color: color-mix(in srgb, var(--cm-teal) 50%, transparent);
+    color: var(--sl-color-text-accent);
+  }
+  .body strong {
+    color: var(--sl-color-white);
+  }
+  .body p {
+    margin: 0.15rem 0 0;
+    color: var(--sl-color-gray-2);
+  }
+  @media (max-width: 40rem) {
+    li {
+      grid-template-columns: auto auto 1fr;
+    }
+    .body {
+      grid-column: 1 / -1;
+    }
+  }
+</style>

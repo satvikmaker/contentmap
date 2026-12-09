@@ -1,0 +1,300 @@
+{
+  "schema": 2,
+  "date": "2026-12-09",
+  "startedAt": "2026-12-09T13:42:44.129Z",
+  "finishedAt": "2026-12-09T13:45:08.456Z",
+  "title": "Head-to-head, 1,000 Markdown documents",
+  "command": "pnpm bench:docker",
+  "script": "scripts/bench-suite.mjs",
+  "commit": "ed2d718",
+  "corpus": 1000,
+  "machine": {
+    "cpu": "AMD EPYC",
+    "cores": 4,
+    "memoryGb": 7.8,
+    "os": "Debian GNU/Linux 12 (bookworm)",
+    "node": "22.23.5"
+  },
+  "environment": {
+    "host": "InstaBox VM (agent-browser template), 4 vCPU, 8 GiB",
+    "hostOs": "Debian GNU/Linux 13 (trixie)",
+    "kernel": "6.18.60-instabox",
+    "hostCpus": 4,
+    "hostMemoryGb": 7.8,
+    "docker": "29.8.2",
+    "image": "node:22.23.5-bookworm-slim",
+    "imageDigest": "sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb",
+    "cpuset": "0-3",
+    "memoryLimit": "6g",
+    "npm": "10.9.9",
+    "stealPercent": 0.2
+  },
+  "method": {
+    "rounds": 7,
+    "warmup": 1,
+    "order": "rotating",
+    "timer": "wall clock of each tool's CLI process",
+    "body": "kept by every tool",
+    "corpus": "seeded, non-repeating prose"
+  },
+  "loadAverage": 1.72,
+  "timingsReliable": true,
+  "note": "Run in node:22.23.5-bookworm-slim on a dedicated InstaBox VM (agent-browser template), 4 vCPU, 8 GiB, with 0.2% of CPU time stolen by the hypervisor. Timings are medians of 7 rounds after a warm-up.",
+  "tools": [
+    {
+      "id": "contentmap",
+      "label": "contentmap",
+      "version": "1.2.1",
+      "validator": "zod 4.6.7",
+      "packages": 10,
+      "installBytes": 9009114,
+      "outputBytes": 1217413,
+      "coldMs": 287,
+      "warmMs": 270,
+      "cold": {
+        "median": 287,
+        "min": 272,
+        "max": 320,
+        "runs": [
+          289,
+          310,
+          272,
+          287,
+          278,
+          320,
+          279
+        ]
+      },
+      "warm": {
+        "median": 270,
+        "min": 252,
+        "max": 304,
+        "runs": [
+          270,
+          304,
+          252,
+          274,
+          256,
+          290,
+          263
+        ]
+      },
+      "violation": {
+        "exitCode": 1,
+        "documents": 1,
+        "of": 2
+      },
+      "bundleKb": 882.5,
+      "bundleGzipKb": 138.9
+    },
+    {
+      "id": "content-collections",
+      "label": "Content Collections",
+      "version": "0.15.5",
+      "validator": "zod 3.25.76",
+      "packages": 38,
+      "installBytes": 58218231,
+      "outputBytes": 898184,
+      "coldMs": 345,
+      "warmMs": 362,
+      "cold": {
+        "median": 345,
+        "min": 340,
+        "max": 378,
+        "runs": [
+          356,
+          368,
+          345,
+          343,
+          344,
+          340,
+          378
+        ]
+      },
+      "warm": {
+        "median": 362,
+        "min": 344,
+        "max": 378,
+        "runs": [
+          378,
+          363,
+          359,
+          364,
+          362,
+          344,
+          351
+        ]
+      },
+      "violation": {
+        "exitCode": 1,
+        "documents": 1,
+        "of": 2
+      },
+      "bundleKb": 8744.5,
+      "bundleGzipKb": 2385.7
+    },
+    {
+      "id": "velite",
+      "label": "Velite",
+      "version": "0.4.0",
+      "validator": "built in",
+      "packages": 131,
+      "installBytes": 48953612,
+      "outputBytes": 762424,
+      "coldMs": 360,
+      "warmMs": 350,
+      "cold": {
+        "median": 360,
+        "min": 336,
+        "max": 372,
+        "runs": [
+          363,
+          348,
+          362,
+          372,
+          358,
+          336,
+          360
+        ]
+      },
+      "warm": {
+        "median": 350,
+        "min": 336,
+        "max": 368,
+        "runs": [
+          350,
+          345,
+          336,
+          351,
+          368,
+          336,
+          364
+        ]
+      },
+      "violation": {
+        "exitCode": 0,
+        "documents": 1,
+        "of": 2
+      },
+      "bundleKb": 8376.7,
+      "bundleGzipKb": 2310.8
+    },
+    {
+      "id": "contentlayer2",
+      "label": "Contentlayer2",
+      "version": "0.5.8",
+      "validator": "built in",
+      "packages": 287,
+      "installBytes": 129969504,
+      "outputBytes": 3366436,
+      "coldMs": 2709,
+      "warmMs": 1207,
+      "cold": {
+        "median": 2709,
+        "min": 2594,
+        "max": 2764,
+        "runs": [
+          2718,
+          2732,
+          2764,
+          2639,
+          2594,
+          2690,
+          2709
+        ]
+      },
+      "warm": {
+        "median": 1207,
+        "min": 1156,
+        "max": 1254,
+        "runs": [
+          1217,
+          1254,
+          1197,
+          1194,
+          1213,
+          1207,
+          1156
+        ]
+      },
+      "violation": {
+        "exitCode": 0,
+        "documents": 1,
+        "of": 2
+      },
+      "bundleKb": 17356,
+      "bundleGzipKb": 2781.7
+    },
+    {
+      "id": "contentlayer",
+      "label": "Contentlayer",
+      "version": "0.3.4",
+      "validator": "built in",
+      "packages": 299,
+      "installBytes": 136517619,
+      "outputBytes": 3368433,
+      "coldMs": 2761,
+      "warmMs": 1246,
+      "cold": {
+        "median": 2761,
+        "min": 2649,
+        "max": 2907,
+        "runs": [
+          2854,
+          2907,
+          2656,
+          2649,
+          2776,
+          2761,
+          2677
+        ]
+      },
+      "warm": {
+        "median": 1246,
+        "min": 1215,
+        "max": 1268,
+        "runs": [
+          1246,
+          1268,
+          1224,
+          1247,
+          1234,
+          1264,
+          1215
+        ]
+      },
+      "violation": {
+        "exitCode": 0,
+        "documents": 1,
+        "of": 2
+      },
+      "bundleKb": 17356,
+      "bundleGzipKb": 2781.7
+    }
+  ],
+  "bundle": {
+    "command": "pnpm bench:docker",
+    "script": "scripts/bench-suite.mjs",
+    "documents": 5000,
+    "question": "What does a page that renders 10 cards from a 5,000-document collection ship?",
+    "corpusKb": 8274,
+    "contentmapKb": 882.5,
+    "contentmapGzipKb": 138.9,
+    "contentCollectionsKb": 8744.5,
+    "contentCollectionsDate": "2026-12-09",
+    "runtimeGzipBytes": 684,
+    "runtimeBudgetBytes": 1024
+  },
+  "footprint": {
+    "command": "pnpm bench:docker",
+    "script": "scripts/bench-suite.mjs",
+    "core": {
+      "packages": 9,
+      "mb": 2.7
+    },
+    "withZod": {
+      "packages": 10,
+      "mb": 8.6
+    }
+  }
+}

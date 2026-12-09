@@ -17,6 +17,7 @@ import { DEFAULT_ASSET_EXTENSIONS } from '../assets/index.ts'
 import { isIdentifier, isWithin, suggest } from '../utils/paths.ts'
 import { cacheKey } from '../utils/digest.ts'
 import { lockfileDigest, loadModule } from './load.ts'
+import { pascalSingular } from './type-name.ts'
 
 export class ConfigError extends Error {
   override readonly name = 'ConfigError'
@@ -494,16 +495,3 @@ const RESERVED = new Set([
   'collection'
 ])
 
-/** `posts` -> `Post`, `authors` -> `Author`, `news` -> `News`. */
-function pascalSingular(name: string): string {
-  const singular = singularize(name)
-  return singular.charAt(0).toUpperCase() + singular.slice(1)
-}
-
-function singularize(word: string): string {
-  if (/(ss|us|is|s's)$/i.test(word)) return word
-  if (/ies$/i.test(word)) return word.slice(0, -3) + 'y'
-  if (/(ch|sh|x|z|s)es$/i.test(word)) return word.slice(0, -2)
-  if (/s$/i.test(word)) return word.slice(0, -1)
-  return word
-}

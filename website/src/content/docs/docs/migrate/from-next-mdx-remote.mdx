@@ -1,0 +1,331 @@
+---
+title: From next-mdx-remote and gray-matter
+description: Replace hand-rolled fs and gray-matter loading with contentmap, keep MDXRemote at first, then compile MDX in the build. Mapping, code and differences.
+sidebar:
+  order: 8
+---
+
+import { Steps } from '@astrojs/starlight/components'
+import Install from '~/components/Install.astro'
+
+In a hand-rolled setup, a file such as `lib/posts.ts` reads `content/` with `fs`, splits each file with gray-matter, casts the frontmatter to a type, and sorts the result; pages pass the body to next-mdx-remote's `MDXRemote`. The migration replaces that loading file with a contentmap config and the modules it generates. Rendering can stay exactly as it is, because `MDXRemote` renders contentmap's `content` field the way it rendered gray-matter's. Once that works, you can move MDX compilation into the build with [`@contentmap/mdx`](/contentmap/docs/packages/mdx/) and drop next-mdx-remote, whose README has said since 27 February 2026 that it is archived and no longer supported.
+
+There is no codemod for this. `npx @contentmap/migrate` converts Contentlayer, Velite and Content Collections configs, and a hand-rolled setup has no config to convert, only your own code. The work is usually one loading file and the pages that call it. If a codemod would help you, [open an issue](https://github.com/satvikmaker/contentmap/issues).
+
+## Steps
+
+<Steps>
+
+1. Install contentmap, a validator and the Next.js integration:
+
+   <Install pkg="contentmap zod @contentmap/next" />
+
+2. Wrap your Next config with `withContentmap` and add the `contentmap/generated` path to `tsconfig.json`, as described on the [Next.js page](/contentmap/docs/frameworks/next/). Add `.contentmap` to `.gitignore`.
+
+3. Write `contentmap.config.ts`. Turn the interface you cast gray-matter's `data` to into a schema, and add a `content` field so the body is kept. The [config below](#step-one-keep-mdxremote) is the usual shape.
+
+4. Run `npx contentmap build`. Every document that never matched its type fails here, by name. Fix the content, or build anyway while you move with `--on-validation-error=warn`.
+
+5. Replace the calls into your loading file with queries on `contentmap/generated`, and pass `post.content` to `MDXRemote`.
+
+6. Optionally, compile MDX in the build: install `@contentmap/mdx`, call `ctx.mdx()` in the transform and render with `run()`. This is [step two](#step-two-compile-mdx-in-the-build).
+
+7. Delete the loading file and uninstall gray-matter. After step 6, uninstall next-mdx-remote too:
+
+   ```sh
+   npm rm gray-matter
+   npm rm next-mdx-remote
+   ```
+
+</Steps>
+
+## What maps to what
+
+| You had | In contentmap |
+| --- | --- |
+| `fs.readdirSync(dir).filter(f => f.endsWith('.mdx'))` | `directory` and `include` on a [collection](/contentmap/docs/guides/collections/) |
+| `matter(source)` returning `{ data, content }` | the built-in frontmatter parser: `data` goes to the schema, the body to the `content` field and `ctx.body` |
+| `data as Post`, or `compileMDX<Frontmatter>()` | a [schema](/contentmap/docs/guides/schemas/), checked at build time; the document type is inferred from it |
+| the file name as the slug | `ctx.meta.slug`, or `_meta.id` for nested paths ([ids and `_meta`](/contentmap/docs/guides/collections/#identity-ids-and-_meta)) |
+| `getAllPosts()` with a filter and a sort | `posts.select(...).where(...).sortBy(...).all()` ([querying](/contentmap/docs/guides/querying/)) |
+| `getPost(slug)` | `posts.load(id)` |
+| `generateStaticParams` over `readdirSync` | `posts.select('slug').all()` |
+| `mdxOptions: { remarkPlugins, rehypePlugins }` | `mdx({ remarkPlugins, rehypePlugins, recmaPlugins })` on the config |
+| `parseFrontmatter: true` | nothing: frontmatter is split off before the body is compiled |
+| `components`, or `MDXProvider` in the pages router | the `components` prop on the compiled component |
+| `scope` | props on the component, read in the MDX as `{props.name}` |
+| `blockJS`, `blockDangerousJS`, `lazy` | no equivalent |
+| a reading-time, excerpt or table-of-contents helper | `ctx.readingTime()`, `ctx.excerpt()`, `ctx.toc()` ([rendering](/contentmap/docs/guides/rendering/)) |
+
+## Before
+
+The App Router version of the pattern:
+
+```ts title="lib/posts.ts"
+import fs from 'node:fs'
+import path from 'node:path'
+import matter from 'gray-matter'
+
+export interface Post {
+  slug: string
+  title: string
+  date: Date
+  draft?: boolean
+  content: string
+}
+
+const dir = path.join(process.cwd(), 'content/posts')
+
+export function getPost(slug: string): Post {
+  const { data, content } = matter(fs.readFileSync(path.join(dir, `${slug}.mdx`), 'utf8'))
+  return { ...(data as Omit<Post, 'slug' | 'content'>), slug, content }
+}
+
+export function getAllPosts(): Post[] {
+  return fs
+    .readdirSync(dir)
+    .filter(file => file.endsWith('.mdx'))
+    .map(file => getPost(file.replace(/\.mdx$/, '')))
+    .filter(post => !post.draft)
+    .sort((a, b) => b.date.getTime() - a.date.getTime())
+}
+```
+
+```tsx title="app/blog/page.tsx"
+import Link from 'next/link'
+import { getAllPosts } from '@/lib/posts'
+
+export default function Blog() {
+  return (
+    <ul>
+      {getAllPosts().map(post => (
+        <li key={post.slug}>
+          <Link href={`/blog/${post.slug}`}>{post.title}</Link>
+        </li>
+      ))}
+    </ul>
+  )
+}
+```
+
+```tsx title="app/blog/[slug]/page.tsx"
+import { MDXRemote } from 'next-mdx-remote/rsc'
+import remarkGfm from 'remark-gfm'
+import { getAllPosts, getPost } from '@/lib/posts'
+import { Callout } from '@/components/callout'
+
+export function generateStaticParams() {
+  return getAllPosts().map(post => ({ slug: post.slug }))
+}
+
+export default async function Page({ params }: { params: Promise<{ slug: string }> }) {
+  const { slug } = await params
+  const post = getPost(slug)
+  return (
+    <article>
+      <h1>{post.title}</h1>
+      <MDXRemote
+        source={post.content}
+        components={{ Callout }}
+        options={{ mdxOptions: { remarkPlugins: [remarkGfm] } }}
+      />
+    </article>
+  )
+}
+```
+
+## Step one: keep MDXRemote
+
+The config replaces `lib/posts.ts`. The schema is the old `Post` interface, now checked:
+
+```ts title="contentmap.config.ts"
+import { defineCollection, defineConfig } from 'contentmap'
+import { z } from 'zod'
+
+const posts = defineCollection({
+  directory: 'content/posts',
+  include: '*.mdx',
+  schema: z.object({
+    title: z.string(),
+    date: z.coerce.date(),
+    draft: z.boolean().default(false),
+    content: z.string()
+  }),
+  transform: (doc, ctx) => ({ ...doc, slug: ctx.meta.slug })
+})
+
+export default defineConfig({ collections: { posts } })
+```
+
+The listing reads the index, which never holds a body:
+
+```tsx title="app/blog/page.tsx" ins={2,5}
+import Link from 'next/link'
+import { posts } from 'contentmap/generated'
+
+export default function Blog() {
+  const list = posts.select('title', 'slug').where(post => !post.draft).sortBy('date', 'desc').all()
+  return (
+    <ul>
+      {list.map(post => (
+        <li key={post.slug}>
+          <Link href={`/blog/${post.slug}`}>{post.title}</Link>
+        </li>
+      ))}
+    </ul>
+  )
+}
+```
+
+The post page finds the document in the index and loads its module. `MDXRemote` is unchanged:
+
+```tsx title="app/blog/[slug]/page.tsx"
+import { notFound } from 'next/navigation'
+import { MDXRemote } from 'next-mdx-remote/rsc'
+import remarkGfm from 'remark-gfm'
+import { posts } from 'contentmap/generated'
+import { Callout } from '@/components/callout'
+
+export function generateStaticParams() {
+  return posts.select('slug').where(post => !post.draft).all().map(post => ({ slug: post.slug }))
+}
+
+export default async function Page({ params }: { params: Promise<{ slug: string }> }) {
+  const { slug } = await params
+  const summary = posts.where({ slug }).first()
+  if (!summary) notFound()
+  const post = await posts.load(summary._meta.id)
+  return (
+    <article>
+      <h1>{post.title}</h1>
+      <MDXRemote
+        source={post.content}
+        components={{ Callout }}
+        options={{ mdxOptions: { remarkPlugins: [remarkGfm] } }}
+      />
+    </article>
+  )
+}
+```
+
+`content` is a default [heavy field](/contentmap/docs/guides/collections/#heavy), so it is in each post's own module and not in the index the listing imports.
+
+## Step two: compile MDX in the build
+
+<Install pkg="@contentmap/mdx @mdx-js/mdx" />
+
+`@mdx-js/mdx` is installed directly because the page imports `run` from it.
+
+```ts title="contentmap.config.ts" {2-3,14,17}
+import { defineCollection, defineConfig } from 'contentmap'
+import { mdx } from '@contentmap/mdx'
+import remarkGfm from 'remark-gfm'
+import { z } from 'zod'
+
+const posts = defineCollection({
+  directory: 'content/posts',
+  include: '*.mdx',
+  schema: z.object({
+    title: z.string(),
+    date: z.coerce.date(),
+    draft: z.boolean().default(false)
+  }),
+  transform: async (doc, ctx) => ({ ...doc, slug: ctx.meta.slug, mdx: await ctx.mdx() })
+})
+
+export default defineConfig({ mdx: mdx({ remarkPlugins: [remarkGfm] }), collections: { posts } })
+```
+
+`content` has left the schema: `ctx.mdx()` compiles the body whether or not the document keeps it, so leaving it out keeps each module smaller. The field is named `mdx` because that is a default heavy field too; if you call it `code`, set `heavy: ['content', 'code']` on the collection, or the compiled MDX of every post lands in the index.
+
+The page evaluates code that is already compiled:
+
+```tsx title="app/blog/[slug]/page.tsx"
+import { notFound } from 'next/navigation'
+import { run } from '@mdx-js/mdx'
+import * as runtime from 'react/jsx-runtime'
+import { posts } from 'contentmap/generated'
+import { Callout } from '@/components/callout'
+
+export function generateStaticParams() {
+  return posts.select('slug').where(post => !post.draft).all().map(post => ({ slug: post.slug }))
+}
+
+export default async function Page({ params }: { params: Promise<{ slug: string }> }) {
+  const { slug } = await params
+  const summary = posts.where({ slug }).first()
+  if (!summary) notFound()
+  const post = await posts.load(summary._meta.id)
+  const { default: Content } = await run(post.mdx, { ...runtime, baseUrl: import.meta.url })
+  return (
+    <article>
+      <h1>{post.title}</h1>
+      <Content components={{ Callout }} />
+    </article>
+  )
+}
+```
+
+## The pages router
+
+In the pages router, `getStaticPaths` and `getStaticProps` call the same queries. Keep `serialize` and `MDXRemote` from `next-mdx-remote` for the body, or pass a compiled `mdx` string as a prop:
+
+```tsx title="pages/blog/[slug].tsx"
+import type { GetStaticPaths, GetStaticProps } from 'next'
+import { serialize } from 'next-mdx-remote/serialize'
+import { MDXRemote, type MDXRemoteSerializeResult } from 'next-mdx-remote'
+import { posts } from 'contentmap/generated'
+
+interface Props {
+  title: string
+  date: string
+  source: MDXRemoteSerializeResult
+}
+
+export const getStaticPaths: GetStaticPaths = () => ({
+  paths: posts.select('slug').all().map(post => ({ params: { slug: post.slug } })),
+  fallback: false
+})
+
+export const getStaticProps: GetStaticProps<Props> = async ({ params }) => {
+  const summary = posts.where({ slug: String(params?.slug) }).first()
+  if (!summary) return { notFound: true }
+  const post = await posts.load(summary._meta.id)
+  return {
+    props: { title: post.title, date: post.date.toISOString(), source: await serialize(post.content) }
+  }
+}
+
+export default function Post({ title, source }: Props) {
+  return (
+    <article>
+      <h1>{title}</h1>
+      <MDXRemote {...source} />
+    </article>
+  )
+}
+```
+
+Next requires `getStaticProps` to return JSON-serialisable props and rejects a `Date`, which `z.coerce.date()` produces. Convert it, as above, or pick the fields you pass rather than spreading the whole document.
+
+## Differences to know about
+
+- **Bad frontmatter fails the build.** gray-matter returned whatever the file said; contentmap validates it. `onValidationError: 'warn'` in the config, or `--on-validation-error=warn` on the command line, builds anyway and keeps each invalid document exactly as parsed, so use it only while you fix the content. See [when validation fails](/contentmap/docs/guides/schemas/#when-validation-fails).
+- **Dates are `Date` objects.** gray-matter already returned unquoted dates as `Date`s and quoted ones as strings; `z.coerce.date()` makes them all `Date`s. To keep strings, use `z.coerce.date().transform(d => d.toISOString())`.
+- **YAML is 1.2, not 1.1.** gray-matter's js-yaml 3 read `time: 12:30` as 750 and `zip: 01234` as 668. contentmap reads the first as the string `"12:30"` and the second as the number 1234. If a page relied on the old values, quote them in the file.
+- **JavaScript in MDX runs, once you compile with `@contentmap/mdx`.** next-mdx-remote 6 removes expressions such as `{year}` and attribute expressions such as `count={3}` by default, so they rendered as nothing. `ctx.mdx()` compiles them, so check your files for braces before step two. Step one, which keeps `MDXRemote`, changes nothing here.
+- **Imports and exports in MDX.** next-mdx-remote removed them. `@contentmap/mdx` keeps exports, on the object `run()` returns, and compiles an `import` to a runtime `import()` that works only on the server, from the checkout that built it. Pass components through the `components` prop instead. See [the caveat](/contentmap/docs/packages/mdx/#what-ctxmdx-returns).
+- **Development builds.** next-mdx-remote compiled with MDX's `development` option whenever `NODE_ENV` was not `production`. `@contentmap/mdx` defaults it to `false`; if you turn it on, render with `react/jsx-dev-runtime` ([details](/contentmap/docs/packages/mdx/#development)).
+- **GFM is still opt-in.** Neither next-mdx-remote nor `@contentmap/mdx` enables tables or strikethrough by default; keep `remark-gfm` in `remarkPlugins`.
+- **Query in server components.** Importing a collection in a `'use client'` component sends its index to the browser. Query on the server and pass the rows down.
+- **Content at request time.** If some MDX comes from a database or a CMS at request time, keep next-mdx-remote, or `@mdx-js/mdx` directly, for that part. contentmap builds what it can read during the build.
+
+## Checking the result
+
+```sh
+npx contentmap check   # validates and transforms everything, writes nothing
+npx contentmap build   # writes .contentmap
+npx next build         # @contentmap/next builds content first and fails on the same errors
+```
+
+`contentmap check` exits 1 on exactly what fails `contentmap build`, so it is the step to add to CI. Then compare a few pages with the old build: headings, components and code blocks should render the same, and any page that used to show an empty space where a `{...}` expression was now shows its value.

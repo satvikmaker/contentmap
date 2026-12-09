@@ -1,0 +1,262 @@
+---
+title: From Astro content collections
+description: Move Astro content collections to contentmap, keeping getCollection() through contentmapLoader or switching to typed queries with the Vite plugin.
+sidebar:
+  order: 6
+---
+
+import { Steps, Tabs, TabItem } from '@astrojs/starlight/components'
+import Install from '~/components/Install.astro'
+
+Your content files stay where they are. What moves is the collection definitions: the `glob()` patterns and Zod schemas in `src/content.config.ts` become a `contentmap.config.ts`, and work Astro did when you called `render()` moves into a transform that runs once in the build. Then you pick how pages read the result. With **`contentmapLoader()`** from `@contentmap/astro`, each collection stays an Astro collection and `getCollection()` and `getEntry()` keep working. With the **Vite plugin**, pages import typed collections from `contentmap/generated` and query them, as this website does.
+
+There is no codemod for this. `npx @contentmap/migrate` converts Contentlayer, Contentlayer2, Velite and Content Collections configs; for Astro the migration is by hand, usually the content config and the pages that call `render()`. If a codemod would help you, [open an issue](https://github.com/satvikmaker/contentmap/issues).
+
+## Which way in
+
+| | `contentmapLoader()` | Vite plugin |
+| --- | --- | --- |
+| Pages query with | `getCollection()` and `getEntry()`, as now | `select`, `where`, `sortBy`, `load` from `contentmap/generated` |
+| Types in `.astro` files | Astro's entry type, with loosely typed `data` | contentmap's generated types, including fields the transform adds |
+| Rebuilds in `astro dev` | yes, from 1.3.0 | yes, with a full page reload |
+| Pages you change | those that call `render()` or look up references | every page that reads content |
+
+Choose the loader for the smallest change, or while you move a large site one collection at a time. Choose the Vite plugin for typed queries, or a config that other frameworks share. Both fail `astro build` on invalid content. The [Astro page](/contentmap/docs/frameworks/astro/) covers each in full.
+
+## Steps
+
+<Steps>
+
+1. Install contentmap, a validator and a Markdown renderer, with `@contentmap/astro` for the loader:
+
+   <Install pkg="contentmap zod @contentmap/markdown @contentmap/astro" />
+
+   or `@contentmap/vite` for the Vite plugin:
+
+   <Install pkg="contentmap zod @contentmap/markdown @contentmap/vite" />
+
+2. Write `contentmap.config.ts` in the project root. Each `glob({ pattern, base })` becomes a collection's `include` and `directory`; you can point `directory` at the folder under `src/content/` the files are already in.
+
+3. Map the schema. Import `z` from `zod` instead of `astro/zod`, add `content: z.string()` to keep the body, and replace Astro's schema helpers: `reference()` becomes a plain id that the transform resolves, and `image()` a path that `ctx.image()` copies.
+
+4. Move render-time work into the transform: `ctx.markdown()` for the HTML `render()` produced, `ctx.toc()` for its headings, `ctx.readingTime()` for what a remark plugin wrote into `remarkPluginFrontmatter`.
+
+5. Update the code that reads content. With the loader, replace the collection definitions in `src/content.config.ts` with `contentmapLoader()` and render `html` with `set:html`. With the Vite plugin, add the plugin and the `tsconfig.json` path as on the [Astro page](/contentmap/docs/frameworks/astro/#the-vite-plugin), and import from `contentmap/generated`.
+
+6. Remove what Astro no longer reads: with the Vite plugin, the collections in `src/content.config.ts`, or the whole file if none are left. Either way, add `.contentmap`, where contentmap writes its output, to `.gitignore`.
+
+</Steps>
+
+## What maps to what
+
+| Astro | In contentmap |
+| --- | --- |
+| `glob({ pattern: '**/*.md', base: './src/content/blog' })` | `directory: 'src/content/blog'`, `include: '**/*.md'` on a [collection](/contentmap/docs/guides/collections/) |
+| `file('src/data/authors.json')` | a collection over that file; each array item is a document ([one file, many documents](/contentmap/docs/guides/collections/#one-file-many-documents)) |
+| `schema: z.object(...)` with `z` from `astro/zod` | the same object with `z` from `zod`, or any Standard Schema validator ([schemas](/contentmap/docs/guides/schemas/)) |
+| `reference('authors')` | `z.string()`, then `ctx.resolve(authors, post.author)` in the transform ([references](/contentmap/docs/guides/references/)) |
+| `image()` | `z.string()`, then `ctx.image(post.cover)` ([images and assets](/contentmap/docs/guides/images-and-assets/)) |
+| `getCollection('blog', ({ data }) => !data.draft)` | unchanged with the loader; `blog.where(post => !post.draft).all()` with the Vite plugin, whose predicate gets the fields directly ([querying](/contentmap/docs/guides/querying/)) |
+| `getEntry('blog', id)` | unchanged with the loader; `blog.load(id)` with the Vite plugin |
+| `entry.id` | the document's `_meta.id`, which the loader also uses as the entry id ([ids](/contentmap/docs/guides/collections/#identity-ids-and-_meta)) |
+| `entry.data.title` | unchanged with the loader; `post.title` with the Vite plugin |
+| `entry.body` | the `content` field |
+| `render(entry)` and `<Content />` | `html: await ctx.markdown()`, then `<Fragment set:html={post.html} />` ([rendering](/contentmap/docs/guides/rendering/)) |
+| `headings` from `render()` | `ctx.toc()` |
+| `remarkPluginFrontmatter` | a field the transform computes, such as `ctx.readingTime()` |
+| `markdown.remarkPlugins` in `astro.config.mjs` | [`@contentmap/unified`](/contentmap/docs/packages/unified/) with `remarkPlugins` and `rehypePlugins` |
+| `astro sync` | `contentmap check` or `contentmap build` |
+
+## Before
+
+```ts title="src/content.config.ts"
+import { defineCollection, reference } from 'astro:content'
+import { glob } from 'astro/loaders'
+import { z } from 'astro/zod'
+
+const authors = defineCollection({
+  loader: glob({ pattern: '*.yaml', base: './src/content/authors' }),
+  schema: z.object({ name: z.string() })
+})
+
+const blog = defineCollection({
+  loader: glob({ pattern: '**/*.md', base: './src/content/blog' }),
+  schema: z.object({
+    title: z.string(),
+    date: z.coerce.date(),
+    author: reference('authors'),
+    draft: z.boolean().default(false)
+  })
+})
+
+export const collections = { authors, blog }
+```
+
+```astro title="src/pages/blog/index.astro"
+---
+import { getCollection } from 'astro:content'
+
+const posts = (await getCollection('blog', ({ data }) => !data.draft)).sort(
+  (a, b) => b.data.date.valueOf() - a.data.date.valueOf()
+)
+---
+<ul>
+  {posts.map(post => <li><a href={`/blog/${post.id}/`}>{post.data.title}</a></li>)}
+</ul>
+```
+
+```astro title="src/pages/blog/[id].astro"
+---
+import { getCollection, getEntry, render } from 'astro:content'
+
+export async function getStaticPaths() {
+  const posts = await getCollection('blog')
+  return posts.map(post => ({ params: { id: post.id }, props: { post } }))
+}
+
+const { post } = Astro.props
+const author = await getEntry(post.data.author)
+const { Content } = await render(post)
+---
+<article>
+  <h1>{post.data.title}</h1>
+  <p>By {author?.data.name}</p>
+  <Content />
+</article>
+```
+
+## After
+
+Both routes share one config. The author is resolved in the build, so a post naming an author who does not exist fails it:
+
+```ts title="contentmap.config.ts"
+import { defineCollection, defineConfig } from 'contentmap'
+import { markdown } from '@contentmap/markdown'
+import { z } from 'zod'
+
+const authors = defineCollection({
+  directory: 'src/content/authors',
+  include: '*.yaml',
+  schema: z.object({ name: z.string() })
+})
+
+const blog = defineCollection({
+  directory: 'src/content/blog',
+  include: '**/*.md',
+  schema: z.object({
+    title: z.string(),
+    date: z.coerce.date(),
+    author: z.string(),
+    draft: z.boolean().default(false),
+    content: z.string()
+  }),
+  transform: async (post, ctx) => ({
+    ...post,
+    author: await ctx.resolve(authors, post.author),
+    html: await ctx.markdown(),
+    headings: await ctx.toc(),
+    readingTime: await ctx.readingTime()
+  })
+})
+
+export default defineConfig({ renderer: markdown(), collections: { authors, blog } })
+```
+
+`html` and `content` are default heavy fields, so they stay out of the index that listings read.
+
+<Tabs syncKey="astro-route">
+<TabItem label="Loader">
+
+The collection definitions shrink to one line each. Only the collections your pages read need declaring:
+
+```ts title="src/content.config.ts"
+import { defineCollection } from 'astro:content'
+import { contentmapLoader } from '@contentmap/astro'
+
+export const collections = {
+  blog: defineCollection({ loader: contentmapLoader() })
+}
+```
+
+The listing page does not change. The post page renders the HTML the transform produced, and the author is already in `data`:
+
+```astro title="src/pages/blog/[id].astro"
+---
+import { getCollection } from 'astro:content'
+
+export async function getStaticPaths() {
+  const posts = await getCollection('blog')
+  return posts.map(post => ({ params: { id: post.id }, props: { post } }))
+}
+
+const { post } = Astro.props
+---
+<article>
+  <h1>{post.data.title}</h1>
+  <p>By {post.data.author.name}</p>
+  <Fragment set:html={post.data.html} />
+</article>
+```
+
+</TabItem>
+<TabItem label="Vite plugin">
+
+With the plugin in `astro.config.mjs` and the path in `tsconfig.json` ([setup](/contentmap/docs/frameworks/astro/#the-vite-plugin)), pages import the collection directly. The listing reads only the index:
+
+```astro title="src/pages/blog/index.astro"
+---
+import { blog } from 'contentmap/generated'
+
+const posts = blog
+  .select('title', '_meta')
+  .where(post => !post.draft)
+  .sortBy('date', 'desc')
+  .all()
+---
+<ul>
+  {posts.map(post => <li><a href={`/blog/${post._meta.id}/`}>{post.title}</a></li>)}
+</ul>
+```
+
+```astro title="src/pages/blog/[id].astro"
+---
+import { blog } from 'contentmap/generated'
+
+export function getStaticPaths() {
+  return blog.ids().map(id => ({ params: { id } }))
+}
+
+const post = await blog.load(Astro.params.id!)
+---
+<article>
+  <h1>{post.title}</h1>
+  <p>By {post.author.name}</p>
+  <Fragment set:html={post.html} />
+</article>
+```
+
+Every field is typed, `post.author.name` and `post.readingTime.minutes` included, and `post.date` is a `Date`.
+
+</TabItem>
+</Tabs>
+
+## Differences to know about
+
+- **Ids can change.** Astro's `glob()` loader slugifies the path, so `Guides/Hello World.md` gets the id `guides/hello-world`, and a `slug` field in the frontmatter overrides it. contentmap's `_meta.id` keeps the path as written, `Guides/Hello World`, and does not read a `slug` field. If your file names have capitals or spaces, or you set `slug`, compute the URL segment in the transform and use it for routes, or your URLs move.
+- **More is checked.** A reference to a missing entry was a logged error in Astro, and the build went on; here it fails the build. A frontmatter key the schema does not declare, which Astro dropped silently, is now a warning. To build while you fix content, set `onValidationError: 'warn'` or pass `--on-validation-error=warn`; it keeps invalid documents as parsed, so use it only during the move ([when validation fails](/contentmap/docs/guides/schemas/#when-validation-fails)).
+- **Dates.** `z.coerce.date()` gives a `Date` in both tools. With the loader, `data` is loosely typed, so the compiler no longer tells you so; with the Vite plugin, it does.
+- **No `render()` or `<Content />`.** The loader stores data only. Render the `html` field with `set:html`, or compile MDX with [`@contentmap/mdx`](/contentmap/docs/packages/mdx/) and evaluate it yourself. MDX that imports Astro components has no equivalent.
+- **Markdown is rendered by contentmap, not Astro.** Your `markdown` settings in `astro.config.mjs` no longer apply. `@contentmap/markdown` turns on GFM but does not highlight code; add [`@contentmap/shiki`](/contentmap/docs/packages/shiki/), or use [`@contentmap/unified`](/contentmap/docs/packages/unified/) with your remark and rehype plugins.
+- **Images are copied, not optimised.** `ctx.image()` copies the file to `public/_content/` and returns its URL, with dimensions and a placeholder if you configure [`@contentmap/image`](/contentmap/docs/packages/image/). Nothing resizes or converts it.
+- **`file()` ids.** An array file's items get ids from their position, `authors[0]`, not from an `id` field. To reference them by your own ids, split the file into one file per item, or look them up with `ctx.documents(authors)` in the transform.
+- **Dev.** Both rebuild when you save: the loader refreshes its collections, and the Vite plugin reloads the page. Before 1.3.0 the loader needed a restart.
+
+## Checking the result
+
+```sh
+npx contentmap check   # validates and transforms everything, writes nothing
+npx contentmap build   # writes .contentmap
+npx astro build        # either integration builds content first and fails on the same errors
+```
+
+`contentmap check` exits 1 on exactly what fails `contentmap build`, so it is the step to add to CI. Then compare the built `dist/` with the old one: the same routes should exist, unless file names with capitals or spaces changed their ids, and each page should show the same text.

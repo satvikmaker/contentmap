@@ -1,0 +1,86 @@
+---
+title: Stability and versioning
+description: 'contentmap follows semver from 1.0: what counts as breaking, how the API snapshot enforces it, the deprecation policy, and the platforms CI covers.'
+sidebar:
+  order: 3
+---
+
+contentmap follows [semver](https://semver.org) from 1.0.0. All 13 packages share one version number and are released together, so `contentmap@1.2.1` and `@contentmap/vite@1.2.1` always belong to the same release, and you never have to work out which versions are compatible.
+
+| Release | May contain | Your code |
+| --- | --- | --- |
+| **Patch**, 1.2.x | Bug fixes. No API change. | Keeps working |
+| **Minor**, 1.x.0 | New options, new packages, new context methods | Keeps compiling and working |
+| **Major**, x.0.0 | A narrowed signature, a removed export, a changed default | May need changes, listed in the release notes |
+
+## What counts as breaking
+
+A change is breaking, and waits for a major release, if it:
+
+- removes an export from any package's public entry points;
+- narrows a signature: a parameter that accepts less, a return type that promises less, an option that becomes required;
+- changes a default so that an unchanged config behaves differently.
+
+Adding is not breaking: a new optional option, a new export, a new context method or a new package can arrive in any minor release. The [`--json`](/contentmap/docs/reference/cli/#json) report works the same way: it carries `version: 1`, and fields such as `phases` have been added to it without changing that number.
+
+A bug fix can still change behaviour you relied on, if what you relied on was the bug. A build that passed because an error went unreported can fail after the patch that reports it.
+
+### What is not public API
+
+Two things may change in any release, patches included:
+
+- **The shape of the files in the output directory.** Import from `contentmap/generated`, never from a path inside `.contentmap/`. The modules, their names and the declarations are generated to serve the exports, and they change when the generator does.
+- **Anything reachable only through a deep `dist/` import** that the package's `exports` map does not name.
+
+The public entry points are what each package's `exports` map lists: `contentmap`, `contentmap/runtime` and the root of every `@contentmap/*` package.
+
+## The API snapshot
+
+Every exported symbol of every package is recorded in [`api/`](https://github.com/satvikmaker/contentmap/tree/main/api), one file per entry point, with its full signature. The snapshot is generated from the emitted `.d.ts` files rather than the source, because the declarations are what your project actually resolves.
+
+```sh
+pnpm api:check     # fails if any signature differs from api/
+pnpm api:snapshot  # regenerates api/ after a deliberate change
+```
+
+CI runs `pnpm api:check` on every pull request and every push to `main`, so a signature cannot change without the snapshot changing in the same pull request. The diff under `api/` is the review: a one-line change there is a change every user sees, and it is as visible as the code that caused it.
+
+The snapshot catches changes to types. It cannot catch a default that changes while its type stays the same; tests and review cover that.
+
+## Deprecation
+
+Nothing is removed in a minor release. Anything that is going away is first:
+
+1. marked `@deprecated` in its declaration, naming the replacement, so your editor strikes it through and points at what to use;
+2. kept working for at least one minor release;
+3. listed in the changelog.
+
+Removal happens only in a major release.
+
+## Node, platforms and dependencies
+
+| | Supported | Tested in CI |
+| --- | --- | --- |
+| Node | `^22.11.0 \|\| >=24`, the `engines` range of every package | 22 and 24 |
+| Operating systems | Linux, macOS, Windows | Ubuntu, macOS and Windows runners, each on Node 22 and 24 |
+| Module format | ESM only | publint and are-the-types-wrong on every package, with the `esm-only` profile |
+| TypeScript | an optional peer: `^5`, `^6` or `^7` | |
+| Bun, Deno | not verified | no |
+
+On each of the six platform and Node combinations, CI builds every package, type-checks them and runs the test suite. The other jobs run on Ubuntu: the adapter parity checks, the real framework builds, the performance gates and the publish checks. See [contributing](/contentmap/docs/project/contributing/#the-gates) for what each one does.
+
+Bun and Deno may work, since contentmap uses only Node's standard library and its own dependencies, but neither is in CI and nothing claims they do. Verifying both in the CI matrix is on the [roadmap](/contentmap/roadmap/).
+
+### Framework versions
+
+Each integration declares the versions it supports as an optional peer dependency:
+
+| Package | Peer range | Built in CI |
+| --- | --- | --- |
+| `@contentmap/vite` | Vite `^5 \|\| ^6 \|\| ^7 \|\| ^8 \|\| ^9` | Vite 8 |
+| `@contentmap/next` | Next `^13 \|\| ^14 \|\| ^15 \|\| ^16` | Next 16 |
+| `@contentmap/nuxt` | Nuxt `^3 \|\| ^4` | Nuxt 4 |
+| `@contentmap/astro` | Astro `^5 \|\| ^6 \|\| ^7` | Astro 5 |
+| `@contentmap/webpack` | webpack `^5` | webpack 5 |
+
+The "built in CI" column is what the example applications and the Vite parity check install. The rest of each range is declared but not exercised on every change. The SvelteKit, SolidStart, TanStack Start, React Router, Qwik and Analog setups on the [Vite page](/contentmap/docs/frameworks/vite/) are not built in CI either.

@@ -1,0 +1,119 @@
+---
+title: Benchmarks
+description: contentmap, Content Collections, Velite, Contentlayer2 and Contentlayer, measured by one script in one pinned container on a dedicated server, with the date, the machine and every past run.
+sidebar:
+  order: 1
+---
+
+import { Aside } from '@astrojs/starlight/components'
+import BenchmarkResults from '~/components/BenchmarkResults.astro'
+import BenchmarkHistory from '~/components/BenchmarkHistory.astro'
+
+Every number on this page comes from one script, run in one pinned container, and every result records when and where it ran. The figures are read straight from [`website/content/benchmarks/`](https://github.com/satvikmaker/contentmap/tree/main/website/content/benchmarks): a run adds a file, the page shows it, and [the history](#history) keeps every run before it.
+
+## The latest run
+
+<BenchmarkResults />
+
+## How we test
+
+### One environment, pinned
+
+The suite runs in a container, so the software is the same wherever it runs. [`scripts/bench-docker.sh`](https://github.com/satvikmaker/contentmap/blob/main/scripts/bench-docker.sh) starts it:
+
+- **The image is pinned by digest.** `node:22.23.5-bookworm-slim`, by the digest shown above, gives the same Node, npm and Debian on every run. The digest names a multi-platform index, so the same line pulls the amd64 image on a server and the arm64 one on a Mac.
+- **The container gets fixed resources:** four CPUs pinned with `--cpuset-cpus`, and 6 GB of memory with swap turned off. A machine with fewer CPUs refuses to run rather than produce numbers on a different budget.
+- **Nothing comes from the host.** The repository is copied into the container without `node_modules` or any build output. The workspace is installed there from the lockfile, and contentmap is built there from the commit shown above.
+- **Everything about the host is recorded:** CPU model, vCPUs, memory, OS, kernel, Docker version and image digest. The cards at the top of this page come from those fields.
+
+The published run executes on a server that does nothing else: an [InstaBox](https://instabox.sh) VM with 4 AMD EPYC vCPUs and 8 GiB of memory. A virtual machine shares its physical host, so the suite reads the CPU time the hypervisor stole while the timed rounds ran. Above 2%, the timings are published as orientation only, never as a ranking, and the same happens unless the operator declares the machine dedicated (`BENCH_DEDICATED=1`). Steal time can't see what else a laptop is doing.
+
+### The same job for every tool
+
+Each tool gets the same 1,000 Markdown documents and the same work:
+
+1. Parse the frontmatter (`title`, `date`, `tags`).
+2. Validate it against a schema that requires all three.
+3. Write typed output that keeps the Markdown body.
+
+Each tool is installed at an exact version, with `npm install --save-exact`. The configs are written out in full in [`scripts/bench-suite.mjs`](https://github.com/satvikmaker/contentmap/blob/main/scripts/bench-suite.mjs).
+
+No config asks for rendering. Contentlayer and Contentlayer2 render every Markdown body to HTML anyway, because that is what they do with Markdown documents. That work is part of their times and their output, and the page says so beside the numbers.
+
+**The corpus is seeded prose.** Each document's body comes from a seeded generator, so every run on every machine writes the same corpus. The prose doesn't repeat, so it compresses under gzip about as much as real writing does, roughly 3.5 times. A body made of one sentence repeated compresses about 60 times, and that would flatter whichever tool ships the most text.
+
+### What each measurement means
+
+**Installed size and packages.** Each tool is installed into its own empty directory. contentmap is packed with `npm pack` first and installed from the tarball, so its dependency tree is the one a user gets from the registry. The figure includes the validator each tool needs:
+
+- zod for contentmap and Content Collections;
+- nothing extra for Velite and the Contentlayers, whose schema languages are built in.
+
+A package is a directory directly inside a `node_modules`. These numbers don't vary between runs on the same platform.
+
+**Build times.** Measured over a warm-up round and then seven timed rounds, each running every tool in turn. The order rotates each round, so no tool always runs first or always follows the same neighbour.
+
+- **Cold build:** the tool's output and cache are deleted first.
+- **Warm build:** the tool runs again straight after, with both in place.
+
+The time is the wall clock of the tool's own CLI process, Node startup and config loading included, because that is what you wait for in CI. The page shows the median, and the fastest and slowest rounds.
+
+**One invalid document.** Two documents, one of them missing its required `title`. The suite records the exit code and how many documents the tool emitted. An exit code of 0 means a CI pipeline goes green.
+
+**What a page ships.** The suite builds 5,000 documents and bundles a page that lists the titles of ten of them, with rolldown, minified, each tool's runtime included. The figure is the page's entry chunk plus every chunk it imports statically: what a reader downloads on load. A chunk reached only through `import()` loads when the page asks for it. contentmap emits one per document for exactly that reason, so its bodies stay out of the figure.
+
+**Output on disk.** The size of the generated directory, cache excluded. It differs by design and isn't a score:
+
+- Velite writes one JSON file per collection.
+- Content Collections writes one module per collection.
+- contentmap writes a module per document, plus an index.
+- The Contentlayers write a JSON file per document, with the body's HTML in it.
+
+## Run it yourself
+
+With Docker installed, from a clone of the repository:
+
+```sh
+pnpm bench:docker
+```
+
+That needs nothing else: no `pnpm install` on the host, and no Node version of your own. It writes `website/content/benchmarks/<date>-docker.json`. Your hardware will give different times, but the same software and the same sizes.
+
+The published run uses the same script on a dedicated Linux server:
+
+```sh
+BENCH_LABEL=server BENCH_DEDICATED=1 BENCH_HOST_LABEL="InstaBox VM (agent-browser template), 4 vCPU, 8 GiB" \
+  bash scripts/bench-docker.sh
+```
+
+| Variable | Default | What it does |
+| --- | --- | --- |
+| `BENCH_CPUS` | `4` | CPUs given to the container, pinned from CPU 0 |
+| `BENCH_MEMORY` | `6g` | Memory limit; swap is turned off |
+| `BENCH_LABEL` | `docker` | Suffix of the result file's name |
+| `BENCH_HOST_LABEL` | none | How the result describes the machine |
+| `BENCH_DEDICATED` | `0` | `1` declares nothing else ran, which allows the timings to be published as a ranking |
+| `BENCH_ARGS` | none | Passed to the suite, for example `--rounds 3 --corpus 200` for a quick check |
+
+Without Docker, `pnpm build && pnpm bench:suite` runs the same suite on the host. Its timings are always marked as orientation only.
+
+## History
+
+<BenchmarkHistory />
+
+The method has changed twice, and the table says which runs used which:
+
+- **21 August 2026: figures from the README.** The first published comparison, before results were saved as files. Install sizes and package counts were published; build times were not, because every timing available then came from a machine under heavy load.
+- **9 December 2026: the host, not a container.** Measured on a laptop with `pnpm bench:compare` and `pnpm bench:bundle`. The bundle figure was unminified with the runtime left out, and Content Collections' bundle was the one recorded in August, not re-measured.
+- **9 December 2026 onwards: the container.** Every tool is measured in the same run, on a dedicated server, with the method on this page.
+
+<Aside>
+A result is never edited after it is published. When a run turns out to be wrong, the next run replaces it as the latest, and the history keeps both.
+</Aside>
+
+## What isn't measured, and why
+
+- **Markdown rendering speed.** Each tool renders with a different library, and contentmap lets you choose yours, so a comparison would measure the renderers.
+- **Dev-server rebuilds.** How quickly an edit reaches the browser depends on the framework as much as on the content layer. It isn't measured yet.
+- **Framework-bound tools.** Fumadocs MDX, Nuxt Content, Astro's content collections, next-mdx-remote, mdx-bundler and Keystatic run inside a framework's build, not as a standalone CLI. Timing them alone would measure something nobody runs. Their [comparison pages](/contentmap/docs/compare/alternatives/) compare what can be compared.
+- **Correctness.** A build that fails when it should matters more than speed. contentmap's guarantees, such as never reporting success after losing a file, are tested on every commit rather than benchmarked.

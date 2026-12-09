@@ -1,0 +1,125 @@
+---
+title: Nuxt
+description: '@contentmap/nuxt is a Nuxt module that builds content, registers the alias for the app and for Nitro, and fails nuxt build on invalid content.'
+sidebar:
+  order: 3
+---
+import Install from '~/components/Install.astro'
+
+`@contentmap/nuxt` is a Nuxt module. It builds your content during Nuxt's setup, registers `contentmap/generated` for the app and for Nitro's server code, and watches content while Nuxt runs.
+
+<Install pkg="contentmap zod @contentmap/nuxt" />
+
+`nuxt` is a peer dependency in the range `^3 || ^4`. The example CI builds uses Nuxt 4.
+
+## Set up
+
+```ts title="nuxt.config.ts"
+export default defineNuxtConfig({
+  modules: ['@contentmap/nuxt']
+})
+```
+
+That is all. The module reads `contentmap.config.ts` from Nuxt's `rootDir`, and you do not touch `tsconfig.json`: the module adds the path to the tsconfig Nuxt generates for the app and to the one it generates for Nitro.
+
+## Import content
+
+```vue title="pages/index.vue"
+<script setup lang="ts">
+import { posts } from 'contentmap/generated'
+
+// Reads the index only. Bodies live in per-document modules this never imports.
+const cards = posts.select('title', 'slug').sortBy('date', 'desc').all()
+</script>
+
+<template>
+  <main>
+    <h1>Posts</h1>
+    <ul>
+      <li v-for="post in cards" :key="post.slug">{{ post.title }}</li>
+    </ul>
+  </main>
+</template>
+```
+
+That is the page in [`examples/nuxt`](https://github.com/satvikmaker/contentmap/tree/main/examples/nuxt). Server routes import the same way:
+
+```ts title="server/api/posts.get.ts"
+import { posts } from 'contentmap/generated'
+
+export default defineEventHandler(() => posts.select('title', 'slug').all())
+```
+
+Nitro type-checks separately from the app, which is why the module registers the path in both places. Registering it only for the app left server routes unable to resolve the import.
+
+## What the module does
+
+During Nuxt's setup, in this order:
+
+1. Resolves your contentmap config, with `rootDir` as the root.
+2. Sets `nuxt.options.alias['contentmap/generated']` to the output directory.
+3. Adds `"contentmap/generated": ["<output dir>"]` to the `paths` of Nuxt's app tsconfig and of Nitro's tsconfig, keeping any paths already there.
+4. Builds content.
+5. Starts watching, unless this is `nuxt prepare` or `watch` is false.
+
+## In development
+
+Under `nuxt dev`, a failed build prints the report to stderr and Nuxt keeps running. The module watches your content and config and rebuilds on change, printing the report again whenever a rebuild fails.
+
+## In production
+
+Under `nuxt build`, a build with errors throws `BuildFailedError` with the same report `contentmap build` prints, and the Nuxt build fails. It fails on exactly what makes the CLI exit 1.
+
+`nuxt prepare` is the exception. It only generates types, and installs often run it, so failing it would break `npm install` for anyone whose content has an error. Under `nuxt prepare` the module builds, prints any errors without failing, and closes the builder without watching, so the command exits.
+
+## Options
+
+Every [`BuilderOptions`](/contentmap/docs/reference/configuration/#builder-options) field is accepted (`config`, `root`, `outDir`, `cacheDir`, `concurrency`, `format`, `clean`, `onValidationError`, `frozen`, `dryRun`), plus:
+
+| Option | Type | Default | Description |
+| --- | --- | --- | --- |
+| `watch` | `boolean` | `true` | Watch content and rebuild. The builder is closed on Nuxt's `close` hook. |
+
+There are three ways to pass them. Where more than one is used, later ones in this list win:
+
+```ts title="nuxt.config.ts"
+export default defineNuxtConfig({
+  modules: ['@contentmap/nuxt'],
+  // 1. The `contentmap` config key
+  contentmap: {
+    config: 'contentmap.config.ts'
+  }
+})
+```
+
+```ts title="nuxt.config.ts"
+export default defineNuxtConfig({
+  // 2. Inline module options, Nuxt's usual tuple form
+  modules: [['@contentmap/nuxt', { onValidationError: 'warn' }]]
+})
+```
+
+```ts title="nuxt.config.ts"
+import { contentmapModule } from '@contentmap/nuxt'
+
+export default defineNuxtConfig({
+  // 3. The factory, for passing options in code
+  modules: [contentmapModule({ watch: false })]
+})
+```
+
+## Why a module and not the Vite plugin
+
+Nuxt builds on Vite, but a Vite plugin has no access to Nuxt's virtual filesystem, no way to register types and no path into Nitro. A module has all three.
+
+The default export is the module itself, a function, which is what `modules: ['@contentmap/nuxt']` needs. An earlier version exported a factory there; Nuxt called it as the module, discarded the result, and setup never ran. Every unit test passed because they called setup by hand. Building a real Nuxt application in CI is what caught it.
+
+## How it is tested
+
+- [`examples/nuxt`](https://github.com/satvikmaker/contentmap/tree/main/examples/nuxt) is built with `nuxt build` on every CI run. Its config's `afterBuild` writes `public/search.json`, and the build script checks it was written during that build.
+- [`adapters.test.ts`](https://github.com/satvikmaker/contentmap/blob/main/packages/contentmap/test/adapters.test.ts) checks that a production build throws on an invalid document, dev reports it and carries on, the default export is callable, and `afterBuild` output matches the CLI's.
+
+## Caveats
+
+- **`watch` is not limited to dev.** With the default `watch: true`, the module starts its watcher under `nuxt build` too, and closes it when Nuxt fires `close` at the end of the build. If you build content separately, set `watch: false`.
+- **Without the module**, run `contentmap build && nuxt build`, add the alias yourself in `nuxt.config.ts`, and add the paths for the app and for Nitro.

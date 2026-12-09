@@ -1,0 +1,83 @@
+name: Website
+
+# The documentation site, https://satvikmaker.github.io/contentmap/.
+#
+# It is built with contentmap itself: the releases page reads GitHub Releases
+# through the http() loader, so the site has to be rebuilt whenever a release
+# is published. A release created by the release workflow's token does not fire
+# `release` events for other workflows, so release.yml dispatches this one
+# directly; the `release` trigger covers releases published by hand.
+#
+# Pull requests build the site without deploying it, so a broken page or MDX
+# error fails review rather than the next deploy.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'website/**'
+      - 'packages/**'
+      - '.github/release-notes/**'
+      - '.github/workflows/pages.yml'
+      - 'pnpm-lock.yaml'
+  pull_request:
+    paths:
+      - 'website/**'
+      - 'packages/**'
+      - '.github/release-notes/**'
+      - '.github/workflows/pages.yml'
+      - 'pnpm-lock.yaml'
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One deploy at a time, and never cancel one halfway through.
+concurrency:
+  group: pages-${{ github.event_name == 'pull_request' && github.ref || 'deploy' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: build the site
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          # Astro 7 needs Node 22.23.4 or newer.
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # The site uses the workspace's own packages, through their built dist.
+      - run: pnpm build
+      - name: Build the website
+        run: pnpm --filter @contentmap-site/website build
+        env:
+          # Lifts the GitHub API's anonymous rate limit for the releases page.
+          GITHUB_TOKEN: ${{ github.token }}
+      # No configure-pages step: `site` and `base` are fixed in astro.config.mjs,
+      # so its outputs would go unused, and with this job's `contents: read`
+      # token it can't read the Pages settings it looks up.
+      - if: github.event_name != 'pull_request'
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: website/dist
+
+  deploy:
+    name: deploy
+    if: github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

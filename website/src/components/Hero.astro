@@ -1,0 +1,11 @@
+---
+// The site's own pages (home, releases, roadmap) draw their own headers, and
+// pass a `hero` only to stop Starlight printing a plain page title above them.
+// A docs page that uses Starlight's hero normally, with actions, still gets it.
+import Default from '@astrojs/starlight/components/Hero.astro'
+
+const hero = Astro.locals.starlightRoute.entry.data.hero
+const ownHeader = !hero || (hero.actions ?? []).length === 0
+---
+
+{!ownHeader && <Default />}

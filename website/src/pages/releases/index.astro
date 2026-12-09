@@ -1,0 +1,680 @@
+---
+// Every release, straight from GitHub Releases. contentmap's own http() loader
+// fetches them at build time; the release workflow redeploys the site after
+// publishing, so a new release appears here within minutes.
+import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro'
+import { Icon } from '@astrojs/starlight/components'
+import { packages, releases } from 'contentmap/generated'
+import { isoDate, longDate, url } from '~/lib/format'
+
+// The index carries everything but the rendered notes; `html` is a heavy field,
+// so the full documents are loaded for it. At build time that costs nothing.
+const all = await releases
+  .where(r => !r.draft)
+  .sortBy('order', 'desc')
+  .loadAll()
+const latest = all.find(r => !r.prerelease)
+const first = all.at(-1)
+
+// Group into release lines (1.2, 1.1, 1.0, 0.5, …) so the timeline reads as
+// the project's history, not a flat list of tags.
+const lines = new Map<string, typeof all>()
+for (const r of all) {
+  const [major, minor] = r.version.split('.')
+  const key = `${major}.${minor}`
+  lines.set(key, [...(lines.get(key) ?? []), r])
+}
+const kindLabel = { major: 'Major', minor: 'Feature', patch: 'Patch' } as const
+const packagesIn = (html: string) => (html.match(/npmjs\.com\/package\//g) ?? []).length
+const repo = 'https://github.com/satvikmaker/contentmap'
+---
+
+<StarlightPage
+  frontmatter={{
+    title: 'Releases',
+    description: 'Every contentmap release, with notes written for the people upgrading.',
+    template: 'splash',
+    hero: { title: 'Releases' }
+  }}
+  hasSidebar={false}
+>
+  <div class="not-content page">
+    <header class="page-head">
+      <div class="glow" aria-hidden="true"></div>
+      <p class="kicker">Releases</p>
+      <h1>What changed, and why it matters to you.</h1>
+      <p class="lead">
+        Every contentmap release, with notes written for the people upgrading. All {packages.count()} packages share one
+        version and ship together, so there is one list to read.
+      </p>
+      <div class="head-actions">
+        <a class="chip" href={url('releases/rss.xml')}><Icon name="rss" /> RSS feed</a>
+        <a class="chip" href={`${repo}/releases`}><Icon name="github" /> On GitHub</a>
+        <a class="chip" href={url('roadmap/')}><Icon name="right-arrow" /> What's next</a>
+      </div>
+      {
+        latest && first && (
+          <dl class="facts">
+            <div>
+              <dt>Latest</dt>
+              <dd>
+                <a href={`#v${latest.version}`}>v{latest.version}</a>
+              </dd>
+            </div>
+            <div>
+              <dt>Released</dt>
+              <dd>
+                <time datetime={latest.date.toISOString()} data-relative>
+                  {longDate(latest.date)}
+                </time>
+              </dd>
+            </div>
+            <div>
+              <dt>Releases</dt>
+              <dd>{all.length}</dd>
+            </div>
+            <div>
+              <dt>Since</dt>
+              <dd>{longDate(first.date)}</dd>
+            </div>
+          </dl>
+        )
+      }
+    </header>
+
+    {
+      all.length === 0 ? (
+        <p class="empty">
+          No releases could be loaded. They live on <a href={`${repo}/releases`}>GitHub</a>.
+        </p>
+      ) : (
+        <div class="layout">
+          <nav class="toc" aria-label="Versions">
+            <p>Versions</p>
+            <ol>
+              {[...lines].map(([line, items]) => (
+                <li>
+                  <span class="line">{line}</span>
+                  <ol>
+                    {items.map(r => (
+                      <li>
+                        <a href={`#v${r.version}`} data-version={r.version}>
+                          {r.version}
+                        </a>
+                      </li>
+                    ))}
+                  </ol>
+                </li>
+              ))}
+            </ol>
+          </nav>
+
+          <ol class="timeline">
+            {[...lines].map(([line, items]) => (
+              <li class="line-group">
+                <h2 class="line-head" id={`line-${line}`}>
+                  <span>{line}</span>
+                </h2>
+                <ol>
+                  {items.map(r => {
+                    const open = r === latest
+                    return (
+                      <li class:list={['release', r.kind, { latest: r === latest }]} id={`v${r.version}`}>
+                        <span class="dot" aria-hidden="true" />
+                        <article>
+                          <header>
+                            <div class="meta">
+                              <span class:list={['badge', r.kind]}>{kindLabel[r.kind as keyof typeof kindLabel]}</span>
+                              {r === latest && <span class="badge now">Latest</span>}
+                              {r.prerelease && <span class="badge">Pre-release</span>}
+                              <time datetime={isoDate(r.date)}>
+                                {longDate(r.date)}
+                              </time>
+                            </div>
+                            <h3>
+                              <a href={`#v${r.version}`}>
+                                <span class="version">{r.version}</span>
+                                <span class="name">{r.name}</span>
+                              </a>
+                            </h3>
+                            <p class="summary">{r.summary}</p>
+                          </header>
+                          <details open={open}>
+                            <summary>
+                              <span class="when-closed">Read the notes</span>
+                              <span class="when-open">Hide the notes</span>
+                              <Icon name="down-caret" />
+                            </summary>
+                            <div class="notes" set:html={r.html} />
+                          </details>
+                          <footer>
+                            <a href={r.url}>
+                              <Icon name="github" /> Release on GitHub
+                            </a>
+                            <a href={`https://www.npmjs.com/package/contentmap/v/${r.version}`}>
+                              <Icon name="npm" /> contentmap@{r.version}
+                            </a>
+                            {packagesIn(r.html) > 1 && <span class="muted">{packagesIn(r.html)} packages released</span>}
+                          </footer>
+                        </article>
+                      </li>
+                    )
+                  })}
+                </ol>
+              </li>
+            ))}
+          </ol>
+        </div>
+      )
+    }
+  </div>
+</StarlightPage>
+
+<script>
+  import { relative } from '~/lib/format'
+
+  // A static page is built once, so "3 days ago" is worked out by the reader's
+  // browser; the server-rendered date stays as the fallback and the tooltip.
+  for (const el of document.querySelectorAll<HTMLTimeElement>('time[data-relative]')) {
+    el.title = el.textContent?.trim() ?? ''
+    el.textContent = relative(new Date(el.dateTime))
+  }
+
+  // Highlight the version in view, and open a release's notes when a link
+  // lands on it.
+  const links = new Map(
+    [...document.querySelectorAll<HTMLAnchorElement>('.toc a[data-version]')].map(a => [a.dataset.version, a])
+  )
+  const observer = new IntersectionObserver(
+    entries => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue
+        const version = entry.target.id.slice(1)
+        for (const [v, a] of links) a.toggleAttribute('aria-current', v === version)
+      }
+    },
+    { rootMargin: '-30% 0px -60% 0px' }
+  )
+  for (const el of document.querySelectorAll('.release')) observer.observe(el)
+
+  const openTarget = () => {
+    const target = location.hash && document.getElementById(location.hash.slice(1))
+    target?.querySelector('details')?.setAttribute('open', '')
+  }
+  window.addEventListener('hashchange', openTarget)
+  openTarget()
+</script>
+
+<style>
+  :global(main:has(.page)) {
+    overflow-x: clip;
+  }
+  :global(.content-panel:has(.page) > .sl-container) {
+    max-width: none;
+  }
+  .page {
+    max-width: 72rem;
+    margin-inline: auto;
+    color: var(--sl-color-gray-2);
+  }
+  h1,
+  h2,
+  h3 {
+    color: var(--sl-color-white);
+    margin: 0;
+  }
+  .muted {
+    color: var(--sl-color-gray-3);
+  }
+
+  /* Header */
+  .page-head {
+    position: relative;
+    padding-block: clamp(2rem, 5vw, 4rem) 2.5rem;
+  }
+  .glow {
+    position: absolute;
+    inset: -20% -10% auto;
+    height: 26rem;
+    background:
+      radial-gradient(35% 50% at 20% 30%, var(--cm-glow-a), transparent 70%),
+      radial-gradient(35% 50% at 70% 10%, var(--cm-glow-b), transparent 70%);
+    pointer-events: none;
+    z-index: -1;
+  }
+  .kicker {
+    margin: 0 0 0.75rem;
+    font-size: var(--sl-text-sm);
+    font-weight: 650;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--sl-color-accent);
+  }
+  .page-head h1 {
+    font-size: clamp(2.2rem, 5vw, 3.6rem);
+    line-height: 1.05;
+    letter-spacing: -0.04em;
+    font-weight: 740;
+    max-width: 20ch;
+  }
+  .lead {
+    margin: 1.2rem 0 0;
+    max-width: 40rem;
+    font-size: 1.1rem;
+    line-height: 1.6;
+  }
+  .head-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.6rem;
+    margin-top: 1.6rem;
+  }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    padding: 0.45rem 0.9rem;
+    border-radius: 999px;
+    border: 1px solid var(--cm-border-strong);
+    background: var(--cm-surface);
+    color: var(--sl-color-white);
+    text-decoration: none;
+    font-size: var(--sl-text-sm);
+    font-weight: 550;
+    transition: border-color 0.15s ease;
+  }
+  .chip:hover {
+    border-color: var(--sl-color-accent);
+  }
+  .facts {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0;
+    margin: 2.2rem 0 0;
+    border: 1px solid var(--cm-border-strong);
+    border-radius: var(--cm-radius);
+    overflow: hidden;
+    background: color-mix(in srgb, var(--cm-surface) 70%, transparent);
+  }
+  @media (min-width: 48rem) {
+    .facts {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+  }
+  .facts div {
+    padding: 1rem 1.25rem;
+    border-inline-end: 1px solid var(--cm-border);
+    border-bottom: 1px solid var(--cm-border);
+  }
+  .facts dt {
+    font-size: var(--sl-text-xs);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--sl-color-gray-3);
+  }
+  .facts dd {
+    margin: 0.25rem 0 0;
+    font-size: 1.25rem;
+    font-weight: 650;
+    color: var(--sl-color-white);
+    letter-spacing: -0.02em;
+  }
+  .facts a {
+    color: inherit;
+    text-decoration: none;
+  }
+  .empty {
+    padding: 3rem 0;
+  }
+
+  /* Layout: a version index beside the timeline on wide screens. */
+  .layout {
+    display: grid;
+    /* minmax(0, …), or a long line in a code block widens the page on a phone. */
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2.5rem;
+  }
+  @media (min-width: 64rem) {
+    .layout {
+      grid-template-columns: 10rem minmax(0, 1fr);
+    }
+  }
+  .toc {
+    display: none;
+  }
+  @media (min-width: 64rem) {
+    .toc {
+      display: block;
+      position: sticky;
+      top: calc(var(--sl-nav-height) + 1.5rem);
+      align-self: start;
+      max-height: calc(100vh - var(--sl-nav-height) - 3rem);
+      overflow: auto;
+      scrollbar-width: none;
+    }
+  }
+  .toc p {
+    margin: 0 0 0.75rem;
+    font-size: var(--sl-text-xs);
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--sl-color-gray-3);
+    font-weight: 650;
+  }
+  .toc ol {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+  }
+  .toc > ol > li + li {
+    margin-top: 0.75rem;
+  }
+  .toc .line {
+    font-size: var(--sl-text-xs);
+    font-weight: 650;
+    color: var(--sl-color-gray-3);
+  }
+  .toc li ol {
+    margin-top: 0.25rem;
+    border-inline-start: 1px solid var(--cm-border-strong);
+  }
+  .toc li ol a {
+    display: block;
+    padding: 0.15rem 0 0.15rem 0.8rem;
+    margin-inline-start: -1px;
+    border-inline-start: 2px solid transparent;
+    font-family: var(--sl-font-mono);
+    font-size: var(--sl-text-sm);
+    color: var(--sl-color-gray-2);
+    text-decoration: none;
+  }
+  .toc li ol a:hover {
+    color: var(--sl-color-white);
+  }
+  .toc li ol a[aria-current] {
+    color: var(--sl-color-accent);
+    border-inline-start-color: var(--sl-color-accent);
+  }
+
+  /* Timeline */
+  .timeline,
+  .timeline ol {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+  }
+  .line-group + .line-group {
+    margin-top: 2.5rem;
+  }
+  .line-head {
+    font-size: var(--sl-text-sm);
+    font-weight: 650;
+    color: var(--sl-color-gray-3);
+    margin-bottom: 1rem;
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+  }
+  .line-head span {
+    font-family: var(--sl-font-mono);
+    padding: 0.15rem 0.55rem;
+    border-radius: 6px;
+    border: 1px solid var(--cm-border-strong);
+  }
+  .line-head::after {
+    content: '';
+    flex: 1;
+    height: 1px;
+    background: var(--cm-border);
+  }
+  .release {
+    position: relative;
+    padding-inline-start: 2rem;
+    padding-bottom: 1rem;
+  }
+  .release::before {
+    content: '';
+    position: absolute;
+    left: 0.45rem;
+    top: 1.6rem;
+    bottom: -0.4rem;
+    width: 2px;
+    background: var(--cm-border-strong);
+  }
+  .line-group:last-child .release:last-child::before {
+    display: none;
+  }
+  .dot {
+    position: absolute;
+    left: 0;
+    top: 1.35rem;
+    width: 1rem;
+    height: 1rem;
+    border-radius: 50%;
+    background: var(--sl-color-black);
+    border: 2px solid var(--sl-color-gray-4);
+  }
+  .release.minor .dot,
+  .release.major .dot {
+    border-color: var(--cm-teal);
+  }
+  .release.latest .dot {
+    background: var(--cm-gradient-solid);
+    border-color: transparent;
+    box-shadow: 0 0 0 5px color-mix(in srgb, var(--cm-teal) 20%, transparent);
+  }
+  article {
+    border: 1px solid var(--cm-border-strong);
+    border-radius: var(--cm-radius);
+    background: var(--cm-surface);
+    padding: 1.25rem 1.4rem 1rem;
+    scroll-margin-top: calc(var(--sl-nav-height) + 1rem);
+    transition: border-color 0.2s ease;
+  }
+  .release.latest article {
+    border-color: color-mix(in srgb, var(--cm-indigo) 45%, transparent);
+    background:
+      radial-gradient(90% 120% at 100% 0%, var(--cm-glow-b), transparent 55%),
+      var(--cm-surface);
+  }
+  .release:target article {
+    border-color: var(--sl-color-accent);
+  }
+  .meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+  }
+  .meta time {
+    margin-inline-start: auto;
+    font-size: var(--sl-text-sm);
+    color: var(--sl-color-gray-3);
+  }
+  .badge {
+    font-size: 0.7rem;
+    font-weight: 650;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    padding: 0.15rem 0.5rem;
+    border-radius: 999px;
+    border: 1px solid var(--cm-border-strong);
+    color: var(--sl-color-gray-2);
+  }
+  .badge.minor,
+  .badge.major {
+    color: var(--sl-color-accent);
+    border-color: color-mix(in srgb, var(--sl-color-accent) 45%, transparent);
+  }
+  .badge.now {
+    background: var(--cm-gradient-solid);
+    border-color: transparent;
+    color: #fff;
+  }
+  h3 {
+    margin-top: 0.7rem;
+    font-size: clamp(1.25rem, 2.4vw, 1.55rem);
+    letter-spacing: -0.025em;
+    line-height: 1.2;
+  }
+  h3 a {
+    color: inherit;
+    text-decoration: none;
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.65rem;
+  }
+  .version {
+    font-family: var(--sl-font-mono);
+    font-size: 0.75em;
+    font-weight: 600;
+    color: var(--sl-color-gray-3);
+  }
+  .summary {
+    margin: 0.55rem 0 0;
+    line-height: 1.6;
+    max-width: 52rem;
+  }
+  details {
+    margin-top: 0.9rem;
+  }
+  summary {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    cursor: pointer;
+    list-style: none;
+    font-size: var(--sl-text-sm);
+    font-weight: 600;
+    color: var(--sl-color-accent);
+  }
+  summary::-webkit-details-marker {
+    display: none;
+  }
+  summary :global(svg) {
+    transition: transform 0.2s ease;
+  }
+  details[open] summary :global(svg) {
+    transform: rotate(180deg);
+  }
+  details .when-open,
+  details[open] .when-closed {
+    display: none;
+  }
+  details[open] .when-open {
+    display: inline;
+  }
+  footer {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem 1.25rem;
+    margin-top: 1rem;
+    padding-top: 0.85rem;
+    border-top: 1px solid var(--cm-border);
+    font-size: var(--sl-text-sm);
+  }
+  footer a {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    color: var(--sl-color-gray-2);
+    text-decoration: none;
+  }
+  footer a:hover {
+    color: var(--sl-color-accent);
+  }
+
+  /* The release notes themselves: GitHub-flavoured Markdown rendered at build time. */
+  .notes {
+    margin-top: 0.9rem;
+    font-size: 0.95rem;
+    line-height: 1.7;
+    color: var(--sl-color-gray-2);
+  }
+  .notes :global(:is(h2, h3, h4)) {
+    color: var(--sl-color-white);
+    letter-spacing: -0.015em;
+    margin: 1.6rem 0 0.6rem;
+    line-height: 1.3;
+  }
+  .notes :global(h2) {
+    font-size: 1.15rem;
+  }
+  .notes :global(:is(h3, h4)) {
+    font-size: 1rem;
+  }
+  .notes :global(> :first-child) {
+    margin-top: 0;
+  }
+  .notes :global(p) {
+    margin: 0.6rem 0;
+  }
+  .notes :global(ul),
+  .notes :global(ol) {
+    padding-inline-start: 1.25rem;
+    margin: 0.6rem 0;
+  }
+  .notes :global(li + li) {
+    margin-top: 0.35rem;
+  }
+  .notes :global(li::marker) {
+    color: var(--sl-color-gray-4);
+  }
+  .notes :global(strong) {
+    color: var(--sl-color-white);
+  }
+  .notes :global(a) {
+    color: var(--sl-color-accent);
+  }
+  .notes :global(:not(pre) > code) {
+    font-family: var(--sl-font-mono);
+    font-size: 0.86em;
+    padding: 0.1em 0.35em;
+    border-radius: 5px;
+    background: var(--sl-color-gray-6);
+    color: var(--sl-color-white);
+  }
+  .notes :global(pre) {
+    font-family: var(--sl-font-mono);
+    font-size: 0.82rem;
+    line-height: 1.65;
+    padding: 1rem 1.1rem;
+    border-radius: var(--cm-radius-sm);
+    border: 1px solid var(--cm-border);
+    overflow-x: auto;
+    margin: 0.9rem 0;
+  }
+  .notes :global(table) {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: var(--sl-text-sm);
+    margin: 0.9rem 0;
+    display: block;
+    overflow-x: auto;
+  }
+  .notes :global(:is(th, td)) {
+    text-align: start;
+    padding: 0.45rem 0.7rem;
+    border-bottom: 1px solid var(--cm-border);
+  }
+  .notes :global(th) {
+    color: var(--sl-color-white);
+  }
+  .notes :global(hr) {
+    border: 0;
+    border-top: 1px solid var(--cm-border);
+    margin: 1.4rem 0;
+  }
+  .notes :global(blockquote) {
+    margin: 0.9rem 0;
+    padding: 0.2rem 0 0.2rem 1rem;
+    border-inline-start: 3px solid var(--sl-color-accent);
+    color: var(--sl-color-gray-2);
+  }
+  /* Shiki emits light colours inline and dark ones as variables. */
+  :global(:root:not([data-theme='light'])) .notes :global(:is(.shiki, .shiki span)) {
+    color: var(--shiki-dark) !important;
+    background-color: var(--shiki-dark-bg) !important;
+  }
+</style>

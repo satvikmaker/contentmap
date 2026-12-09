@@ -1,0 +1,230 @@
+---
+title: Transforms
+description: Derive fields the schema cannot hold, such as rendered HTML, excerpts, reading time and resolved references, with transform(doc, ctx).
+sidebar:
+  order: 4
+---
+
+import { Aside } from '@astrojs/starlight/components'
+import Install from '~/components/Install.astro'
+
+A schema says what an author must write. A `transform` says what your pages need on top: rendered HTML, an excerpt, a table of contents, an embedded author. It runs once per document, after validation, and whatever it returns becomes the document.
+
+```ts title="contentmap.config.ts"
+import { defineCollection, defineConfig } from 'contentmap'
+import { markdown } from '@contentmap/markdown'
+import { z } from 'zod'
+
+const posts = defineCollection({
+  directory: 'content/posts',
+  include: '**/*.md',
+  schema: z.object({
+    title: z.string(),
+    date: z.coerce.date(),
+    tags: z.array(z.string()).default([])
+  }),
+  transform: async (post, ctx) => ({
+    ...post,
+    slug: ctx.meta.slug,
+    html: await ctx.markdown(),
+    excerpt: await ctx.excerpt({ length: 160 }),
+    toc: await ctx.toc(),
+    readingTime: await ctx.readingTime()
+  })
+})
+
+export default defineConfig({ renderer: markdown(), collections: { posts } })
+```
+
+The renderer comes from its own package:
+
+<Install pkg="@contentmap/markdown" />
+
+## What it receives
+
+`transform(doc, ctx)` gets two arguments:
+
+- **`doc`** is the schema's output: coerced, defaulted and validated. It is typed from your schema, so `post.date` above is a `Date`. Keys your validator strips (zod's default for undeclared keys) are not there, and contentmap reports each one as an unknown field.
+- **`ctx`** is the [`TransformContext`](/contentmap/docs/reference/transform-context/): the document's identity, its raw body, and everything that needs the build to answer, such as rendering, copying files and reading other collections.
+
+Derived values live on `ctx` rather than in the schema because the schema belongs to your validator. contentmap never wraps or forks it, which is why zod, valibot, arktype and effect all work unchanged.
+
+## What it returns
+
+The return value **is** the document. Fields you do not return are dropped, so spread `...post` to keep the schema's fields. Three rules apply:
+
+- **Return an object.** Anything else (`null`, an array, a string) fails the build with `transform must return an object, got …`, naming the file.
+- **Return serialisable data.** Documents are written to disk as JavaScript. `Date`, `Map`, `Set`, `RegExp`, `URL` and `BigInt` survive the trip; functions and symbols cannot, and `defineCollection` rejects them at compile time with a sentence explaining why.
+- **The output is not validated again.** The schema checked the input; the transform's return type is what TypeScript checks.
+
+The return type becomes the collection's type. The generated module exports it, so a page reads the transformed shape with no extra declaration:
+
+```ts
+import { posts, type Post } from 'contentmap/generated'
+
+const post: Post = await posts.load('hello-world')
+post.readingTime.minutes // number, from the transform above
+```
+
+`transform` may be synchronous or `async`. Transforms run concurrently across documents (up to `concurrency`, which defaults to the number of CPU cores), so do not share mutable state between calls.
+
+Without a `transform`, a document is exactly its schema output.
+
+### When a transform throws
+
+A thrown error becomes a `CM_TRANSFORM` diagnostic that names the file, and the build fails. If the error carries a `hint` property, the report prints it. Every other document still builds and is reported, so one broken file never hides the rest.
+
+### Heavy fields stay out of the index
+
+Fields named `content`, `html`, `mdx`, `body` or `raw` are left out of the collection's eager index by default and arrive only with `load()`. Naming rendered output `html` is what keeps a listing page from shipping every post's HTML. The [`heavy` and `index` options](/contentmap/docs/guides/collections/) change the list.
+
+## The context
+
+### Identity: `meta`, `sourcePath`, `body`
+
+```ts
+transform: (post, ctx) => ({
+  ...post,
+  slug: ctx.meta.slug, // "hello-world"
+  path: ctx.meta.path, // "2026/hello-world", extension and trailing /index removed
+  words: ctx.body.split(/\s+/).length
+})
+```
+
+- **`ctx.meta`** is the [`DocumentMeta`](/contentmap/docs/reference/transform-context/): `id`, `filePath` and `directory` (relative to the collection's directory), `fileName`, `extension`, `path`, `slug` and `digest`. The same fields, minus `digest`, are emitted as the document's `_meta`.
+- **`ctx.body`** is the raw body with frontmatter stripped. It is always available, whether or not your schema declares a `content` field.
+- **`ctx.sourcePath`** is the absolute path of the file on disk, for a transform that wants to `stat` its source, read a file beside it, or ask git about it. It is `undefined` for documents a [loader](/contentmap/docs/guides/remote-content/) produced.
+
+```ts
+import { stat } from 'node:fs/promises'
+
+transform: async (post, ctx) => ({
+  ...post,
+  updated: ctx.sourcePath ? (await stat(ctx.sourcePath)).mtime : post.date
+})
+```
+
+`sourcePath` is deliberately on the context rather than on `meta`. `meta` is serialised into every emitted document, and an absolute path there would write this machine's directory layout into generated output and make two checkouts disagree.
+
+### Rendering: `markdown()`, `mdx()`, `plain()`, `excerpt()`, `toc()`, `readingTime()`
+
+```ts
+transform: async (post, ctx) => ({
+  ...post,
+  html: await ctx.markdown(), // string of HTML
+  excerpt: await ctx.excerpt(), // plain text, about 260 characters
+  toc: await ctx.toc({ maxDepth: 4 }), // nested { depth, text, id, children }
+  readingTime: await ctx.readingTime() // { minutes, words, characters }
+})
+```
+
+- **`markdown(options?)`** renders the body with the configured `renderer` (`@contentmap/markdown`, `@contentmap/unified`, or your own; see [Rendering](/contentmap/docs/guides/rendering/)). Relative links to assets, such as `./diagram.png`, are rewritten to their copied, content-hashed URLs and the files are copied. Pass `{ assets: false }` to leave URLs as written. `renderer` in the options is handed to the renderer's `toHtml` as its second argument; the first-party renderers do not read it.
+- **`mdx(options?)`** compiles the body with the configured `mdx` compiler from [`@contentmap/mdx`](/contentmap/docs/packages/mdx/) and returns a JavaScript function body, a string, because that is what a build can put in a data module. Evaluate it with `run()` from `@mdx-js/mdx` and your framework's JSX runtime. Options are merged over the ones given to `mdx()` in the config.
+- **`plain()`** is the body as plain text with markup removed: the renderer's own `toPlain` if it has one, otherwise the rendered HTML with its tags stripped.
+- **`excerpt(options?)`** cuts at an explicit marker if the body contains one (`<!--more-->` by default; set `separator` to change it, or `false` to ignore markers) and returns everything before it as plain text, however long. Without a marker it cuts `plain()` to `length` characters (default 260), on a word boundary where there is one, trims trailing punctuation and appends `…`. Text already within `length` is returned whole.
+- **`toc(options?)`** returns the headings from `minDepth` to `maxDepth` (default 2 to 3) nested into a tree. Each `id` is the one the renderer emitted, or a GitHub-style slug of the heading text with `-1`, `-2` suffixes on collisions.
+- **`readingTime(options?)`** counts words in `plain()` at `wpm` words per minute (default 265) and returns `{ minutes, words, characters }`, with `minutes` never below 1. CJK characters are counted individually and weighted, because word-splitting undercounts text without spaces.
+
+`markdown()`, `mdx()` and `plain()` are memoised for the life of the document, and `excerpt()`, `toc()` and `readingTime()` are built on them, so a transform that calls all six renders the body once. Two calls bypass the memo on purpose: `markdown()` or `mdx()` with options, because a caller asking for different output should get it, and `excerpt()` at a marker, which renders only the text before it.
+
+### Files: `image()`, `asset()`, `emitFile()`
+
+```ts
+transform: async (post, ctx) => ({
+  ...post,
+  cover: await ctx.image(post.cover), // { src, width, height, aspectRatio, placeholder?, … }
+  download: await ctx.asset('./slides.pdf'), // "/_content/slides-1a2b3c4d.pdf"
+  rawFile: await ctx.emitFile(`${ctx.meta.slug}.txt`, ctx.body) // absolute path on disk
+})
+```
+
+- **`asset(path)`** copies a file referenced relative to this document into the assets directory (`public/_content` by default) and returns its public URL. The path must stay inside the project root, and its extension must be in `assetExtensions`, an allowlist that keeps `./other.md` from being treated as a file to copy.
+- **`image(path)`** does the same and measures the image with the configured `images` processor from [`@contentmap/image`](/contentmap/docs/packages/image/), returning `src`, `size`, `width`, `height`, `format`, `aspectRatio`, and a `placeholder` data URI and average `color` when the processor produces them.
+- **`emitFile(name, content)`** writes a file under `files/` in the output directory (`.contentmap/files/` by default) and returns its absolute path. It is an escape hatch for build artefacts, not a way to publish files: for a public URL, use `asset()`.
+
+A path that does not resolve to a file fails the document with `Asset not found relative to this document: …` or `Image not found relative to this document: …`. Images and assets are covered in depth in [Images and assets](/contentmap/docs/guides/images-and-assets/).
+
+<Aside type="caution">
+Configure `images` whenever a transform calls `ctx.image()`. Without it, the file is still copied, but `width`, `height` and `aspectRatio` come back as `0`.
+</Aside>
+
+### Other documents: `documents()`, `siblings()`, `resolve()`, `resolveMany()`, `reference()`
+
+```ts
+transform: async (post, ctx) => ({
+  ...post,
+  author: await ctx.resolve(authors, post.author), // the whole author document
+  categoryId: await ctx.reference(categories, post.category), // the id, checked to exist
+  related: (await ctx.siblings<{ title: string; tags: string[] }>())
+    .filter(other => other.tags.some(tag => post.tags.includes(tag)))
+    .map(other => other.title)
+})
+```
+
+- **`documents(collection)`**: every document in another collection, fully transformed.
+- **`siblings()`**: every other document in this collection, as the schema validated it, before any transform ran.
+- **`resolve(collection, id)`** and **`resolveMany(collection, ids)`**: embed one or several documents. A missing id fails the build, naming the file, with a did-you-mean hint when a close match exists.
+- **`reference(collection, id)`**: check the id exists and return it, without embedding anything.
+
+Pass the collection definition (`authors`), not its name, to keep its type. How these resolve, how cycles are caught and what they make rebuild is the subject of [References](/contentmap/docs/guides/references/).
+
+### Build control: `addWatchFile()`, `cache()`, `skip()`, `logger`
+
+**`skip(reason?)`** drops the document. It is reported as a `CM_SKIPPED` note, not an error, so the build still succeeds. It returns `never`, so TypeScript knows the rest of the transform does not run:
+
+```ts
+transform: (post, ctx) => {
+  if (post.draft && process.env.NODE_ENV === 'production') ctx.skip('draft')
+  return { ...post, slug: ctx.meta.slug }
+}
+```
+
+**`cache(input, fn, options?)`** runs `fn` once and stores the result on disk under the cache directory. Later builds, including fresh processes, reuse it until `input` or the config changes. Values round-trip through a structured codec, so a cached `Date` is still a `Date` on a warm build. Make `input` everything the result depends on, and use `key` to tell apart two computations over the same input:
+
+```ts
+transform: async (post, ctx) => {
+  const embed = await ctx.cache({ url: post.video }, async () => {
+    const response = await fetch(`https://www.youtube.com/oembed?format=json&url=${post.video}`)
+    return (await response.json()) as { title: string; thumbnail_url: string }
+  }, { key: 'oembed-v1' })
+  return { ...post, embed }
+}
+```
+
+Entries belong to the document that created them and disappear when it does. [Watch mode and caching](/contentmap/docs/guides/watch-and-cache/) explains what invalidates them.
+
+**`addWatchFile(path)`** marks a file outside the collection as an input to this document. Its contents become part of the document's output key, and watch mode (`contentmap dev` or a framework dev server) watches it, so editing it rebuilds the documents that declared it. A relative path resolves against the document's own directory:
+
+```ts
+import { readFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
+
+transform: async (doc, ctx) => {
+  const file = join(dirname(ctx.sourcePath ?? ''), doc.example)
+  ctx.addWatchFile(file)
+  return { ...doc, code: await readFile(file, 'utf8') }
+}
+```
+
+It applies to file-based collections. In a collection with a `loader`, the call is currently ignored.
+
+**`logger`** has `info`, `warn` and `debug`. `contentmap dev` prints them (`debug` only with `--verbose`); `contentmap build`, `contentmap check` and the framework integrations do not, so a message that must reach a CI log should be an error instead.
+
+## What needs what
+
+| Method        | Needs in the config                    | Without it                                                                     |
+| ------------- | -------------------------------------- | ------------------------------------------------------------------------------ |
+| `markdown()`  | `renderer`                             | `MissingRendererError`: `No renderer configured, but ctx.markdown() was called` |
+| `toc()`       | `renderer`                             | `MissingRendererError`: `No renderer configured, but ctx.toc() was called`      |
+| `mdx()`       | `mdx`                                  | `MissingMdxCompilerError`: `No MDX compiler configured, but ctx.mdx() was called` |
+| `image()`     | `images`, for dimensions               | Copied, but measured as `0` by `0`                                              |
+| `plain()`, `excerpt()`, `readingTime()` | nothing              | Worked out from the raw body, with HTML tags stripped but Markdown syntax such as `**bold**` left in |
+
+Each missing-dependency error is reported against the document that hit it, with a hint naming the package to install and the line to add. Both error classes are exported from `contentmap`.
+
+## Pitfalls
+
+- **`siblings()` includes documents a transform will skip.** It is the validated form, taken before any transform runs. Filter on the same condition you skip on.
+- **`ctx.meta` carries `digest`.** Spreading `ctx.meta` into your output writes a build-internal hash into every document. Pick the fields you need, or use `_meta`, which every document already has.
+- **Under `onValidationError: 'warn'`, `doc` may be invalid.** That policy keeps a document that failed validation, and the transform receives it as written.
+- **A transform cannot read its own collection's output.** `ctx.documents(posts)` inside `posts` is an error that points you at `siblings()`, because a collection cannot depend on itself.
