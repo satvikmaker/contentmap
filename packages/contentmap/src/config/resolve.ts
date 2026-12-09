@@ -117,6 +117,12 @@ export async function resolveConfig(options: BuilderOptions = {}): Promise<Resol
   }
 
   const collections = validateCollections(user.collections, base)
+  const concurrency = countOption(
+    'concurrency',
+    options.concurrency ?? user.concurrency ?? availableParallelism(),
+    configPath
+  )
+  const readConcurrency = countOption('readConcurrency', user.readConcurrency ?? 64, configPath)
 
   return {
     dryRun: options.dryRun ?? false,
@@ -134,12 +140,28 @@ export async function resolveConfig(options: BuilderOptions = {}): Promise<Resol
     assetExtensions: (user.assetExtensions ?? DEFAULT_ASSET_EXTENSIONS).map(e =>
       e.startsWith('.') ? e.toLowerCase() : `.${e.toLowerCase()}`
     ),
-    concurrency: options.concurrency ?? user.concurrency ?? availableParallelism(),
-    readConcurrency: user.readConcurrency ?? 64,
+    concurrency,
+    readConcurrency,
     onValidationError: options.onValidationError ?? user.onValidationError ?? 'fail',
     onUnknownField: user.onUnknownField ?? 'warn',
     afterBuild: afterBuildHooks(user.afterBuild, configPath)
   }
+}
+
+/**
+ * A parallelism limit that is actually a number.
+ *
+ * `Number(process.env.UNSET)` is NaN, and NaN passed every check downstream:
+ * `concurrency` built 0 documents and exited 0, `readConcurrency` crashed
+ * inside the reader. Naming the option here is the only place that can.
+ */
+function countOption(name: string, value: unknown, configPath: string): number {
+  if (typeof value === 'number' && !Number.isNaN(value)) return value
+  throw new ConfigError(
+    `\`${name}\` must be a number, got ${typeof value === 'number' ? 'NaN' : JSON.stringify(value) ?? typeof value}`,
+    'A value read from an environment variable that is not set becomes NaN. Give it a default, or leave the option out.',
+    configPath
+  )
 }
 
 /** One hook or several, as a list; anything else is a mistake worth naming now. */

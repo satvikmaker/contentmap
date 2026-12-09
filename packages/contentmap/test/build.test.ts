@@ -351,6 +351,25 @@ export default defineConfig({ collections: { a } })`)
     await expect(createBuilder({ root: fixture.dir }).build()).rejects.toThrow(/Standard Schema/)
   })
 
+  fixtureTest('rejects a concurrency that is not a number', async ({ fixture }) => {
+    // Number(process.env.UNSET) is NaN. It built 0 documents and exited 0
+    // for `concurrency`, and crashed inside the reader for `readConcurrency`.
+    for (const key of ['concurrency', 'readConcurrency']) {
+      await fixture.write(
+        'contentmap.config.ts',
+        config(`
+const posts = defineCollection({ name: 'posts', directory: 'content', include: '*.md', schema: z.object({ title: z.string() }) })
+export default defineConfig({ collections: { posts }, ${key}: Number(undefined) })`)
+      )
+      await fixture.write('content/a.md', '---\ntitle: A\n---\n')
+      const error = await createBuilder({ root: fixture.dir })
+        .build()
+        .catch((e: unknown) => e)
+      expect(error).toBeInstanceOf(ConfigError)
+      expect((error as Error).message).toContain(`\`${key}\``)
+    }
+  })
+
   fixtureTest('does not walk up to a parent directory config', async ({ fixture }) => {
     // velite recurses three levels up and can silently adopt a monorepo
     // parent's config.
