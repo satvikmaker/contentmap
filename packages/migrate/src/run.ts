@@ -83,6 +83,23 @@ export async function run(argv: readonly string[] = process.argv.slice(2)): Prom
     return 0
   }
 
+  // The report says the original was not modified, and nothing else stops
+  // `--report velite.config.ts`, or `-o` onto it with --force, replacing it.
+  const original = resolve(found.path)
+  for (const [flag, path] of [
+    ['--out', outPath],
+    ['--report', reportPath]
+  ] as const) {
+    if (path === original) {
+      process.stderr.write(`${flag} ${path} is the original config. Write somewhere else.\n`)
+      return 1
+    }
+  }
+  if (outPath === reportPath) {
+    process.stderr.write(`--out and --report are both ${outPath}. Give them different paths.\n`)
+    return 1
+  }
+
   if (values.force !== true && (await exists(outPath))) {
     process.stderr.write(
       `${outPath} already exists. Pass --force to replace it, or --dry-run to see the result.\n`

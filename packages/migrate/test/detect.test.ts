@@ -267,6 +267,21 @@ export default makeSource({ contentDirPath: 'content', documentTypes: [Post] })
     }
   })
 
+  fixtureTest('never writes over the original config', async ({ fixture }) => {
+    // The report path was not checked at all: `--report velite.config.ts`
+    // replaced the original with the notes, which then said the original
+    // was not modified.
+    await fixture.write('velite.config.ts', VELITE)
+    for (const args of [['--report', 'velite.config.ts'], ['-o', 'velite.config.ts', '--force']]) {
+      const { code, err } = await cli(['--root', fixture.dir, ...args])
+      expect(code, args.join(' ')).toBe(1)
+      expect(err).toContain('original config')
+      expect(await fixture.read('velite.config.ts')).toBe(VELITE)
+    }
+    const { code } = await cli(['--root', fixture.dir, '-o', 'same.ts', '--report', 'same.ts'])
+    expect(code).toBe(1)
+  })
+
   fixtureTest('rejects an unknown flag rather than ignoring it', async ({ fixture }) => {
     const { code, err } = await cli(['--root', fixture.dir, '--nonsense'])
     expect(code).toBe(1)
