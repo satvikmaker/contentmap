@@ -353,32 +353,98 @@ function forward(session: Session): void {
 /**
  * Whether a changed path matters, and how.
  *
- * Vite's watcher reports the whole project, and the output directory is in
- * it: rebuilding on our own writes would rebuild on every build, forever. So
- * is Astro's `.astro/`, which it rewrites after every sync: with a collection
- * directory of `.` that was a rebuild loop. Paths are ignored as contentmap's
- * own watcher ignores them, output and anything under a dot directory or
- * `node_modules`, so `astro dev` rebuilds on what `contentmap dev` does.
+ * The same rule as contentmap's own watcher (`isIgnored` in core's
+ * watch/index.ts), so `astro dev` rebuilds on exactly what `contentmap dev`
+ * does. Vite's watcher reports the whole project, and the output directory is
+ * in it: rebuilding on our own writes would rebuild on every build, forever.
+ * So is Astro's `.astro/`, which it rewrites after every sync: with a
+ * collection directory of `.` that was a rebuild loop.
  */
 function classify(session: Session, path: string): 'config' | 'content' | undefined {
   const { config } = session
   const absolute = resolve(path)
-  if (ignored(config, absolute)) return undefined
-  if (absolute === config.configPath || config.configDeps.includes(absolute)) return 'config'
-  for (const collection of Object.values(config.collections)) {
-    if (collection.directory && within(collection.directory, absolute)) return 'content'
-  }
-  // A file a transform declared with addWatchFile().
-  if (session.watched?.paths.includes(absolute)) return 'content'
-  return undefined
+  // What the builder watches: the collection directories, the config and its
+  // imports, and every file a transform named with `addWatchFile()`.
+  const watched = new Set(session.watched?.paths ?? watchedByConfig(config))
+  if (ignored(config, absolute, watched)) return undefined
+  if (![...watched].some(entry => within(entry, absolute))) return undefined
+  return absolute === config.configPath || config.configDeps.includes(absolute) ? 'config' : 'content'
 }
 
-/** What contentmap's own watcher never rebuilds on. */
-function ignored(config: ResolvedConfig, absolute: string): boolean {
+function watchedByConfig(config: ResolvedConfig): string[] {
+  const paths = [config.configPath, ...config.configDeps]
+  for (const collection of Object.values(config.collections)) {
+    if (collection.directory) paths.push(collection.directory)
+  }
+  return paths
+}
+
+/**
+ * What contentmap's watcher skips: its own output, and beyond that exactly
+ * what the scan skips.
+ *
+ * Below a collection directory, a hidden folder (or `node_modules`) is skipped
+ * only where that collection's `include` does not name it, as a glob passes
+ * over it: `.drafts/*.md` reads `.drafts`, `**\/*.md` reads no hidden folder.
+ * A collection directory that is itself under a dot folder, such as
+ * `.content/posts`, is read like any other. Below no collection, hidden
+ * folders and dependencies inside the project are never content. A file the
+ * build named itself is watched wherever it is.
+ */
+function ignored(config: ResolvedConfig, absolute: string, watched: ReadonlySet<string>): boolean {
   if (within(config.output.dir, absolute) || within(config.output.assets, absolute)) return true
-  const rel = relative(config.root, absolute)
+  if (watched.has(absolute)) return false
+
+  let below = false
+  for (const collection of Object.values(config.collections)) {
+    if (!collection.directory || !within(collection.directory, absolute)) continue
+    below = true
+    const allowed = namedBy(collection.include)
+    const rel = relative(collection.directory, absolute)
+    if (!rel.split(sep).some(segment => hidden(segment, allowed))) return false
+  }
+  if (below) return true
+
   if (!within(config.root, absolute)) return false
-  return rel.split(sep).some(part => part === 'node_modules' || (part.startsWith('.') && part !== '.'))
+  return relative(config.root, absolute)
+    .split(sep)
+    .some(segment => hidden(segment, NONE))
+}
+
+/** The skipped segments an `include` names, as `.drafts` in `.drafts/*.md`. */
+interface Named {
+  /** A glob around a dot (`.*`, `{.a,b}`): any hidden segment may match. */
+  readonly anyHidden: boolean
+  readonly names: ReadonlySet<string>
+}
+
+const NONE: Named = { anyHidden: false, names: new Set() }
+
+/**
+ * The skipped segments a collection's `include` asks for. A literal segment
+ * is taken by name; glob syntax around a dot allows any hidden segment, which
+ * can only watch more than the scan reads, never less.
+ */
+function namedBy(include: string | readonly string[] | undefined): Named {
+  const names = new Set<string>()
+  let anyHidden = false
+  for (const pattern of include === undefined ? [] : [include].flat()) {
+    for (const segment of String(pattern).split('/')) {
+      const glob = /[*?[\]{}()!+@,|]/.test(segment)
+      if (segment.includes('node_modules')) names.add('node_modules')
+      if (!/(?:^|[{,(|])\./.test(segment)) continue
+      if (glob) anyHidden = true
+      else names.add(segment)
+    }
+  }
+  return { anyHidden, names }
+}
+
+/** A segment the scan skips unless the `include` names it. */
+function hidden(segment: string, allowed: Named): boolean {
+  if (segment === 'node_modules') return !allowed.names.has(segment)
+  if (!segment.startsWith('.') || segment === '.') return false
+  return !allowed.anyHidden && !allowed.names.has(segment)
 }
 
 function within(parent: string, child: string): boolean {
