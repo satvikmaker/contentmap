@@ -11,6 +11,7 @@ import { digest } from '../utils/digest.ts'
 import { withFdRetry } from '../utils/fd.ts'
 import { mapLimit } from '../utils/limit.ts'
 import { toPosix } from '../utils/paths.ts'
+import { legacyPascalSingular, pascalSingular } from '../config/type-name.ts'
 import type { DiagnosticBag } from '../diagnostics/index.ts'
 import { moduleNameFor, serialize, SerializeError, serializeAt } from './serialize.ts'
 
@@ -338,19 +339,33 @@ export async function emitTypes(config: ResolvedConfig, stats: EmitStats): Promi
     `import type __config from ${JSON.stringify(spec)}\n`,
     `import type { InferDoc, InferIndex, Query } from 'contentmap'\n\n`
   ]
+  const declared = new Set(Object.values(config.collections).map(def => def.typeName ?? ''))
   for (const [name, def] of Object.entries(config.collections)) {
     const type = def.typeName ?? name
     lines.push(`export type ${type} = InferDoc<typeof __config, ${JSON.stringify(name)}>\n`)
+    // Before 1.2.2 some names were singularised wrongly — `releases` became
+    // `Releas`. Code written against the old name keeps compiling.
+    const legacy = legacyPascalSingular(name)
+    const renamed = type === pascalSingular(name) && legacy !== type && !declared.has(legacy)
+    if (renamed) lines.push(deprecatedAlias(legacy, type, name))
     if (def.single) {
       // A singleton is one document, not a queryable collection.
       lines.push(`export declare const ${name}: ${type}\n\n`)
       continue
     }
     lines.push(`export type ${type}Index = InferIndex<typeof __config, ${JSON.stringify(name)}>\n`)
+    if (renamed && !declared.has(`${legacy}Index`)) lines.push(deprecatedAlias(`${legacy}Index`, `${type}Index`, name))
     lines.push(`export declare const ${name}: Query<${type}, keyof ${type}Index>\n\n`)
   }
   lines.push('export {}\n')
   await emit(join(config.output.dir, 'index.d.ts'), lines.join(''), stats)
+}
+
+function deprecatedAlias(alias: string, type: string, collection: string): string {
+  return (
+    `/** @deprecated Renamed to \`${type}\`. Versions before 1.2.2 singularised "${collection}" as "${alias}". */\n` +
+    `export type ${alias} = ${type}\n`
+  )
 }
 
 /**
