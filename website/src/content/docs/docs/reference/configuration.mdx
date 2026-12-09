@@ -154,7 +154,7 @@ Index rows carry `id`, `path`, `slug` and `filePath`. The absolute source path i
 
 Names become export names, so a name must match `/^[A-Za-z_$][A-Za-z0-9_$]*$/` and must not be one of `default`, `import`, `export`, `const`, `let`, `var`, `function`, `class`, `return`, `new`, `typeof`, `void`, `null`, `true`, `false`, `await` or `collection`. Two collections may not share a name or a type name.
 
-The default type name comes from a suffix rule: `posts` gives `Post`, `authors` gives `Author`. In 1.2.1 that rule gets some plurals wrong, so set `typeName` yourself when the default reads badly.
+The default type name is the name made singular: `posts` gives `Post`, `categories` gives `Category`, and irregular plurals such as `people` give `Person`. Set `typeName` yourself when the default still reads badly, as with `heroes`, which gives `Heroe`. The names versions before 1.3.0 produced, such as `Releas` for `releases`, are kept as deprecated aliases.
 
 ## Output options
 

@@ -308,10 +308,10 @@ export type PostIndex = InferIndex<typeof config, 'posts'>
 | --- | --- |
 | `InferSchema<S>` | The output type of any Standard Schema |
 | `InferDoc<Config, 'name'>` | A full document: the transform's return type if there is a transform, otherwise the schema's output, plus `_meta: DocumentMeta` |
-| `InferIndex<Config, 'name'>` | An index row: the document minus `content`, `html`, `mdx`, `body` and `raw` |
+| `InferIndex<Config, 'name'>` | An index row: the fields the collection's `index` lists, or else the document minus its `heavy` fields (by default `content`, `html`, `mdx`, `body` and `raw`), with the row's `_meta` |
 
-<Aside type="caution">
-`InferIndex` assumes the default heavy fields. In 1.2.1 it does not yet follow a collection's own `index` or `heavy` list, so for such a collection it describes fields the index does not carry. See [What goes in the index](/contentmap/docs/guides/collections/#what-goes-in-the-index).
+<Aside type="note">
+`InferIndex` describes the index the default `modules` format writes. A collection built with `format: 'bundle'` keeps whole documents in its index, so its generated `PostIndex` is `Post`. Before 1.3.0 `InferIndex` ignored a collection's own `index` and `heavy` lists. See [What goes in the index](/contentmap/docs/guides/collections/#what-goes-in-the-index).
 </Aside>
 
 In application code, import the generated names:
