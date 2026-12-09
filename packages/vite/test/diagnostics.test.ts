@@ -43,10 +43,30 @@ function logger() {
   }
 }
 
-async function until(check: () => boolean, ms = 10_000): Promise<boolean> {
+/**
+ * Poll `check`, calling `again` every second until it passes.
+ *
+ * A watcher that reports ready is not always delivering events yet: on macOS
+ * fs.watch starts its FSEvents stream asynchronously, and contentmap's watcher
+ * says as much. A single write made right after the watcher starts can go
+ * unreported, and the test then fails for a reason that has nothing to do
+ * with the code under test. Writing again until the rebuild shows keeps these
+ * tests about whether a rebuild happens, not about when the OS starts
+ * listening.
+ */
+async function until(
+  check: () => boolean,
+  again?: () => Promise<unknown>,
+  ms = 15_000
+): Promise<boolean> {
   const end = Date.now() + ms
+  let last = Date.now()
   while (Date.now() < end) {
     if (check()) return true
+    if (again && Date.now() - last >= 1_000) {
+      last = Date.now()
+      await again()
+    }
     await new Promise(resolve => setTimeout(resolve, 50))
   }
   return false
@@ -79,10 +99,11 @@ describe('diagnostic warnings', () => {
     // graph or channels, so a rebuild has nothing to invalidate.
     await plugin.configureServer?.({ watcher: {}, config: { logger: log } } as never)
     try {
-      await fixture.write('content/typo.md', TYPO)
-      expect(await until(() => lines.warn.some(line => line.includes(HINT)))).toBe(true)
+      const write = () => fixture.write('content/typo.md', TYPO)
+      await write()
+      expect(await until(() => lines.warn.some(line => line.includes(HINT)), write)).toBe(true)
     } finally {
       await plugin.buildEnd?.()
     }
-  })
+  }, 30_000)
 })
