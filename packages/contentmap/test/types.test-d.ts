@@ -1,6 +1,7 @@
 import { describe, expectTypeOf, it } from 'vitest'
 import { z } from 'zod'
 import { defineCollection, defineConfig } from '../src/config/define.ts'
+import type { InferIndex } from '../src/infer.ts'
 import type { AnyDocument, DocumentMeta, DocumentOf } from '../src/types.ts'
 import type { HasUnserializable, InvalidType, NotSerializable } from '../src/types.ts'
 
@@ -156,6 +157,59 @@ describe('a user-shaped config compiles', () => {
     // The config keeps the collection exactly as defined, transform included,
     // rather than widening it to the erased CollectionDefinition.
     expectTypeOf(config.collections.posts).toEqualTypeOf(posts)
+  })
+})
+
+describe('the index type follows `index` and `heavy`', () => {
+  // defineCollection returned the erased CollectionDefinition, so a literal
+  // `index: ['title']` reached InferIndex as an optional `string[]`. InferIndex
+  // only matched a required list, so every custom `index` and `heavy` was
+  // ignored and the index was typed as the default. That type offered fields
+  // the runtime had dropped, and hid ones it kept.
+  const schema = z.object({ title: z.string(), tag: z.string(), content: z.string() })
+  const files = { directory: 'content', include: '**/*.md' } as const
+  const config = defineConfig({
+    collections: {
+      plain: defineCollection({ ...files, schema }),
+      indexed: defineCollection({ ...files, schema, index: ['title'] }),
+      bare: defineCollection({ ...files, schema, index: [] }),
+      heavy: defineCollection({ ...files, schema, heavy: ['tag'] }),
+      light: defineCollection({ ...files, schema, heavy: [] }),
+      transformed: defineCollection({
+        ...files,
+        schema,
+        index: ['title', 'slug'],
+        transform: doc => ({ ...doc, slug: doc.title })
+      }),
+      inline: { ...files, schema, index: ['tag'] }
+    }
+  })
+  type C = typeof config
+
+  it('defaults to every field except content, html, mdx, body and raw', () => {
+    expectTypeOf<keyof InferIndex<C, 'plain'>>().toEqualTypeOf<'_meta' | 'title' | 'tag'>()
+  })
+
+  it('narrows to a custom index list', () => {
+    expectTypeOf<keyof InferIndex<C, 'indexed'>>().toEqualTypeOf<'_meta' | 'title'>()
+    // An empty list is a list: the rows carry identity and nothing else.
+    expectTypeOf<keyof InferIndex<C, 'bare'>>().toEqualTypeOf<'_meta'>()
+    // Fields a transform adds can be indexed too.
+    expectTypeOf<keyof InferIndex<C, 'transformed'>>().toEqualTypeOf<'_meta' | 'title' | 'slug'>()
+    // A definition written inline in defineConfig already worked; keep it so.
+    expectTypeOf<keyof InferIndex<C, 'inline'>>().toEqualTypeOf<'_meta' | 'tag'>()
+  })
+
+  it('replaces the default heavy list with a custom one', () => {
+    expectTypeOf<keyof InferIndex<C, 'heavy'>>().toEqualTypeOf<'_meta' | 'title' | 'content'>()
+    expectTypeOf<keyof InferIndex<C, 'light'>>().toEqualTypeOf<
+      '_meta' | 'title' | 'tag' | 'content'
+    >()
+  })
+
+  it('still places a definition in the config unchanged', () => {
+    const posts = defineCollection({ ...files, schema, index: ['title'] })
+    expectTypeOf(defineConfig({ collections: { posts } }).collections.posts).toEqualTypeOf(posts)
   })
 })
 

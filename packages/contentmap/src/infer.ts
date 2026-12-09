@@ -29,17 +29,40 @@ export type InferDoc<C, K extends keyof Collections<C> & string> =
       : never
     : never
 
-type HeavyOf<C, K extends keyof Collections<C> & string> = Collections<C>[K] extends {
-  heavy: readonly (infer H)[]
-}
-  ? H & string
-  : 'content' | 'html' | 'mdx' | 'body' | 'raw'
+/** What `heavy` defaults to. Mirrors DEFAULT_HEAVY in config/resolve.ts. */
+type DefaultHeavy = 'content' | 'html' | 'mdx' | 'body' | 'raw'
 
-type IndexListOf<C, K extends keyof Collections<C> & string> = Collections<C>[K] extends {
-  index: readonly (infer I)[]
+/**
+ * The fields a definition lists under `option`, wrapped as `[fields]`, or
+ * `null` when it lists none the compiler can name.
+ *
+ * Optional on purpose. defineCollection returns `index?:`, and requiring the
+ * property here is why every list it returned was ignored. The element type is
+ * read by indexed access rather than `infer`, because the property is an
+ * intersection with CollectionDefinition's own `readonly string[]`, and
+ * inferring through that turns `index: []` into `string`. The `[fields]`
+ * wrapper keeps `[]`, which yields `never`, apart from "no list". A plain
+ * `string[]` names no fields, so it counts as no list.
+ */
+type Listed<Def, Option extends 'index' | 'heavy'> = Def extends {
+  readonly [P in Option]?: infer L
 }
-  ? I & string
-  : never
+  ? NonNullable<L> extends readonly unknown[]
+    ? string extends NonNullable<L>[number]
+      ? null
+      : [NonNullable<L>[number]]
+    : null
+  : null
+
+/**
+ * The keys an index row carries: the `index` list when there is one, otherwise
+ * every field that is not heavy. A custom `heavy` replaces the default list
+ * rather than adding to it, as it does at runtime.
+ */
+type IndexKeys<Def, Doc> =
+  Listed<Def, 'index'> extends [infer F]
+    ? F | '_meta'
+    : Exclude<keyof Doc, Listed<Def, 'heavy'> extends [infer H] ? H : DefaultHeavy>
 
 /**
  * The index type.
@@ -52,8 +75,7 @@ type IndexListOf<C, K extends keyof Collections<C> & string> = Collections<C>[K]
  * field would shadow a user's own `id` (authors commonly declare one) and would
  * not be a member of the document type, breaking `Query<T, K extends keyof T>`.
  */
-export type InferIndex<C, K extends keyof Collections<C> & string> = [IndexListOf<C, K>] extends [
-  never
-]
-  ? Omit<InferDoc<C, K>, HeavyOf<C, K>>
-  : Pick<InferDoc<C, K>, (IndexListOf<C, K> | '_meta') & keyof InferDoc<C, K>>
+export type InferIndex<C, K extends keyof Collections<C> & string> = Pick<
+  InferDoc<C, K>,
+  IndexKeys<Collections<C>[K], InferDoc<C, K>> & keyof InferDoc<C, K>
+>

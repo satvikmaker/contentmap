@@ -168,16 +168,29 @@ try {
     join(options, 'contentmap.config.ts'),
     `import { defineCollection, defineConfig } from 'contentmap'\n` +
       `import { z } from 'zod'\n\n` +
-      `const posts = defineCollection({ name: 'articles', ${files}, schema: ${schema} })\n\n` +
-      `export default defineConfig({ collections: { blog: posts } })\n`
+      `const posts = defineCollection({ name: 'articles', ${files}, schema: ${schema} })\n` +
+      `const cards = defineCollection({ ${files}, schema: ${schema}, index: ['title'] })\n` +
+      `const bare = defineCollection({ ${files}, schema: ${schema}, index: [] })\n` +
+      `const notes = defineCollection({ ${files}, schema: ${schema}, heavy: ['tag'] })\n\n` +
+      `export default defineConfig({ collections: { blog: posts, cards, bare, notes } })\n`
   )
   await writeFile(
     join(options, 'consumer.ts'),
-    `import { articles, type Article } from './.contentmap/index.js'\n\n` +
+    `import { articles, bare, cards, notes, type Article } from './.contentmap/index.js'\n\n` +
       `type IsNever<T> = [T] extends [never] ? true : false\n\n` +
       `// A name that differs from the config key: the types were all \`never\`.\n` +
       `export const notNever: IsNever<Article> = false\n` +
-      `export const title: string = articles.all()[0]!.title\n`
+      `export const title: string = articles.all()[0]!.title\n\n` +
+      `// A custom \`index\` or \`heavy\` was ignored, and the index typed as the default.\n` +
+      `export const cardTitle: string = cards.all()[0]!.title\n` +
+      `// @ts-expect-error tag is not in the index\n` +
+      `cards.where({ tag: 'news' })\n` +
+      `export const bareId: string = bare.all()[0]!._meta.id\n` +
+      `// @ts-expect-error an empty index carries identity only\n` +
+      `bare.all()[0]!.title\n` +
+      `export const noteContent: string = notes.all()[0]!.content\n` +
+      `// @ts-expect-error tag is heavy\n` +
+      `notes.all()[0]!.tag\n`
   )
   const optionsBuilt = spawnSync(process.execPath, [cli, 'build'], {
     cwd: options,
@@ -198,7 +211,7 @@ try {
     console.log(optionsBuilt.stdout, optionsBuilt.stderr)
     process.exitCode = 1
   } else if (optionsTsc.status === 0) {
-    console.log('PASS  generated types follow the config key')
+    console.log('PASS  generated types follow the config key, `index` and `heavy`')
   } else {
     console.log('FAIL  generated types do not match the collection options')
     console.log(optionsTsc.stdout.trim())
