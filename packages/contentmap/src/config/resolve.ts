@@ -14,7 +14,8 @@ import type {
 } from '../types.ts'
 import { DEFAULT_ASSET_EXTENSIONS } from '../assets/index.ts'
 import { isIdentifier, isWithin, suggest } from '../utils/paths.ts'
-import { loadModule } from './load.ts'
+import { cacheKey } from '../utils/digest.ts'
+import { lockfileDigest, loadModule } from './load.ts'
 
 export class ConfigError extends Error {
   override readonly name = 'ConfigError'
@@ -140,7 +141,8 @@ export async function resolveConfig(options: BuilderOptions = {}): Promise<Resol
     root: base,
     configPath,
     configDeps: loaded.deps,
-    configDigest: loaded.digest,
+    // The installed packages too: a plugin's output is part of the cache.
+    configDigest: cacheKey(loaded.digest, await lockfileDigest(base)),
     collections,
     output,
     parsers: user.parsers ?? [],

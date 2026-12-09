@@ -1,6 +1,7 @@
 import { describe, expect } from 'vitest'
-import { basename, resolve } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { lockfileDigest } from '../src/config/load.ts'
 import { resolveConfig } from '../src/config/resolve.ts'
 import { fixtureTest } from './helpers.ts'
 const SRC = pathToFileURL(resolve(import.meta.dirname, '../src/index.ts')).href
@@ -107,5 +108,38 @@ export default defineConfig({ collections: { posts } })
     )
     const config = await resolveConfig({ root: fixture.dir })
     expect(config.configDeps.map(d => basename(d)).sort()).toEqual(['a.ts', 'b.ts'])
+  })
+})
+
+describe('the lockfile digest', () => {
+  fixtureTest('reads the nearest lockfile at or above the root', async ({ fixture }) => {
+    // A monorepo app has no lockfile of its own: the workspace root's covers it.
+    await fixture.write('pnpm-lock.yaml', "lockfileVersion: '9.0'\n")
+    await fixture.write('apps/site/package.json', '{}')
+    const fromApp = await lockfileDigest(join(fixture.dir, 'apps/site'))
+    expect(fromApp).toMatch(/^pnpm-lock\.yaml:[0-9a-f]{40}$/)
+    expect(await lockfileDigest(fixture.dir)).toBe(fromApp)
+
+    // A nearer one wins; two in one directory are both counted.
+    await fixture.write('apps/site/package-lock.json', '{}')
+    await fixture.write('apps/site/yarn.lock', '# yarn\n')
+    const own = await lockfileDigest(join(fixture.dir, 'apps/site'))
+    expect(own.split('\n').map(line => line.split(':')[0])).toEqual([
+      'package-lock.json',
+      'yarn.lock'
+    ])
+  })
+
+  fixtureTest('is empty without a lockfile, and the config still resolves', async ({ fixture }) => {
+    expect(await lockfileDigest(fixture.dir)).toBe('')
+    await fixture.write(
+      'contentmap.config.ts',
+      `import { defineConfig, defineCollection } from ${JSON.stringify(SRC)}
+const posts = defineCollection({ name: 'posts', directory: 'c', include: '*.md', schema: ${SCHEMA} })
+export default defineConfig({ collections: { posts } })
+`
+    )
+    const without = await resolveConfig({ root: fixture.dir })
+    expect(without.configDigest).toMatch(/^[0-9a-f]{64}$/)
   })
 })
