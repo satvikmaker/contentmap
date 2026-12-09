@@ -314,6 +314,40 @@ describe("compat: 'mdx-bundler' with imports", () => {
       }
     )
   }
+
+  fixtureTest('reports an import it cannot bundle on its line in the file', async ({ fixture }) => {
+    // esbuild sees the module MDX compiled, not the file, so this import on
+    // line 6, under a frontmatter, was reported as `post.mdx:2:19`.
+    const file = [
+      '---',
+      'title: Hi',
+      '---',
+      '',
+      "import { Note } from './note.jsx'",
+      "import { Gone } from './gone.jsx'",
+      '',
+      '<Note><Gone /></Note>',
+      ''
+    ].join('\n')
+    const path = await fixture.write('content/post.mdx', file)
+    await fixture.write('content/note.jsx', NOTE)
+    const body = file.slice(file.indexOf('import')).trim()
+
+    const error = (await mdx({ compat: 'mdx-bundler' })
+      .compile({ ...input(body), path })
+      .catch((caught: Error) => caught)) as Error
+    expect(error.message).toBe('Could not resolve "./gone.jsx" (line 6)')
+  })
+
+  fixtureTest('reports an error inside an imported file where it is', async ({ fixture }) => {
+    const path = await fixture.write('content/post.mdx', SOURCE)
+    await fixture.write('content/note.jsx', 'export const Note = () => <aside>\n')
+
+    const error = (await mdx({ compat: 'mdx-bundler' })
+      .compile({ ...input(SOURCE), path })
+      .catch((caught: Error) => caught)) as Error
+    expect(error.message).toMatch(/^note\.jsx:2:0: Unexpected end of file/)
+  })
 })
 
 describe('minify', () => {

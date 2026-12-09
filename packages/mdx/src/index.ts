@@ -109,7 +109,7 @@ export function mdx(options: MdxOptions = {}): MdxCompiler {
         // instead, with the specifiers as written for esbuild to resolve from
         // the file's own directory.
         const program = String(await compile(source, settings('program')))
-        return await bundled(program, input.path, merged.minify ?? false)
+        return await bundled(program, input.path, merged.minify ?? false, imports)
       }
       // A package or a URL resolves the same wherever the page renders. A
       // file next to the document only exists where it was built.
@@ -262,14 +262,20 @@ const GLOBALS: Record<string, string> = {
  * `run()`, a component that imports React itself needs `React` passed in the
  * same options as the runtime.
  */
-async function bundled(program: string, path: string, minify: boolean): Promise<string> {
+async function bundled(
+  program: string,
+  path: string,
+  minify: boolean,
+  imports: readonly Import[]
+): Promise<string> {
   const esbuild = await loadEsbuild(
     "compat: 'mdx-bundler' bundles what an MDX file imports, as mdx-bundler did, and that " +
       'requires the `esbuild` package. Install it.'
   )
   const directory = dirname(path)
-  const { outputFiles } = await esbuild.build({
-    stdin: { contents: program, resolveDir: directory, sourcefile: basename(path), loader: 'js' },
+  const sourcefile = basename(path)
+  const building = esbuild.build({
+    stdin: { contents: program, resolveDir: directory, sourcefile, loader: 'js' },
     // Paths in the bundle's comments are relative to this, so none of them
     // names a directory on the machine that built it.
     absWorkingDir: directory,
@@ -309,6 +315,9 @@ async function bundled(program: string, path: string, minify: boolean): Promise<
       }
     ]
   })
+  const { outputFiles } = await building.catch((error: unknown) => {
+    throw onLines(error, sourcefile, imports)
+  })
   return (
     'var _cm_runtime = typeof _jsx_runtime === "undefined" ? arguments[0] : _jsx_runtime;\n' +
     'var _cm_react = typeof React === "undefined" ? _cm_runtime.React : React;\n' +
@@ -316,6 +325,45 @@ async function bundled(program: string, path: string, minify: boolean): Promise<
     outputFiles[0]!.text +
     '\nreturn _mdxModule;\n'
   )
+}
+
+interface EsbuildMessage {
+  text: string
+  location?: {
+    file: string
+    line: number
+    column: number
+    length: number
+    lineText: string
+  } | null
+}
+
+/**
+ * esbuild's failure, with what it says about the document put on the
+ * document's lines.
+ *
+ * esbuild bundles the module MDX compiled, not the file, so an import it
+ * could not resolve or load was reported at a line of that module: an import
+ * on line 5 of `post.mdx`, under its frontmatter, came out as `post.mdx:2:19`.
+ * The import is found by its specifier and given the line it has in the file.
+ * An error inside an imported file is reported in that file, where esbuild's
+ * position is already right.
+ */
+function onLines(error: unknown, sourcefile: string, imports: readonly Import[]): unknown {
+  const messages = (error as { errors?: EsbuildMessage[] } | null)?.errors
+  if (!Array.isArray(messages) || messages.length === 0) return error
+  const lines = messages.map(({ text, location }) => {
+    if (!location) return text
+    if (location.file !== sourcefile) {
+      return `${location.file}:${location.line}:${location.column}: ${text}`
+    }
+    const specifier = location.lineText
+      .slice(location.column, location.column + location.length)
+      .replace(/^['"]|['"]$/g, '')
+    const line = imports.find(({ source }) => source === specifier)?.line
+    return line === undefined ? text : `${text} (line ${line})`
+  })
+  return new Error(lines.join('\n'), { cause: error })
 }
 
 /**
