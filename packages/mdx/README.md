@@ -80,6 +80,8 @@ mdx({
 
 **esbuild is an optional peer.** Install it alongside this package to use the option; leave the option off and nothing changes, including the figures above.
 
+`compat: 'mdx-bundler'` makes the output render under mdx-bundler's `getMDXComponent(code)` as well as `run()`, so a site migrated from Contentlayer or Content Collections keeps its pages unchanged. A document that imports is bundled the way mdx-bundler bundled it: esbuild resolves the imports from the file's own directory at build time, and React stays outside the bundle. That needs esbuild too. Under `run()`, a component that imports React itself needs it passed in: `run(code, { ...runtime, React })`.
+
 Options can also be passed per call — `ctx.mdx({ remarkPlugins: [...] })` — which overrides the configured ones for that document.
 
 ## Errors

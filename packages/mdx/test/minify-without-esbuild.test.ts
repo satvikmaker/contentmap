@@ -34,3 +34,18 @@ describe('minify without esbuild', () => {
     await expect(mdx().compile(input)).resolves.toContain('_createMdxContent')
   })
 })
+
+describe("compat: 'mdx-bundler' without esbuild", () => {
+  it('names the package when a document imports, which has to be bundled', async () => {
+    const imports = { ...input, body: "import { Note } from './note.js'\n\n<Note />" }
+    await expect(mdx({ compat: 'mdx-bundler' }).compile(imports)).rejects.toThrow(
+      /compat: 'mdx-bundler' bundles .* requires the `esbuild` package/
+    )
+  })
+
+  it('needs no esbuild for a document that does not import', async () => {
+    await expect(mdx({ compat: 'mdx-bundler' }).compile(input)).resolves.toContain(
+      '_createMdxContent'
+    )
+  })
+})

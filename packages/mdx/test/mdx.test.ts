@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
+import { sep } from 'node:path'
 import { run } from '@mdx-js/mdx'
 import { mdx } from '../src/index.ts'
+import { fixtureTest } from '../../contentmap/test/helpers.ts'
 
 /**
  * The three functions `run()` needs, and nothing else.
@@ -149,6 +151,75 @@ describe("compat: 'mdx-bundler'", () => {
   })
 })
 
+describe("compat: 'mdx-bundler' with imports", () => {
+  /**
+   * A migrated Contentlayer page imports its own components into the MDX, and
+   * mdx-bundler bundled them at build time. The function body `run()` takes
+   * turns an import into `await import()`, which a synchronous
+   * `getMDXComponent` cannot wait for, and which a non-async wrapper cannot
+   * even parse — every renderer threw a SyntaxError on such a page.
+   */
+  const SOURCE = [
+    "import { Note } from './note.jsx'",
+    '',
+    'export const answer = 42',
+    '',
+    '# Hello',
+    '',
+    '<Note>hi</Note>',
+    ''
+  ].join('\n')
+
+  // JSX, so the component itself needs the runtime the page is rendered with.
+  const NOTE = 'export const Note = ({ children }) => <aside className="note">{children}</aside>\n'
+
+  const viaBundler = (code: string) =>
+    new Function('React', 'ReactDOM', '_jsx_runtime', code)({}, {}, runtime) as {
+      default: (props: object) => unknown
+      answer?: number
+    }
+
+  const viaRun = async (code: string) =>
+    (await run(code, { ...(runtime as never), baseUrl: import.meta.url })) as {
+      default: (props: object) => unknown
+      answer?: number
+    }
+
+  /** Call component types, as a renderer would, so the imported one runs too. */
+  const expand = (node: unknown): unknown => {
+    if (Array.isArray(node)) return node.map(expand)
+    if (node === null || typeof node !== 'object' || !('type' in node)) return node
+    const { type, props } = node as { type: unknown; props: Record<string, unknown> }
+    if (typeof type === 'function') return expand(type(props))
+    return { type, props: { ...props, children: expand(props.children) } }
+  }
+
+  for (const minify of [false, true]) {
+    fixtureTest(
+      `renders under run() and under getMDXComponent${minify ? ', minified' : ''}`,
+      async ({ fixture }) => {
+        const path = await fixture.write('content/post.mdx', SOURCE)
+        await fixture.write('content/note.jsx', NOTE)
+
+        const code = await mdx({ compat: 'mdx-bundler', minify }).compile({
+          ...input(SOURCE),
+          path
+        })
+
+        const bundled = JSON.stringify(expand(viaBundler(code).default({})))
+        const ran = JSON.stringify(expand((await viaRun(code)).default({})))
+        expect(bundled).toBe(ran)
+        // The imported component rendered, with the runtime it was handed.
+        expect(bundled).toContain('"className":"note"')
+        expect(bundled).toContain('hi')
+        // Exports survive the bundle under both conventions.
+        expect(viaBundler(code).answer).toBe(42)
+        expect((await viaRun(code)).answer).toBe(42)
+      }
+    )
+  }
+})
+
 describe('minify', () => {
   const SOURCE = [
     '# Title',
@@ -193,6 +264,15 @@ describe('minify', () => {
     }
 
     expect(JSON.stringify(viaBundler.default({}))).toBe(await render(code))
+  })
+
+  it('minifies a document that imports, which makes the body async', async () => {
+    // `await import()` at the top level is only legal in a module, and a
+    // module may not `return` — so esbuild refused every such document.
+    const source = "import { sep } from 'node:path'\n\n# Separator {sep}"
+    const code = await mdx({ minify: true }).compile(input(source))
+    expect(await render(code)).toBe(await render(await mdx().compile(input(source))))
+    expect(await render(code)).toContain(JSON.stringify(sep))
   })
 
   it('is off unless asked for', async () => {
