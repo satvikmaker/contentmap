@@ -31,6 +31,34 @@ export async function validate(
   return { ok: true, value: result.value as Record<string, unknown> }
 }
 
+const declared = new WeakMap<object, readonly string[]>()
+
+/**
+ * The top-level fields a schema declares, optional ones included, when the
+ * validator can describe itself as JSON Schema (Standard JSON Schema; zod 4
+ * and others do). Empty when it cannot: the caller then knows only the fields
+ * the validated output happens to hold.
+ */
+export function declaredFields(schema: StandardSchemaV1): readonly string[] {
+  const known = declared.get(schema)
+  if (known) return known
+  let fields: string[] = []
+  try {
+    const converter = (
+      schema['~standard'] as {
+        jsonSchema?: { input?: (options: { target: string }) => Record<string, unknown> }
+      }
+    ).jsonSchema
+    const json = converter?.input?.({ target: 'draft-2020-12' })
+    const properties = json?.['properties']
+    if (properties && typeof properties === 'object') fields = Object.keys(properties)
+  } catch {
+    // A validator may refuse a target or a construct; a hint is not worth failing for.
+  }
+  declared.set(schema, fields)
+  return fields
+}
+
 function toIssue(issue: StandardSchemaV1.Issue): ValidationIssue {
   return { message: issue.message, path: dotPath(issue.path) }
 }

@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { setOwn } from './own.ts'
 
 /**
  * Content digest. Non-cryptographic use — this keys the incremental cache.
@@ -13,6 +14,17 @@ export function digest(input: string | Uint8Array): string {
 
 /** Cache-key hash. Distinct from `digest` so the two can diverge later. */
 export function cacheKey(...parts: readonly string[]): string {
+  return cacheKeyOf(parts)
+}
+
+/**
+ * `cacheKey` over a list, for one as long as a collection.
+ *
+ * `cacheKey(...list)` passes every element as an argument, and past ~125k
+ * strings that overflows the stack: `ctx.documents()` of a collection that
+ * size failed with "Maximum call stack size exceeded". The same digest.
+ */
+export function cacheKeyOf(parts: Iterable<string>): string {
   const h = createHash('sha256')
   for (const p of parts) h.update(p).update('\0')
   return h.digest('hex')
@@ -30,7 +42,7 @@ export function stableStringify(value: unknown): string {
     if (proto !== Object.prototype && proto !== null) return val
     const source = val as Record<string, unknown>
     const sorted: Record<string, unknown> = {}
-    for (const k of Object.keys(source).sort()) sorted[k] = source[k]
+    for (const k of Object.keys(source).sort()) setOwn(sorted, k, source[k])
     return sorted
   })
 }

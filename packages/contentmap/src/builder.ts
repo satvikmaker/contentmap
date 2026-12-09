@@ -10,9 +10,10 @@ import { collectionNameOf, resolveConfig } from './config/resolve.ts'
 import { runAfterBuild } from './hooks.ts'
 import { collectFiles, metaFor, type PreviousState, type SourceFile } from './collect/read.ts'
 import { resolveParser } from './parsers/index.ts'
-import { validate } from './validate/standard.ts'
+import { declaredFields, validate } from './validate/standard.ts'
 import { createTransformContext, isSkipSignal } from './render/index.ts'
 import {
+  AssetNameCollisionError,
   AssetStore,
   isImageExtension,
   isRelativeUrl,
@@ -30,13 +31,19 @@ import {
 } from './write/emit.ts'
 import { withFdRetry } from './utils/fd.ts'
 import { mapLimit } from './utils/limit.ts'
-import { cacheKey, digest as digestOf, stableStringify } from './utils/digest.ts'
+import { cacheKey, cacheKeyOf, digest as digestOf, stableStringify } from './utils/digest.ts'
 import { TransformCache } from './cache/index.ts'
 import { RemoteStore } from './loaders/meta.ts'
+import type { StandardSchemaV1 } from '@standard-schema/spec'
 import type { LoadedRecord, LoaderContext } from './loaders/types.ts'
-import { redactSecrets } from './security/secrets.ts'
-import { suggest, toPosix } from './utils/paths.ts'
-import { startWatch, type WatchHandle, type WatchOptions } from './watch/index.ts'
+import { redactSecrets, screener } from './security/secrets.ts'
+import { isWithin, suggest, toPosix } from './utils/paths.ts'
+import {
+  coveredByCollections,
+  startWatch,
+  type WatchHandle,
+  type WatchOptions
+} from './watch/index.ts'
 /** Field the frontmatter parsers write the document body into. */
 const BODY_FIELD = 'content'
 
@@ -114,11 +121,13 @@ export class Builder {
   #options: BuilderOptions
   #listeners = new Set<Listener>()
   #buffer: BuilderEvent[] = []
+  /** A build has ended, so the next build:start starts a fresh buffer. */
+  #ended = false
   #config: ResolvedConfig | undefined
   #previous = new Map<string, Map<string, PreviousState>>()
   #cache = new Map<string, StoreEntry[]>()
   #emitStats: EmitStats | undefined
-  #assets = new AssetStore()
+  #assets = new AssetStore(message => this.#logger.warn(message))
   #transformCache: TransformCache | undefined
   /** Collections finished this build. */
   #built = new Map<string, CollectionResult>()
@@ -130,6 +139,18 @@ export class Builder {
   /** Per-document reference and watch records, harvested after each transform. */
   #refsFor = new Map<string, { collection: string; id: string; digest: string }[]>()
   #watchFor = new Map<string, string[]>()
+  /**
+   * Diagnostics each source produced when it was last processed, per
+   * collection and keyed by file, so a reused source reports them again.
+   */
+  #sourceDiagnostics = new Map<string, Map<string, Diagnostic[]>>()
+  /**
+   * Loader records screened clean: the record object, with the credentials
+   * and digest it was screened under. By object, because a loader's digest
+   * need not be unique, and a record served from the remote cache is the
+   * same object build after build.
+   */
+  #cleanRecords = new WeakMap<object, string>()
   /** Per-build memo of every validated document in a collection, for siblings(). */
   #validated = new Map<string, Promise<AnyDocument[]>>()
   #remote!: RemoteStore
@@ -143,6 +164,8 @@ export class Builder {
   #watchHandle: WatchHandle | undefined
   /** Files afterBuild hooks wrote, which the watcher must not react to. */
   #hookOutputs = new Set<string>()
+  /** `output.clean` has run; it runs before the first build only. */
+  #cleaned = false
   /** Aborted on close; replaced per build so a closed builder can be reused. */
   #abort = new AbortController()
   #logger: Logger = {
@@ -155,7 +178,11 @@ export class Builder {
     this.#options = options
   }
 
-  /** Late subscribers receive everything emitted so far, in order. */
+  /**
+   * Late subscribers receive everything emitted so far, in order: before the
+   * first build ends, every event; after it, the events since the latest
+   * build began.
+   */
   on(listener: Listener): () => void {
     for (const event of this.#buffer) listener(event)
     this.#listeners.add(listener)
@@ -163,6 +190,13 @@ export class Builder {
   }
 
   #emit(event: BuilderEvent): void {
+    // A finished build's events are dropped when the next begins. Kept for
+    // every build, each `build:end` holding a whole result, the buffer only
+    // grew through a watch session, and a late subscriber was replayed every
+    // build it had missed. What it needs is the latest, which still closes
+    // the subscribe-after-build hole the buffer exists for.
+    if (event.type === 'build:start' && this.#ended) this.#buffer = []
+    if (event.type === 'build:end') this.#ended = true
     this.#buffer.push(event)
     for (const listener of this.#listeners) listener(event)
   }
@@ -219,14 +253,24 @@ export class Builder {
     const config = this.#config ?? (await this.#time('config', () => this.resolve()))
     const diagnostics = new DiagnosticBag()
 
+    const warn = (message: string): void => this.#logger.warn(message)
     this.#transformCache ??= new TransformCache(
       join(config.output.cacheDir, 'transforms'),
-      config.configDigest
+      config.configDigest,
+      warn
     )
     this.#transformCache.reset()
-    this.#remote ??= new RemoteStore(join(config.output.cacheDir, 'remote'))
+    this.#remote ??= new RemoteStore(join(config.output.cacheDir, 'remote'), warn)
 
-    if (config.output.clean) await cleanOutput(config)
+    // Once per builder, and never under `check`. `check` writes nothing, so
+    // cleaning first only deleted the output a previous build left. A watch
+    // rebuild reuses unchanged documents, whose transforms do not run again
+    // to re-emit their `ctx.emitFile()` output, so cleaning before each
+    // rebuild deleted every such file but the edited document's.
+    if (config.output.clean && !config.dryRun && !this.#cleaned) {
+      await cleanOutput(config)
+      this.#cleaned = true
+    }
 
     let documents = 0
     let cacheHits = 0
@@ -322,8 +366,9 @@ export class Builder {
   /**
    * Rebuild whenever content changes.
    *
-   * Pass the host's watcher when one exists — Vite and Nuxt already run one
-   * over the project, and a second doubles the handles and the events.
+   * Pass the host's watcher when one exists — Vite already runs one over the
+   * project, and a second doubles the handles and the events. (The Nuxt
+   * module passes none and gets its own.)
    */
   async watch(options: WatchOptions = {}): Promise<WatchHandle> {
     const config = this.#config ?? (await this.#time('config', () => this.resolve()))
@@ -449,12 +494,25 @@ export class Builder {
     return out
   }
 
-  /** Gather every path a transform asked to watch, and who asked. */
+  /**
+   * Gather every path a transform asked to watch, and who asked.
+   *
+   * Assets count too when watching the collection directories does not cover
+   * them: outside every collection directory, or in a hidden folder the scan
+   * skips (`content/.images/`). Replacing `../shared/logo.png` left the page
+   * on the old fingerprint until something else rebuilt it. Assets the
+   * directories cover are already seen, and listing them here would turn each
+   * of their edits into a full rediscovery.
+   */
   #collectExtraWatched(): void {
     this.#extraWatched.clear()
+    const config = this.#config
+    const unwatched = (path: string): boolean =>
+      config === undefined || !coveredByCollections(path, config)
     for (const [name, entries] of this.#cache) {
       for (const entry of entries) {
-        for (const { path } of entry.watchDeps ?? []) {
+        const assets = (entry.assetDeps ?? []).filter(dep => unwatched(dep.path))
+        for (const { path } of [...(entry.watchDeps ?? []), ...assets]) {
           const owners = this.#extraWatched.get(path)
           if (owners) owners.add(name)
           else this.#extraWatched.set(path, new Set([name]))
@@ -486,6 +544,8 @@ export class Builder {
   #resetCaches(): void {
     this.#cache.clear()
     this.#previous.clear()
+    this.#sourceDiagnostics.clear()
+    this.#cleanRecords = new WeakMap()
     this.#emitStats = undefined
     this.#transformCache = undefined
     this.#remote = undefined as unknown as RemoteStore
@@ -590,6 +650,12 @@ export class Builder {
     )
 
     const fresh = parsedGroups.flat()
+    this.#replayDiagnostics(
+      collection.name,
+      diagnostics,
+      collected.files.map(f => f.relativePath),
+      collected.unchanged
+    )
 
     // Only files we did NOT re-read may reuse a cached entry. Keying on every
     // path we saw would resurrect stale data whenever an edited file stopped
@@ -604,12 +670,12 @@ export class Builder {
     // never calls ctx.cache(), so without this its entries look unused and get
     // recomputed on the next build.
     for (const entry of entries) {
-      if (entry.assets?.length) {
-        this.#assets.adopt(refKey(collection.name, entry.id), entry.assets)
-      }
+      if (entry.assets?.length) this.#adopt(collection, entry, diagnostics)
       await this.#transformCache?.retain(collection.name, entry.id)
     }
-    entries.push(...fresh)
+    // One push per entry: spreading passes each as an argument, which
+    // overflows the stack past ~125k documents.
+    for (const entry of fresh) entries.push(entry)
 
     // ── duplicate identity ──────────────────────────────────────────────────
     // `a/index.md` and `a.md` both resolve to the id `a`. Emitting both would
@@ -697,7 +763,11 @@ export class Builder {
     diagnostics: DiagnosticBag,
     stack: readonly string[]
   ): Promise<Record<string, unknown> | undefined> {
-    const assets = this.#assetContext(collection, documentMeta, file.absolutePath)
+    // A loader's document has no file: its relative assets resolve from the
+    // project root. `dirname("cms:home")` is ".", which meant the process's
+    // cwd, so the image was found only when the build ran from the project.
+    const base = file.virtual ? this.#config!.root : dirname(file.absolutePath)
+    const assets = this.#assetContext(collection, documentMeta, base)
     const ctx = createTransformContext({
       meta: documentMeta,
       // The parser's body, NOT validated[BODY_FIELD]: a schema that does not
@@ -756,6 +826,39 @@ export class Builder {
       })
       return undefined
     }
+  }
+
+  /**
+   * Report again what a reused source reported when it was processed.
+   *
+   * A reused source skips parse, validation and transform, so its
+   * diagnostics were never produced again: the second build of a dev session
+   * dropped every warning, and a data file whose other records survived kept
+   * a failed record out of the output while the build passed. Captured before
+   * duplicate-id and singleton checks, which are recomputed every build.
+   */
+  #replayDiagnostics(
+    collection: string,
+    diagnostics: DiagnosticBag,
+    processed: readonly string[],
+    reused: readonly string[]
+  ): void {
+    const before = this.#sourceDiagnostics.get(collection)
+    const next = new Map<string, Diagnostic[]>()
+    for (const file of reused) {
+      const kept = before?.get(file)
+      if (!kept) continue
+      for (const d of kept) diagnostics.add(d)
+      next.set(file, kept)
+    }
+    const fresh = new Set(processed)
+    for (const d of diagnostics.items) {
+      if (d.collection !== collection || d.file === undefined || !fresh.has(d.file)) continue
+      const list = next.get(d.file)
+      if (list) list.push(d)
+      else next.set(d.file, [d])
+    }
+    this.#sourceDiagnostics.set(collection, next)
   }
 
   /**
@@ -821,16 +924,21 @@ export class Builder {
       // answered from the validated form rather than by building the
       // collection — which is exactly what we are deciding how to do.
       if (ref.collection === self.name) {
-        if (ref.id !== '*') continue
         const all = await this.#validatedDocuments(self, config, diagnostics)
-        if (cacheKey(...all.map(d => stableStringify(d))) !== ref.digest) return true
+        if (ref.id === '*') {
+          if (collectionDigest(all) !== ref.digest) return true
+          continue
+        }
+        // A reference() or resolve() into its own collection.
+        const own = byId(all).get(ref.id)
+        if (!own || (ref.digest !== 'exists' && selfDigest(own) !== ref.digest)) return true
         continue
       }
 
       if (stack.includes(ref.collection)) continue
       const target = await this.#ensureBuilt(ref.collection, config, diagnostics, stack)
       if (ref.id === '*') {
-        if (cacheKey(...target.entries.map(e => e.emitKey)) !== ref.digest) return true
+        if (cacheKeyOf(target.entries.map(e => e.emitKey)) !== ref.digest) return true
         continue
       }
       const found = target.entries.find(e => e.id === ref.id)
@@ -857,6 +965,8 @@ export class Builder {
     const loader = collection.loader!
     await this.#remote.load(collection.name)
 
+    // Credentials the loader declares: what it sends is what must not come back.
+    const sent: string[] = []
     const context: LoaderContext = {
       collection: collection.name,
       meta: this.#remote.metaStore(collection.name),
@@ -868,7 +978,10 @@ export class Builder {
       ...(this.#refreshContext === undefined ? {} : { refreshContext: this.#refreshContext }),
       digest: input => digestOf(input),
       snapshot: () => this.#remote.snapshot(collection.name),
-      save: records => this.#remote.save(collection.name, records)
+      save: records => this.#remote.save(collection.name, records),
+      secret: value => {
+        if (typeof value === 'string') sent.push(value)
+      }
     }
 
     let loaded
@@ -880,13 +993,37 @@ export class Builder {
         code: 'CM_LOADER',
         severity: 'error',
         // Redacted: a failing request must not print a token into CI logs.
-        message: redactSecrets(err.message ?? String(error)),
+        message: redactSecrets(err.message ?? String(error), sent),
         collection: collection.name,
-        ...(err.hint === undefined ? {} : { hint: redactSecrets(err.hint) })
+        ...(err.hint === undefined ? {} : { hint: redactSecrets(err.hint, sent) })
       })
       return { entries: [], cacheHits: 0 }
     }
 
+    // Before anything is emitted or persisted, and under `check` as well.
+    this.#screenLoaded(collection, loaded.records, sent, config, diagnostics)
+
+    // Ids key everything downstream as strings. CMS ids are often numbers, and
+    // `id: r => r.id` passed one straight through: the build died on
+    // `record.id.split is not a function`, naming no collection. A number is
+    // used as its string; anything else is the loader's error, per record.
+    const records: LoadedRecord[] = []
+    loaded.records.forEach((record, index) => {
+      const id: unknown = record.id
+      if (typeof id === 'string' && id !== '') records.push(record)
+      else if (typeof id === 'number' && Number.isFinite(id))
+        records.push({ ...record, id: String(id) })
+      else {
+        diagnostics.add({
+          code: 'CM_LOADER',
+          severity: 'error',
+          message: `Record ${index} from loader "${loader.name}" has id ${typeof id === 'string' ? '""' : describeValue(id)}; an id must be a non-empty string or a number`,
+          collection: collection.name,
+          hint: "Check the loader's `id` function: it must return a value every record has."
+        })
+      }
+    })
+    loaded = { ...loaded, records }
     this.#loaded.set(collection.name, loaded.records)
 
     const cached = this.#cache.get(collection.name) ?? []
@@ -896,6 +1033,8 @@ export class Builder {
     const entries: StoreEntry[] = []
     let cacheHits = 0
     const seen = new Map<string, number>()
+    const processed: string[] = []
+    const reusedSources: string[] = []
 
     // Validating and transforming records is CPU-bound, exactly like the file
     // path. How many requests a loader makes is the loader's own business.
@@ -928,17 +1067,18 @@ export class Builder {
         !(await this.#dependenciesChanged(prior, collection, config, diagnostics, stack))
       ) {
         cacheHits += 1
+        reusedSources.push(prior.meta.filePath)
         await this.#transformCache?.retain(collection.name, record.id)
         // Reused documents never re-register their assets, so readopt them or
         // the copier removes files the emitted output still points at.
-        if (prior.assets?.length) {
-          this.#assets.adopt(refKey(collection.name, prior.id), prior.assets)
-        }
+        if (prior.assets?.length) this.#adopt(collection, prior, diagnostics)
         return prior
       }
 
+      processed.push(metaForRecord(record, collection).filePath)
       return await this.#processRecord(record, collection, config, diagnostics, stack)
     })
+    this.#replayDiagnostics(collection.name, diagnostics, processed, reusedSources)
 
     for (const entry of results) if (entry) entries.push(entry)
     entries.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
@@ -955,6 +1095,102 @@ export class Builder {
 
     this.#cache.set(collection.name, entries)
     return { entries, cacheHits }
+  }
+
+  /**
+   * Screen what a loader produced for credentials.
+   *
+   * The records, which are written into the output, and whatever the remote
+   * cache is about to persist. A value the build knows is secret throws
+   * SecretLeakError, aborting the build before either is written. A string
+   * that only has a credential's shape is handled by `onSecretPattern`: a
+   * warning per record by default. It threw from the cache flush before, after
+   * the output was written, and only under `build`: `check` never screened,
+   * and API documentation saying `Bearer YOUR_API_TOKEN` failed every build.
+   *
+   * A record found clean is not screened again while it is the same object
+   * with the same digest and the loader's credentials are unchanged, so a
+   * watch rebuild served from the remote cache costs nothing here.
+   */
+  #screenLoaded(
+    collection: ResolvedCollection,
+    records: readonly LoadedRecord[],
+    sent: readonly string[],
+    config: ResolvedConfig,
+    diagnostics: DiagnosticBag
+  ): void {
+    const policy = config.onSecretPattern
+    const known = sent.length === 0 ? '' : cacheKeyOf([...sent].sort())
+    const seen = new Set<object>()
+    // The shapes in the record being screened, collected by onPattern.
+    const hits: { path: string; reason: string }[] = []
+    const screen = screener({
+      known: sent,
+      ...(policy === 'fail' ? {} : { onPattern: (path, reason) => void hits.push({ path, reason }) })
+    })
+    for (const record of records) {
+      if (record === null || typeof record !== 'object') continue
+      seen.add(record)
+      const id = String((record as { id?: unknown }).id)
+      const memo = `${known}\0${String(record.digest)}`
+      if (this.#cleanRecords.get(record) === memo) continue
+      hits.length = 0
+      screen(record, `collection "${collection.name}", record "${id}"`)
+      const hit = hits[0]
+      if (hit === undefined || policy === 'ignore') {
+        this.#cleanRecords.set(record, memo)
+        continue
+      }
+      const field = hit.path.replace(/^\$\.(?:data\.)?/, '')
+      diagnostics.add({
+        code: 'CM_SECRET_PATTERN',
+        severity: 'warning',
+        message: `Record "${id}" has a value that ${hit.reason}, in \`${field}\``,
+        collection: collection.name,
+        documentId: id,
+        field,
+        hint: "It is written to the output and the remote cache as it is. Prose about a token format, such as `Bearer YOUR_API_TOKEN`, is safe: set `onSecretPattern: 'ignore'` to stop this warning. A real credential has to be removed at the source."
+      })
+    }
+
+    // What the cache adds beyond those records: its meta, and anything the
+    // loader saved without returning it. A shape there is not worth a
+    // warning of its own, but a known value is still a leak.
+    const pending = this.#remote.unflushed(collection.name)
+    if (pending === undefined) return
+    const extra = {
+      meta: pending.meta,
+      records: pending.records.filter(r => !seen.has(r))
+    }
+    screener({
+      known: sent,
+      ...(policy === 'fail' ? {} : { onPattern: () => undefined })
+    })(extra, `remote cache for collection "${collection.name}"`)
+    this.#remote.screened(collection.name)
+  }
+
+  /**
+   * Readopt a reused document's assets.
+   *
+   * A hashless `assetsName` can hand one of its names to another file this
+   * build; reported against the reused document, as a cold build reports it
+   * against whichever document registered second.
+   */
+  #adopt(collection: ResolvedCollection, entry: StoreEntry, diagnostics: DiagnosticBag): void {
+    try {
+      this.#assets.adopt(refKey(collection.name, entry.id), entry.assets ?? [], entry.assetDeps)
+    } catch (error) {
+      if (!(error instanceof AssetNameCollisionError)) throw error
+      diagnostics.add({
+        code: 'CM_TRANSFORM',
+        severity: 'error',
+        message: error.message,
+        file: entry.meta.filePath,
+        collection: collection.name,
+        documentId: entry.id,
+        hint: error.hint
+      })
+    }
   }
 
   /** Validate and transform one loader record. */
@@ -997,6 +1233,7 @@ export class Builder {
       reportUnknownFields(raw, result.value, injectedBody, {
         file: source,
         source: '',
+        schema: collection.schema,
         collection: collection.name,
         documentId: record.id,
         policy: config.onUnknownField,
@@ -1028,6 +1265,9 @@ export class Builder {
     const owned = this.#assets.ownedBy(ownerId)
     const assetDeps = owned.length === 0 ? undefined : this.#assets.dependencies(ownerId)
     const refDeps = dedupeRefs(this.#refsFor.get(ownerId))
+    // Recorded exactly as the file path records them. Dropping them meant an
+    // unchanged record was reused however its declared file changed.
+    const watchDeps = await this.#digestWatched(this.#watchFor.get(ownerId))
     this.#refsFor.delete(ownerId)
     this.#watchFor.delete(ownerId)
 
@@ -1038,7 +1278,8 @@ export class Builder {
       emitKey: cacheKey(
         record.digest,
         ...(assetDeps ?? []).map(d => d.digest),
-        ...(refDeps ?? []).map(r => `${r.collection}/${r.id}@${r.digest}`)
+        ...(refDeps ?? []).map(r => `${r.collection}/${r.id}@${r.digest}`),
+        ...(watchDeps ?? []).map(w => `${w.path}@${w.digest}`)
       ),
       data,
       meta,
@@ -1047,7 +1288,8 @@ export class Builder {
       // applies. Freshness comes from the loader's own digest.
       size: 0,
       ...(assetDeps === undefined ? {} : { assets: owned, assetDeps }),
-      ...(refDeps === undefined ? {} : { refDeps })
+      ...(refDeps === undefined ? {} : { refDeps }),
+      ...(watchDeps === undefined ? {} : { watchDeps })
     }
   }
 
@@ -1059,7 +1301,8 @@ export class Builder {
    * collection's transformed output — the collection would depend on itself —
    * but the validated form is well defined and non-circular. Computed by
    * re-reading the collection independently of the incremental path, because
-   * cached entries only retain their POST-transform data.
+   * cached entries only retain their POST-transform data. Without
+   * `_meta.digest`, which never leaves the build.
    */
   #validatedDocuments(
     collection: ResolvedCollection,
@@ -1081,7 +1324,10 @@ export class Builder {
           if (record.body !== undefined && !(BODY_FIELD in raw)) raw[BODY_FIELD] = record.body
           const result = await this.#time('validate', () => validate(collection.schema, raw))
           if (!result.ok) return undefined
-          return { ...result.value, _meta: metaForRecord(record, collection) } as AnyDocument
+          return withoutDigest({
+            ...result.value,
+            _meta: metaForRecord(record, collection)
+          } as AnyDocument)
         })
         return docs
           .filter((d): d is AnyDocument => d !== undefined)
@@ -1093,7 +1339,7 @@ export class Builder {
       )
       return groups
         .flat()
-        .map(p => ({ ...p.validated, _meta: p.meta }) as AnyDocument)
+        .map(p => withoutDigest({ ...p.validated, _meta: p.meta } as AnyDocument))
         .sort((a, b) => (a._meta.id < b._meta.id ? -1 : a._meta.id > b._meta.id ? 1 : 0))
     })()
     this.#validated.set(collection.name, promise)
@@ -1133,7 +1379,27 @@ export class Builder {
        *  tracking content there would rebuild every referrer on any edit to the
        *  target, which is the cost `reference()` exists to avoid. */
       mode: 'embed' | 'exists' = 'embed'
-    ): Promise<StoreEntry> => {
+    ): Promise<AnyDocument> => {
+      // A page naming its parent page asks for its own collection, which is
+      // in the stack, so building it is a cycle with itself. Answer from the
+      // schema-validated form instead, exactly as siblings() does.
+      if (collectionNameOf(ref) === collection.name) {
+        const all = await this.#validatedDocuments(collection, config, diagnostics)
+        const own = byId(all).get(id)
+        if (!own) {
+          throw new MissingReferenceError(
+            collection.name,
+            id,
+            all.map(d => d._meta.id)
+          )
+        }
+        refs.push({
+          collection: collection.name,
+          id,
+          digest: mode === 'embed' ? selfDigest(own) : 'exists'
+        })
+        return own
+      }
       const { name, result } = await targetOf(ref)
       const found = result.entries.find(e => e.id === id)
       if (!found) {
@@ -1147,7 +1413,7 @@ export class Builder {
         )
       }
       refs.push({ collection: name, id, digest: mode === 'embed' ? found.emitKey : 'exists' })
-      return found
+      return toDocument(found)
     }
 
     return {
@@ -1158,7 +1424,7 @@ export class Builder {
         refs.push({
           collection: collection.name,
           id: '*',
-          digest: cacheKey(...all.map(d => stableStringify(d)))
+          digest: collectionDigest(all)
         })
         return all.filter(d => d._meta.id !== documentMeta.id)
       },
@@ -1173,11 +1439,11 @@ export class Builder {
         refs.push({
           collection: name,
           id: '*',
-          digest: cacheKey(...result.entries.map(e => e.emitKey))
+          digest: cacheKeyOf(result.entries.map(e => e.emitKey))
         })
         return result.entries.map(toDocument)
       },
-      resolve: async (ref, id) => toDocument(await lookup(ref, id)),
+      resolve: async (ref, id) => await lookup(ref, id),
       resolveMany: async (ref, ids) => {
         const settled = await Promise.allSettled(ids.map(id => lookup(ref, id)))
         const rejected = settled.filter(r => r.status === 'rejected') as PromiseRejectedResult[]
@@ -1196,7 +1462,7 @@ export class Builder {
           const err = rejected[0]!.reason as MissingReferenceError
           throw new MissingReferenceError(err.collection, missing.join('", "'), err.known)
         }
-        return settled.map(r => toDocument((r as PromiseFulfilledResult<StoreEntry>).value))
+        return settled.map(r => (r as PromiseFulfilledResult<AnyDocument>).value)
       },
       reference: async (ref, id) => {
         await lookup(ref, id, 'exists')
@@ -1205,7 +1471,13 @@ export class Builder {
       cache: (input, fn, options) =>
         this.#transformCache!.through(collection.name, documentMeta.id, input, fn, options?.key),
       emitFile: async (name, content) => {
-        const target = join(config.output.dir, 'files', name)
+        const files = join(config.output.dir, 'files')
+        const target = join(files, name)
+        // `join` keeps `..` segments, so `../../../x` wrote wherever it
+        // pointed: outside the output, outside the project.
+        if (target === files || !isWithin(files, target)) {
+          throw new EmitOutsideError(name, files)
+        }
         if (!config.dryRun) {
           await mkdir(dirname(target), { recursive: true })
           await writeFile(target, content)
@@ -1227,12 +1499,13 @@ export class Builder {
   #assetContext(
     collection: ResolvedCollection,
     documentMeta: DocumentMeta,
-    from: string
+    /** The directory a relative URL resolves against. */
+    base: string
   ): {
     resolveAsset: (
       url: string
     ) => Promise<{ src: string; sourcePath: string; size: number } | undefined>
-    resolveImage: (url: string) => Promise<Image | undefined>
+    resolveImage?: (url: string) => Promise<Image | undefined>
     compileMdx?: (input: RenderInput, options?: unknown) => Promisable<string>
     rewrite: (html: string) => Promise<string>
   } {
@@ -1257,12 +1530,18 @@ export class Builder {
         return undefined
       }
 
-      const sourcePath = resolve(dirname(from), decoded)
+      const sourcePath = resolve(base, decoded)
       // Content must not reach outside the project. `../../../etc/x.png` would
       // otherwise copy a file the author never intended to publish into the
-      // public output directory.
-      const rel = relative(config.root, sourcePath)
-      if (rel.startsWith('..') || isAbsolute(rel)) {
+      // public output directory. A collection's own directory counts as inside
+      // even when it sits above the root, as `../../content` does for an app in
+      // a monorepo: the images beside those posts are content too.
+      if (
+        !isWithin(config.root, sourcePath) &&
+        !Object.values(config.collections).some(
+          c => c.directory !== undefined && isWithin(c.directory, sourcePath)
+        )
+      ) {
         throw new OutsideRootError(url, sourcePath)
       }
 
@@ -1304,7 +1583,10 @@ export class Builder {
           ? { src: registered.src, sourcePath: registered.sourcePath, size: registered.size }
           : undefined
       },
-      resolveImage: measure,
+      // Absent without an image processor, so ctx.image() raises the
+      // documented MissingImageProcessorError instead of returning a 0x0
+      // image that ships as `width="0" height="0"`.
+      ...(config.images === undefined ? {} : { resolveImage: measure }),
       // Undefined when no compiler is configured, which is what makes ctx.mdx()
       // reject with a hint rather than silently return nothing.
       // Captured, so the callback needs no non-null assertion to restate what
@@ -1325,7 +1607,7 @@ export class Builder {
                 if (!measured) return undefined
                 return {
                   src: measured.src,
-                  sourcePath: resolve(dirname(from), decodeURI(splitUrl(url).path)),
+                  sourcePath: resolve(base, decodeURI(splitUrl(url).path)),
                   ...(measured.width > 0 ? { width: measured.width, height: measured.height } : {})
                 }
               }
@@ -1461,6 +1743,7 @@ export class Builder {
         reportUnknownFields(raw, result.value, injectedBody, {
           file: file.relativePath,
           source: file.content,
+          schema: collection.schema,
           collection: collection.name,
           documentId: id,
           policy: config.onUnknownField,
@@ -1547,6 +1830,8 @@ export class Builder {
 interface UnknownFieldContext {
   file: string
   source: string
+  /** For suggestions: the fields it declares, optional ones included. */
+  schema: StandardSchemaV1
   collection: string
   documentId: string
   policy: Severity
@@ -1571,10 +1856,14 @@ function reportUnknownFields(
   // A passthrough or non-object result carries no reliable signal.
   if (validated === null || typeof validated !== 'object') return
 
-  const declared = Object.keys(validated)
+  // The output holds only the fields the file had, so an optional field the
+  // file misspelt is missing from it; the schema's own list has it. Built on
+  // the first unknown key only: most documents have none.
+  let declared: string[] | undefined
   for (const key of Object.keys(raw)) {
     if (key === injectedBody) continue
     if (key in validated) continue
+    declared ??= [...new Set([...declaredFields(ctx.schema), ...Object.keys(validated)])]
     const at = findKeyPosition(ctx.source, key)
     ctx.diagnostics.add({
       code: 'CM_UNKNOWN_FIELD',
@@ -1604,7 +1893,18 @@ class OutsideRootError extends Error {
   constructor(url: string, resolved: string) {
     super(`"${url}" resolves outside the project root (${resolved})`)
     this.url = url
-    this.hint = 'Assets must live inside the project. Move the file, or set `root` in your config.'
+    this.hint =
+      "Assets must live inside the project or a collection's directory. Move the file, or set `root` in your config."
+  }
+}
+
+/** A `ctx.emitFile()` name that leaves the directory it writes into. */
+class EmitOutsideError extends Error {
+  override readonly name = 'EmitOutsideError'
+  readonly hint =
+    'Use a relative name without `..`, such as `og/post.png`. Files are written under `<output>/files`.'
+  constructor(requested: string, files: string) {
+    super(`ctx.emitFile("${requested}") resolves outside the output directory (${files})`)
   }
 }
 
@@ -1656,14 +1956,20 @@ function metaForRecord(record: LoadedRecord, collection: ResolvedCollection): Do
   }
 }
 
-function applySort(
+/** Exported for its test; not part of the package's API. */
+export function applySort(
   entries: StoreEntry[],
   compare: (a: AnyDocument, b: AnyDocument) => number
 ): void {
-  const docs = entries.map(e => ({ ...e.data, _meta: e.meta }) as AnyDocument)
+  // As a transform sees them: `digest` is build-internal, and a comparator
+  // was handed it while every other API had it stripped.
+  const docs = entries.map(toDocument)
   const order = entries.map((_, i) => i)
   order.sort((x, y) => compare(docs[x]!, docs[y]!))
-  entries.splice(0, entries.length, ...order.map(i => entries[i]!))
+  // Written back by index. `splice(0, n, ...sorted)` passed every entry as an
+  // argument and overflowed the stack past ~125k documents.
+  const sorted = order.map(i => entries[i]!)
+  for (let i = 0; i < sorted.length; i++) entries[i] = sorted[i]!
 }
 
 function dedupeRefs(
@@ -1677,6 +1983,55 @@ function dedupeRefs(
   )
 }
 
+const collectionDigests = new WeakMap<readonly AnyDocument[], string>()
+
+/**
+ * What `siblings()` depends on: every validated document of the collection.
+ *
+ * Remembered per list, which `#validatedDocuments` makes once per collection
+ * per build. Every document calling `siblings()` stringified and hashed the
+ * whole collection, as did every reuse check: 4,000 documents took 30 s to
+ * build, nearly all of it here.
+ */
+function collectionDigest(all: readonly AnyDocument[]): string {
+  let found = collectionDigests.get(all)
+  if (found === undefined) {
+    found = cacheKeyOf(all.map(d => stableStringify(d)))
+    collectionDigests.set(all, found)
+  }
+  return found
+}
+
+const indexes = new WeakMap<readonly AnyDocument[], Map<string, AnyDocument>>()
+
+/** The validated documents by id, for references into a document's own collection. */
+function byId(all: readonly AnyDocument[]): Map<string, AnyDocument> {
+  let found = indexes.get(all)
+  if (found === undefined) {
+    found = new Map()
+    // The first of a repeated id wins, as `find` did.
+    for (const doc of all) if (!found.has(doc._meta.id)) found.set(doc._meta.id, doc)
+    indexes.set(all, found)
+  }
+  return found
+}
+
+/** What a reference into its own collection depends on: the validated form. */
+function selfDigest(doc: AnyDocument): string {
+  return cacheKey(stableStringify(doc))
+}
+
+/**
+ * A validated document without its build-internal digest, as toDocument
+ * strips it. Everything `#validatedDocuments` returns goes through here:
+ * `siblings()` hands those documents to transforms, and a transform that
+ * embedded one wrote `_meta.digest` into the generated module.
+ */
+function withoutDigest(doc: AnyDocument): AnyDocument {
+  const { digest: _digest, ...meta } = doc._meta as DocumentMeta
+  return { ...doc, _meta: meta }
+}
+
 /**
  * A store entry as a transform sees it.
  *
@@ -1686,7 +2041,7 @@ function dedupeRefs(
  */
 function toDocument(entry: StoreEntry): AnyDocument {
   const { digest: _digest, ...meta } = entry.meta
-  return { ...entry.data, _meta: meta as DocumentMeta }
+  return { ...entry.data, _meta: meta }
 }
 
 /**
@@ -1714,12 +2069,17 @@ function describeValue(value: unknown): string {
   return typeof value
 }
 
+/**
+ * For a field the schema wants and the file lacks, the file's key that looks
+ * like a typo of it. The schema's name is the one to keep: suggesting the
+ * file's key, as this did, recommended the typo.
+ */
 function hintFor(field: string | undefined, known: readonly string[]): { hint?: string } {
   if (!field) return {}
   const root = field.split(/[.[]/)[0]
   if (!root || known.includes(root)) return {}
-  const guess = suggest(root, known)
-  return guess ? { hint: `Did you mean "${guess}"?` } : {}
+  const typo = suggest(root, known)
+  return typo ? { hint: `The file has "${typo}". Did you mean "${root}"?` } : {}
 }
 
 export function createBuilder(options: BuilderOptions = {}): Builder {

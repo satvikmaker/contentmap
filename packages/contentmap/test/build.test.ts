@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { chmod, readFile, stat, utimes, writeFile } from 'node:fs/promises'
+import { chmod, readFile, stat, symlink, utimes, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { createBuilder } from '../src/builder.ts'
@@ -298,6 +298,22 @@ describe('correctness guarantees', () => {
     expect(seen).toContain('build:end')
   })
 
+  fixtureTest('replays the latest build, not every build since start', async ({ fixture }) => {
+    // Every event of every build was kept for replay, each `build:end`
+    // holding a whole BuildResult: a long watch session only ever grew, and
+    // a late subscriber was handed every build it missed.
+    await fixture.write('contentmap.config.ts', config(POSTS))
+    await fixture.write('content/a.md', '---\ntitle: A\ndate: 2026-01-01\n---\nx')
+
+    const builder = createBuilder({ root: fixture.dir })
+    for (let i = 0; i < 5; i++) await builder.build()
+
+    const seen: string[] = []
+    builder.on(e => seen.push(e.type))
+    expect(seen.filter(t => t === 'build:start')).toHaveLength(1)
+    expect(seen.filter(t => t === 'build:end')).toHaveLength(1)
+  })
+
   fixtureTest('offers a did-you-mean for a misspelled field', async ({ fixture }) => {
     await fixture.write(
       'contentmap.config.ts',
@@ -349,6 +365,76 @@ const a = defineCollection({ name: 'a', directory: 'content', include: '*.md', s
 export default defineConfig({ collections: { a } })`)
     )
     await expect(createBuilder({ root: fixture.dir }).build()).rejects.toThrow(/Standard Schema/)
+  })
+
+  fixtureTest('rejects a concurrency that is not a number', async ({ fixture }) => {
+    // Number(process.env.UNSET) is NaN. It built 0 documents and exited 0
+    // for `concurrency`, and crashed inside the reader for `readConcurrency`.
+    for (const key of ['concurrency', 'readConcurrency']) {
+      await fixture.write(
+        'contentmap.config.ts',
+        config(`
+const posts = defineCollection({ name: 'posts', directory: 'content', include: '*.md', schema: z.object({ title: z.string() }) })
+export default defineConfig({ collections: { posts }, ${key}: Number(undefined) })`)
+      )
+      await fixture.write('content/a.md', '---\ntitle: A\n---\n')
+      const error = await createBuilder({ root: fixture.dir })
+        .build()
+        .catch((e: unknown) => e)
+      expect(error).toBeInstanceOf(ConfigError)
+      expect((error as Error).message).toContain(`\`${key}\``)
+    }
+  })
+
+  fixtureTest('refuses an output directory that holds the project', async ({ fixture }) => {
+    // `clean` removes the output directory. Pointed at the content, or at the
+    // project root, it deleted the very files the build reads.
+    for (const dir of ['content', '.', 'content/..']) {
+      await fixture.write(
+        'contentmap.config.ts',
+        config(`
+const posts = defineCollection({ name: 'posts', directory: 'content/posts', include: '*.md', schema: z.object({ title: z.string() }) })
+export default defineConfig({ collections: { posts }, output: { dir: ${JSON.stringify(dir)}, clean: true } })`)
+      )
+      await fixture.write('content/posts/a.md', '---\ntitle: A\n---\n')
+      await expect(createBuilder({ root: fixture.dir }).build()).rejects.toThrow(
+        /output\.dir .* contains/
+      )
+      await expect(stat(join(fixture.dir, 'content/posts/a.md'))).resolves.toBeTruthy()
+      await expect(stat(join(fixture.dir, 'contentmap.config.ts'))).resolves.toBeTruthy()
+    }
+  })
+
+  fixtureTest('refuses the content under another spelling', async ({ fixture }) => {
+    // Compared as written, `Content` was not `content`, but on macOS and
+    // Windows it is the same directory, as a symlink is its target: the build
+    // wrote its output into the content and `--clean` deleted the posts.
+    await fixture.write('content/posts/a.md', '---\ntitle: A\n---\n')
+    const spellings: string[] = []
+    if (process.platform !== 'win32') {
+      await symlink(join(fixture.dir, 'content'), join(fixture.dir, 'linked'), 'dir')
+      spellings.push('linked', 'linked/posts')
+    }
+    const caseInsensitive = await stat(join(fixture.dir, 'CONTENT')).then(
+      () => true,
+      () => false
+    )
+    if (caseInsensitive) spellings.push('Content', 'CONTENT/posts')
+    expect(spellings.length).toBeGreaterThan(0)
+    for (const dir of spellings) {
+      await fixture.write(
+        'contentmap.config.ts',
+        config(`
+const posts = defineCollection({ name: 'posts', directory: 'content/posts', include: '*.md', schema: z.object({ title: z.string() }) })
+export default defineConfig({ collections: { posts }, output: { dir: ${JSON.stringify(dir)}, clean: true } })`)
+      )
+      // On Windows the paths already compare case-insensitively as written,
+      // so the error may not need the on-disk spelling to say it.
+      await expect(createBuilder({ root: fixture.dir }).build(), dir).rejects.toThrow(
+        /output\.dir .* contains the directory of collection "posts"/
+      )
+      await expect(stat(join(fixture.dir, 'content/posts/a.md'))).resolves.toBeTruthy()
+    }
   })
 
   fixtureTest('does not walk up to a parent directory config', async ({ fixture }) => {

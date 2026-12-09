@@ -65,8 +65,13 @@ export async function init(options: InitOptions): Promise<InitResult> {
     result.created.push(relativeName(detected.contentDir, 'posts/hello-world.md'))
   }
 
-  if (await addTsconfigPath(root)) result.updated.push('tsconfig.json')
-  else result.notes.push('Add "contentmap/generated": ["./.contentmap"] to compilerOptions.paths.')
+  // Asked for only when it is missing: a second init used to ask again for
+  // the alias the first one had already added.
+  const alias = await addTsconfigPath(root)
+  if (alias === 'added') result.updated.push('tsconfig.json')
+  else if (alias === 'missing') {
+    result.notes.push('Add "contentmap/generated": ["./.contentmap"] to compilerOptions.paths.')
+  }
 
   if (await addGitignore(root)) result.updated.push('.gitignore')
 
@@ -188,11 +193,11 @@ const recent = posts.select('title', 'slug').sortBy('date', 'desc').limit(5).all
  * bundler in this space resolves generated output through it — including
  * Turbopack, which supports no plugins at all.
  */
-async function addTsconfigPath(root: string): Promise<boolean> {
+async function addTsconfigPath(root: string): Promise<'added' | 'present' | 'missing'> {
   const path = join(root, 'tsconfig.json')
   const source = await readText(path)
-  if (source === undefined) return false
-  if (source.includes('contentmap/generated')) return false
+  if (source === undefined) return 'missing'
+  if (source.includes('contentmap/generated')) return 'present'
 
   // Rewritten textually rather than reparsed, so comments and formatting in a
   // hand-maintained tsconfig survive.
@@ -201,7 +206,7 @@ async function addTsconfigPath(root: string): Promise<boolean> {
     const at = withPaths.index + withPaths[0].length
     const patched = `${source.slice(0, at)}\n      "contentmap/generated": ["./.contentmap"],${source.slice(at)}`
     await writeFile(path, patched, 'utf8')
-    return true
+    return 'added'
   }
 
   const withCompiler = /"compilerOptions"\s*:\s*\{/.exec(source)
@@ -209,9 +214,9 @@ async function addTsconfigPath(root: string): Promise<boolean> {
     const at = withCompiler.index + withCompiler[0].length
     const patched = `${source.slice(0, at)}\n    "paths": {\n      "contentmap/generated": ["./.contentmap"]\n    },${source.slice(at)}`
     await writeFile(path, patched, 'utf8')
-    return true
+    return 'added'
   }
-  return false
+  return 'missing'
 }
 
 async function addGitignore(root: string): Promise<boolean> {

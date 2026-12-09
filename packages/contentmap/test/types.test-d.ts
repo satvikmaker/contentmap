@@ -63,7 +63,11 @@ describe('afterBuild', () => {
         const [first] = ctx.documents(posts)
         expectTypeOf(first!.title).toEqualTypeOf<string>()
         expectTypeOf(first!.date).toEqualTypeOf<Date>()
-        expectTypeOf(first!._meta).toEqualTypeOf<DocumentMeta>()
+        // The build-internal digest is stripped before a hook sees the
+        // document, so the type must not offer it.
+        expectTypeOf(first!._meta).toEqualTypeOf<Omit<DocumentMeta, 'digest'>>()
+        expectTypeOf(first!._meta).not.toHaveProperty('digest')
+        expectTypeOf(ctx.documents('posts')[0]!._meta).not.toHaveProperty('digest')
         // A name cannot carry a type, so it degrades to a loose document.
         expectTypeOf(ctx.documents('posts')).toEqualTypeOf<AnyDocument[]>()
         expectTypeOf(ctx.writeFile).returns.resolves.toEqualTypeOf<string>()
@@ -96,8 +100,9 @@ describe('reference inference', () => {
       id: string
       name: string
       initials: string
-      _meta: DocumentMeta
+      _meta: Omit<DocumentMeta, 'digest'>
     }>()
+    expectTypeOf<DocumentOf<typeof authors>['_meta']>().not.toHaveProperty('digest')
   })
 
   it('falls back to a loose document when a collection is named as a string', () => {
