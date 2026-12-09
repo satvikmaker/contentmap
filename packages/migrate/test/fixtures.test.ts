@@ -285,7 +285,7 @@ describe('validation policies', () => {
     )
   })
 
-  it('maps every value contentlayer accepts, and only those', () => {
+  it('maps every value contentlayer accepts', () => {
     const source = (value: string) =>
       readFileSync(join(FIXTURES, 'skip-ignore', 'contentlayer.config.ts'), 'utf8').replace(
         "'skip-ignore'",
@@ -297,7 +297,18 @@ describe('validation policies', () => {
     expect(policy('skip-ignore')).toBe('ignore')
     // `fail` is contentmap's default, so nothing needs writing.
     expect(policy('fail')).toBeUndefined()
-    expect(policy('skip')).toBeUndefined()
+  })
+
+  it('maps a value contentlayer does not declare the way contentlayer runs it', () => {
+    // contentlayer2 fails only on 'fail' and is quiet only on 'skip-ignore';
+    // anything else, `'skip'` included, printed the problem and skipped the
+    // document. It fell back to contentmap's default, failing the build.
+    const result = migrate(
+      readFileSync(join(FIXTURES, 'skip-ignore', 'contentlayer.config.ts'), 'utf8').replace("'skip-ignore'", "'skip'"),
+      'contentlayer2'
+    )
+    expect(result.config).toContain("onValidationError: 'skip'")
+    expect(note(result, 'onMissingOrIncompatibleData')?.message).toContain("treats as `'skip-warn'`")
   })
 })
 

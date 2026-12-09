@@ -1058,16 +1058,22 @@ function policies(options: ts.ObjectLiteralExpression | undefined, notes: Note[]
   } else {
     // The three values contentlayer2's `Flags` type allows. `skip-ignore`
     // drops the document without a word, which is contentmap's `ignore`.
-    const mapped = (
+    const known = (
       { 'skip-warn': 'skip', 'skip-ignore': 'ignore', fail: 'fail' } as Record<string, string>
     )[missing]
-    if (mapped && mapped !== 'fail') out.push(`onValidationError: '${mapped}'`)
+    // Any other value, such as `'skip'`, contentlayer2 treats as skip-warn:
+    // it fails only on `'fail'`, stays quiet only on `'skip-ignore'`, and
+    // otherwise prints the problems and leaves the document out (0.5.8,
+    // errors/aggregate.js). Falling back to contentmap's default failed the
+    // build on documents contentlayer had skipped.
+    const mapped = known ?? 'skip'
+    if (mapped !== 'fail') out.push(`onValidationError: '${mapped}'`)
     notes.push({
       kind: 'review',
       subject: 'onMissingOrIncompatibleData',
-      message: mapped
+      message: known
         ? `\`'${missing}'\` became \`onValidationError: '${mapped}'\``
-        : `\`'${missing}'\` has no equivalent, so contentmap's default applies`
+        : `\`'${missing}'\` is not one of contentlayer's values, which it treats as \`'skip-warn'\`, so it became \`onValidationError: 'skip'\``
     })
   }
 
