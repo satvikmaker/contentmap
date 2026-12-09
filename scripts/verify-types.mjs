@@ -177,10 +177,10 @@ try {
   )
   await writeFile(
     join(options, 'consumer.ts'),
-    `import { defineCollection, type AnyDocument, type DocumentOf } from 'contentmap'\n` +
+    `import { defineCollection, type AnyDocument, type DocumentOf, type Query } from 'contentmap'\n` +
       `import { z } from 'zod'\n` +
       `import { articles, bare, cards, inlined, notes } from './.contentmap/index.js'\n` +
-      `import type { Article, InlinedIndex, NoteIndex } from './.contentmap/index.js'\n\n` +
+      `import type { Article, Inlined, InlinedIndex, NoteIndex } from './.contentmap/index.js'\n\n` +
       `type IsNever<T> = [T] extends [never] ? true : false\n\n` +
       `// A name that differs from the config key: the types were all \`never\`.\n` +
       `export const notNever: IsNever<Article> = false\n` +
@@ -215,7 +215,10 @@ try {
       `export const inlinedContent: string = inlined.where({ tag: 'news' }).first()!.content\n` +
       `export const inlinedRow: InlinedIndex = inlined.all()[0]!\n` +
       `// @ts-expect-error digest is build-internal and never emitted\n` +
-      `inlined.all()[0]!._meta.digest\n\n` +
+      `inlined.all()[0]!._meta.digest\n` +
+      `// The two-argument Query type a 1.2 project wrote for a helper still fits it.\n` +
+      `const recent = (q: Query<Inlined, keyof InlinedIndex>) => q.sortBy('title').limit(3).ids()\n` +
+      `export const recentIds: string[] = recent(inlined)\n\n` +
       `// What afterBuild's documents() and a transform's resolve() hand over:\n` +
       `// \`digest\` is stripped from those too.\n` +
       `const people = defineCollection({ ${files}, schema: z.object({ name: z.string() }) })\n` +
