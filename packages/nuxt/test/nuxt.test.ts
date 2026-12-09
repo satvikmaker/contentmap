@@ -38,10 +38,30 @@ function nuxtFor(root: string, dev: boolean) {
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 
-async function until(check: () => Promise<boolean>, ms = 10_000): Promise<boolean> {
+/**
+ * Poll `check`, calling `again` every second until it passes.
+ *
+ * A watcher that reports ready is not always delivering events yet: on macOS
+ * fs.watch starts its FSEvents stream asynchronously, and contentmap's watcher
+ * says as much. A single write made right after the watcher starts can go
+ * unreported, and the test then fails for a reason that has nothing to do
+ * with the code under test. Writing again until the rebuild shows keeps these
+ * tests about whether a rebuild happens, not about when the OS starts
+ * listening.
+ */
+async function until(
+  check: () => Promise<boolean>,
+  again?: () => Promise<unknown>,
+  ms = 15_000
+): Promise<boolean> {
   const end = Date.now() + ms
+  let last = Date.now()
   while (Date.now() < end) {
     if (await check()) return true
+    if (again && Date.now() - last >= 1_000) {
+      last = Date.now()
+      await again()
+    }
     await sleep(100)
   }
   return false
@@ -69,13 +89,14 @@ describe('watching', () => {
     await contentmapModule().setup({}, nuxt as never)
     try {
       expect(hooks.has('close')).toBe(true)
-      await fixture.write('content/b.md', '---\ntitle: B\n---\nbody')
+      const write = () => fixture.write('content/b.md', '---\ntitle: B\n---\nbody')
+      await write()
       const index = join(fixture.dir, '.contentmap/posts/index.js')
-      expect(await until(async () => (await readFile(index, 'utf8')).includes('"b"'))).toBe(true)
+      expect(await until(async () => (await readFile(index, 'utf8')).includes('"b"'), write)).toBe(true)
     } finally {
       await hooks.get('close')?.()
     }
-  })
+  }, 30_000)
 })
 
 // A misspelt key, kept with a warning under `onValidationError: 'skip'`.
@@ -116,11 +137,12 @@ describe('warnings', () => {
     const err = stderr()
     try {
       await contentmapModule().setup({}, nuxt as never)
-      await fixture.write('content/typo.md', TYPO)
-      expect(await until(async () => err.output.join('').includes(HINT))).toBe(true)
+      const write = () => fixture.write('content/typo.md', TYPO)
+      await write()
+      expect(await until(async () => err.output.join('').includes(HINT), write)).toBe(true)
     } finally {
       err.restore()
       await hooks.get('close')?.()
     }
-  })
+  }, 30_000)
 })
