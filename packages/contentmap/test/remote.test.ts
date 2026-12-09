@@ -369,6 +369,60 @@ describe('remote collections', () => {
     }
   )
 
+  fixtureTest('a numeric record id is used as a string', async ({ fixture }) => {
+    // CMS ids are often numbers, and `id: r => r.id` passed one straight
+    // through. The builder called `.split` on it and the whole build died
+    // with "record.id.split is not a function", naming no collection.
+    const body = JSON.stringify(
+      JSON.stringify([
+        { id: 101, title: 'Alpha' },
+        { id: 102, title: 'Beta' }
+      ])
+    )
+    await fixture.write(
+      'contentmap.config.ts',
+      `import { defineConfig, defineCollection, http } from ${JSON.stringify(SRC)}\n` +
+        `import { z } from 'zod'\n` +
+        `const items = defineCollection({\n` +
+        `  name: 'items',\n` +
+        `  loader: http({ url: 'https://example.invalid/items', id: r => r.id, fetch: async () => new Response(${body}) }),\n` +
+        `  schema: z.object({ id: z.number(), title: z.string() })\n` +
+        `})\n` +
+        `export default defineConfig({ collections: { items } })\n`
+    )
+
+    const result = await createBuilder({ root: fixture.dir }).build()
+
+    expect(result.diagnostics).toEqual([])
+    expect(result.documents).toBe(2)
+    await expect(
+      readFile(join(fixture.dir, '.contentmap/items/_101.js'), 'utf8')
+    ).resolves.toContain('Alpha')
+  })
+
+  fixtureTest('a record with no usable id is reported, not a crash', async ({ fixture }) => {
+    const body = JSON.stringify(JSON.stringify([{ title: 'Alpha' }, { slug: 'b', title: 'Beta' }]))
+    await fixture.write(
+      'contentmap.config.ts',
+      `import { defineConfig, defineCollection, http } from ${JSON.stringify(SRC)}\n` +
+        `import { z } from 'zod'\n` +
+        `const items = defineCollection({\n` +
+        `  name: 'items',\n` +
+        `  loader: http({ url: 'https://example.invalid/items', id: r => r.slug, fetch: async () => new Response(${body}) }),\n` +
+        `  schema: z.object({ title: z.string() })\n` +
+        `})\n` +
+        `export default defineConfig({ collections: { items } })\n`
+    )
+
+    const result = await createBuilder({ root: fixture.dir }).build()
+
+    expect(result.errors).toBe(1)
+    const d = result.diagnostics.find(x => x.code === 'CM_LOADER')
+    expect(d?.collection).toBe('items')
+    expect(d?.message).toMatch(/record 0 .*id/i)
+    expect(result.documents).toBe(1)
+  })
+
   fixtureTest('a Date in a record survives the snapshot', async ({ fixture }) => {
     // The snapshot went through plain JSON, so a mapper's Date came back as a
     // string and the next build failed `z.date()` on content nobody touched.
