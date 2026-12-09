@@ -1,0 +1,16 @@
+// The program vitest's type-check stage compiles: the type tests and what they
+// import. It cannot be a package tsconfig — those set `rootDir: "src"`, which
+// rejects every file under test/ with TS6059, and vitest reported that as
+// "no errors" whatever the assertions said.
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    // Resolve `contentmap` to source, as vitest.config.ts does at runtime, so
+    // the type tests check the code in this tree rather than whatever `dist`
+    // the last build left behind (or fail outright before any build).
+    "paths": { "contentmap": ["./packages/contentmap/src/index.ts"] }
+  },
+  "include": ["packages/*/test/**/*.test-d.ts"]
+}
