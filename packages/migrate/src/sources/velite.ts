@@ -2,6 +2,7 @@ import {
   callsTo,
   entriesOf,
   objectOf,
+  parse,
   prop,
   resolveObject,
   short,
@@ -330,6 +331,7 @@ export function migrateVelite(file: ts.SourceFile): EmitPlan {
     })
   }
 
+  const install = [...context.install]
   return {
     imports: [
       { module: 'contentmap', names: ['defineCollection', 'defineConfig'] },
@@ -339,11 +341,65 @@ export function migrateVelite(file: ts.SourceFile): EmitPlan {
     configProps,
     notes,
     carry: context.carry,
-    install: [...context.install],
+    install,
     // Carried schema fragments — `const tags = s.array(s.string())` — speak
-    // velite's `s` too, and have to come across as zod like everything else.
-    vocabulary: { names: new Set([s]), rewrite: context.toZod }
+    // velite's `s` too, and have to come across as zod like everything else,
+    // helpers included: renaming `s.isodate()` to `z.isodate()` gave a
+    // config that threw on load. Carried after this returns, so what they
+    // report and install is added as they are rewritten.
+    vocabulary: {
+      names: new Set([s]),
+      rewrite: code =>
+        carriedToZod(code, context, (helper, where) => {
+          const spec = HELPERS[helper]!
+          notes.push({
+            kind: spec.kind,
+            subject: `${where} (s.${helper})`,
+            message: `became \`${nestedSchema(spec)}\` in code carried over as it was`,
+            hint: spec.hint.replaceAll('FIELD', 'the field')
+          })
+          if (spec.install && !install.includes(spec.install)) install.push(spec.install)
+        })
+    }
   }
+}
+
+/**
+ * A carried declaration with each velite helper replaced as it is inside a
+ * schema, then `s.` written as `z.`.
+ *
+ * The helper could be the whole fragment, `const cover = s.image()`, or deep
+ * inside one; either way it is not a field the translator can drop, so it
+ * takes its nested form.
+ */
+function carriedToZod(
+  code: string,
+  context: Context,
+  report: (helper: string, where: string) => void
+): string {
+  const file = parse(code)
+  const calls: ts.CallExpression[] = []
+  const visit = (node: ts.Node): void => {
+    if (helperOf(node, context.s)) calls.push(node as ts.CallExpression)
+    else ts.forEachChild(node, visit)
+  }
+  visit(file)
+  let out = code
+  for (const call of [...calls].reverse()) {
+    const helper = helperOf(call, context.s)!
+    out = out.slice(0, call.getStart()) + nestedSchema(HELPERS[helper]!) + out.slice(call.getEnd())
+  }
+  for (const call of calls) report(helperOf(call, context.s)!, declaredName(call) ?? short(call))
+  return context.toZod(out)
+}
+
+/** The top-level name a node is declared under, `gallery` in `const gallery = …`. */
+function declaredName(node: ts.Node): string | undefined {
+  for (let current: ts.Node | undefined = node; current; current = current.parent) {
+    if (ts.isVariableDeclaration(current) && ts.isIdentifier(current.name)) return current.name.text
+    if (ts.isFunctionDeclaration(current) && current.name) return current.name.text
+  }
+  return undefined
 }
 
 /** The name `s` was imported under: `import { s } from 'velite'`, or an alias. */
@@ -383,9 +439,21 @@ function translateSchema(
         collection: key,
         subject: 'schema',
         message: 'is not a plain `s.object({ … })`, so it was carried over unchanged',
-        hint: 'Replace the `s.` calls with their `z.` equivalents by hand.'
+        hint: 'Check it validates what velite did; its helpers were replaced as they are inside a field.'
       })
-      plan.schema = context.toZod(text(schema))
+      // Helpers replaced in place, as in a field, rather than renamed to zod
+      // methods that do not exist.
+      plan.schema = carriedToZod(text(schema), context, helper => {
+        const spec = HELPERS[helper]!
+        notes.push({
+          kind: spec.kind,
+          collection: key,
+          subject: `schema (s.${helper})`,
+          message: `became \`${nestedSchema(spec)}\` inside the schema`,
+          hint: spec.hint.replaceAll('FIELD', 'the field')
+        })
+        if (spec.install) context.install.add(spec.install)
+      })
       context.carry.push(schema)
     }
     return

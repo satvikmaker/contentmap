@@ -1,5 +1,11 @@
 import { defineCollection, defineConfig, s } from 'velite'
 
+// Shared fragments declared once and used by name, as velite's own docs
+// write them. Carried over with only the namespace renamed, they called
+// date and image helpers zod does not have, and the config threw on load.
+const timestamps = s.object({ published: s.isodate(), modified: s.isodate().optional() })
+const shots = s.array(s.image())
+
 // velite's helpers where real schemas put them: chained, nested inside zod,
 // and the ones that read the body or other documents.
 const posts = defineCollection({
@@ -18,7 +24,9 @@ const posts = defineCollection({
     // The raw body. It became a `raw: z.string()` field that nothing filled.
     raw: s.raw(),
     // A string velite checked for uniqueness. It was dropped from the schema.
-    code: s.unique('codes')
+    code: s.unique('codes'),
+    dates: timestamps.optional(),
+    shots: shots.optional()
   })
 })
 
