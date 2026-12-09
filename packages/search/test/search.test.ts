@@ -133,6 +133,24 @@ describe('minisearch', () => {
     }
   )
 
+  fixtureTest(
+    'still indexes with a tokenize or processTerm given in searchOptions',
+    async ({ fixture }) => {
+      // 1.2.1 handed searchOptions to the constructor, so a processTerm there
+      // decided what was indexed. Read as a search option only, it did
+      // nothing: nothing searches at build time, and a function does not
+      // ship. The stop word this one drops was indexed again.
+      const { search, warnings } = await shipped(
+        fixture,
+        "searchOptions: { prefix: true, processTerm: t => (t === 'the' ? null : t.toLowerCase()) }"
+      )
+      expect(search.search('the')).toEqual([])
+      expect(search.search('pelic').map(hit => hit.id)).toEqual(['posts/a'])
+      expect(warnings).toContain('processTerm')
+      expect(warnings).toContain('`options`')
+    }
+  )
+
   fixtureTest('says which options JSON cannot carry to the client', async ({ fixture }) => {
     // A function does not survive JSON.stringify. The index was built with a
     // processTerm the client never receives, and nothing said so.
