@@ -233,6 +233,24 @@ describe('remote collections', () => {
     expect(result.documents).toBe(2)
   })
 
+  fixtureTest('--frozen serves a cache that holds zero records', async ({ fixture }) => {
+    // An empty feed fetched successfully is still a snapshot. It was counted
+    // as none, so a frozen build of a collection with nothing in it yet failed
+    // with "no cached data", and a 304 for it refetched.
+    const script = `(() => { let n = 0; return async () => {
+      n++
+      if (n > 1) throw new Error('the network must not be touched when frozen')
+      return new Response(${JSON.stringify(JSON.stringify({ items: [] }))}, { status: 200 })
+    } })()`
+    await fixture.write('contentmap.config.ts', config(scriptedLoader(script)))
+
+    expect((await createBuilder({ root: fixture.dir }).build()).errors).toBe(0)
+    const frozen = await createBuilder({ root: fixture.dir, frozen: true }).build()
+
+    expect(frozen.diagnostics).toEqual([])
+    expect(frozen.documents).toBe(0)
+  })
+
   fixtureTest('--frozen with a cold cache fails rather than fetching', async ({ fixture }) => {
     await fixture.write('contentmap.config.ts', config(scriptedLoader(OK_FETCH)))
     const result = await createBuilder({ root: fixture.dir, frozen: true }).build()
