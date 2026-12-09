@@ -110,7 +110,10 @@ describe('output carries nothing from the build machine', () => {
   // A baked baseUrl put `file:///<the build machine's path>` into every
   // document that imported anything, and resolved relative imports against a
   // directory that does not exist where the page renders.
-  const leaks = (code: string, dir: string) => code.includes('file://') || code.includes(dir)
+  // `file:///` alone is the fixed base every document is compiled with; a
+  // path after it (`file:///Users/...`, `file:///C:/...`) is a leak.
+  const leaks = (code: string, dir: string) =>
+    /file:\/\/\/[A-Za-z]/.test(code) || code.includes(dir)
 
   fixtureTest('for a document that imports a package', async ({ fixture }) => {
     const source = "import { sep } from 'node:path'\n\n# Separator {sep}"
@@ -119,6 +122,23 @@ describe('output carries nothing from the build machine', () => {
     expect(leaks(code, fixture.dir)).toBe(false)
     // ...and the import still resolves at render time.
     const mod = await run(code, { ...(runtime as never), baseUrl: import.meta.url })
+    expect(JSON.stringify((mod.default as (props: object) => unknown)({}))).toContain(
+      JSON.stringify(sep)
+    )
+  })
+
+  fixtureTest('renders a package import without a baseUrl, as 1.2.1 did', async ({ fixture }) => {
+    // 1.2.1 compiled the build machine's path in as the base, so `run()`
+    // needed none. Compiling with no base at all made every caller that
+    // rendered a package import without one throw "Unexpected missing
+    // `options.baseUrl`". The fixed base keeps that working and names no
+    // machine.
+    const source = "import { sep } from 'node:path'\n\n# Separator {sep}"
+    const path = await fixture.write('content/post.mdx', source)
+    const code = await mdx().compile({ ...input(source), path })
+    expect(leaks(code, fixture.dir)).toBe(false)
+
+    const mod = await run(code, runtime as never)
     expect(JSON.stringify((mod.default as (props: object) => unknown)({}))).toContain(
       JSON.stringify(sep)
     )
