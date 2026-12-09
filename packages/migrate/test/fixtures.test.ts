@@ -104,6 +104,16 @@ describe('carried code', () => {
 })
 
 describe('plurals', () => {
+  it('carries the type field onto data documents too, as the report says', () => {
+    // The report said every document carries `type: 'Person'`, but a data
+    // type with no computed fields got no transform at all, so nothing put
+    // it there. Code reading `doc.type` saw undefined.
+    const result = fixture('plurals')
+    const people = result.config.slice(result.config.indexOf('const people'))
+    expect(note(result, 'people.type')?.message).toContain("type: 'Person'")
+    expect(people.slice(0, people.indexOf('})\n'))).toContain("type: 'Person'")
+  })
+
   it('names each collection the way contentlayer named its export', () => {
     // allAuthors, allPeople, allCategories, allSeries, allPosts.
     expect(fixture('plurals').collections).toEqual([
