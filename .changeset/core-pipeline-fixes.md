@@ -4,10 +4,16 @@
 
 Fixes across the build pipeline, the watcher, the CLI and remote collections, and a new `onSecretPattern` option.
 
-**Two changes may make a build that passed before fail.** Each one replaces silently wrong output with an error that says what to change:
+**Some builds that passed before now fail.** Each was producing wrong output without saying so, and each error says what to change:
 
 - `ctx.image()` without an image processor is now the build error the docs always described. It used to return a 0×0 image, so every `<img>` shipped with `width="0" height="0"`. Add `images: image()` from `@contentmap/image`, or use `ctx.asset()` where you only need the URL.
-- `format: 'both'` is deprecated and will be removed in 2.0. It writes exactly what `'modules'` writes, and still builds that way, but now prints a `DeprecationWarning` (`CM_FORMAT_BOTH`) telling you to use `'modules'`, the default. The output does not change.
+- A misspelt option value, such as `onValidationError: 'skpi'`, is an error with a did-you-mean. It used to behave like `skip`.
+- An output directory that contains the project, the config or a content directory is refused. With `--clean` it deleted your content.
+- `ctx.emitFile()` refuses a name that leaves the output directory, and two different assets written under one name are an error.
+
+All four are described below.
+
+**Deprecated:** `format: 'both'` will be removed in 2.0. It writes exactly what `'modules'` writes, and still builds that way, but now prints a `DeprecationWarning` (`CM_FORMAT_BOTH`) telling you to use `'modules'`, the default. The output does not change.
 
 One change makes builds that failed before pass. Remote records are screened for credentials, and a string that merely looks like one, such as API documentation that says `Authorization: Bearer YOUR_API_TOKEN`, failed every build. It is now a `CM_SECRET_PATTERN` warning naming the record and field. The new `onSecretPattern` option chooses: `'warn'` (the default), `'ignore'`, or `'fail'` for the old behaviour. A value the build knows is secret still fails the build with a `SecretLeakError`:
 
@@ -40,6 +46,7 @@ Incremental builds and watch mode:
 - `output.clean` runs once per builder, so a watch rebuild keeps the `ctx.emitFile()` output of unchanged documents.
 - Assets outside the collection directories are watched, and so are files named by `ctx.addWatchFile()` in loader collections.
 - Late subscribers are replayed only the latest build, so a long watch session no longer grows in memory.
+- `ctx.siblings()` and lookups within a document's own collection no longer hash the whole collection again on every call. A 4,000-document collection whose transform calls `ctx.siblings()` took 30 s to build and now takes about 1 s.
 - Content in a hidden folder that the build reads, such as a collection in `.content/posts` or an `include` naming `.drafts/*.md`, is rebuilt when it changes. The watcher ignored every hidden folder.
 - `ctx.cache()` results are recomputed after a dependency upgrade. The cache key now includes the nearest lockfile (`pnpm-lock.yaml`, `package-lock.json`, `yarn.lock`, `bun.lock`, `bun.lockb`) at or above the project root. It is read once per process, so restart a watch session after an upgrade. Because `http()` re-maps its records when this key changes, the first build after an upgrade also refetches `http()` collections.
 
