@@ -439,7 +439,12 @@ export type HasUnserializable<T, Depth extends readonly unknown[] = []> = Depth[
                     : false
                   : false
 
-export type EmitFormat = 'modules' | 'bundle' | 'both'
+/**
+ * `modules` writes one module per document behind a lazy index; `bundle`
+ * inlines every document in the index. `both` was removed: it wrote exactly
+ * what `modules` writes.
+ */
+export type EmitFormat = 'modules' | 'bundle'
 
 export interface OutputOptions {
   dir?: string

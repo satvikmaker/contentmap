@@ -95,10 +95,9 @@ export async function resolveConfig(options: BuilderOptions = {}): Promise<Resol
     assets: resolve(base, out.assets ?? 'public/_content'),
     assetsBase: out.assetsBase ?? '/_content/',
     assetsName: out.assetsName ?? '[name]-[hash:8].[ext]',
-    format: oneOf(
+    format: formatOf(
       options.format === undefined ? 'output.format' : 'format',
       options.format ?? out.format ?? 'modules',
-      FORMATS,
       configPath
     ),
     types:
@@ -165,7 +164,7 @@ export async function resolveConfig(options: BuilderOptions = {}): Promise<Resol
 }
 
 export const SEVERITIES: readonly Severity[] = ['fail', 'warn', 'skip', 'ignore']
-export const FORMATS: readonly EmitFormat[] = ['modules', 'bundle', 'both']
+export const FORMATS: readonly EmitFormat[] = ['modules', 'bundle']
 const TYPES = ['trampoline', 'explicit'] as const
 
 /**
@@ -187,6 +186,32 @@ export function notOneOf(
     message: `${label} must be one of ${allowed.map(a => `"${a}"`).join(', ')}, got ${JSON.stringify(value) ?? String(value)}`,
     hint: guess ? `Did you mean "${guess}"?` : `Use one of: ${allowed.join(', ')}.`
   }
+}
+
+/**
+ * `notOneOf` for an emit format, where the removed `both` says what replaces it.
+ *
+ * `both` wrote exactly what `modules` writes, and nothing documented what else
+ * it was meant to do. A did-you-mean pointing at "bundle" would send a user
+ * whose build worked to a different output shape.
+ */
+export function notAFormat(
+  label: string,
+  value: unknown
+): { message: string; hint: string } | undefined {
+  if (value === 'both') {
+    return {
+      message: `${label} "both" was removed: it wrote exactly what "modules" writes`,
+      hint: 'Use "modules", the default, which keeps the output unchanged.'
+    }
+  }
+  return notOneOf(label, value, FORMATS)
+}
+
+function formatOf(label: string, value: unknown, configPath?: string): EmitFormat {
+  const problem = notAFormat(label, value)
+  if (problem) throw new ConfigError(problem.message, problem.hint, configPath)
+  return value as EmitFormat
 }
 
 function oneOf<T extends string>(
@@ -353,7 +378,7 @@ function validateCollections(
       )
     }
 
-    if (def.format !== undefined) oneOf(`Collection "${name}" format`, def.format, FORMATS)
+    if (def.format !== undefined) formatOf(`Collection "${name}" format`, def.format)
 
     const typeName = def.typeName ?? pascalSingular(name)
     const clash = typeNames.get(typeName)

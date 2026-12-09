@@ -188,6 +188,32 @@ describe('cli', () => {
     expect(failed.err).not.toContain('catgeory')
   })
 
+  fixtureTest('format "both" is refused and names its replacement', async ({ fixture }) => {
+    // `both` wrote exactly what `modules` writes, and nothing documented what
+    // else it should have done. It is gone; the error says what to use.
+    const path = `${fixture.dir}/contentmap.config.ts`
+    await fixture.write('content/a.md', '---\ntitle: A\n---\nBody')
+    await fixture.write('contentmap.config.ts', config(POSTS))
+
+    const flag = await capture(() => run(['build', '--format', 'both', '--config', path]))
+    expect(flag.code).toBe(1)
+    expect(flag.err).toMatch(/"both" was removed/)
+    expect(flag.err).toContain('"modules"')
+
+    for (const [where, edit] of [
+      ['output', "collections: { posts }, output: { format: 'both' }"],
+      ['collection', "collections: { posts: { ...posts, format: 'both' } }"]
+    ] as const) {
+      await fixture.write(
+        'contentmap.config.ts',
+        config(POSTS.replace('collections: { posts }', edit))
+      )
+      await expect(createBuilder({ root: fixture.dir }).build(), where).rejects.toThrow(
+        /"both" was removed/
+      )
+    }
+  })
+
   fixtureTest('rejects a misspelled policy in the config', async ({ fixture }) => {
     for (const [key, value] of [
       ['onValidationError', "'wran'"],

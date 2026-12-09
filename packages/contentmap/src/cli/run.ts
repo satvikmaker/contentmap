@@ -1,6 +1,6 @@
 import { parseArgs } from 'node:util'
 import { createBuilder } from '../builder.ts'
-import { ConfigError, FORMATS, notOneOf, SEVERITIES } from '../config/resolve.ts'
+import { ConfigError, notAFormat, notOneOf, SEVERITIES } from '../config/resolve.ts'
 import { codeFrame, DiagnosticBag, renderDiagnostics } from '../diagnostics/index.ts'
 import { init } from './init.ts'
 import { cleanOutput } from '../write/emit.ts'
@@ -30,7 +30,7 @@ ${bold('Options')}
       --cache-dir <path>         Incremental cache location (default <outdir>/.cache)
       --clean                    Remove output, keeping the cache
       --concurrency <n>          Max parallel transforms
-      --format <modules|bundle|both>
+      --format <modules|bundle>
       --on-validation-error <fail|warn|skip|ignore>
       --frozen                   Fail rather than fetch remote content (CI)
       --debounce <ms>            Coalesce watch events (dev, default 50)
@@ -91,7 +91,7 @@ export async function run(argv: readonly string[] = process.argv.slice(2)): Prom
     return 1
   }
   const badEnum =
-    (values.format === undefined ? undefined : notOneOf('--format', values.format, FORMATS)) ??
+    (values.format === undefined ? undefined : notAFormat('--format', values.format)) ??
     (values['on-validation-error'] === undefined
       ? undefined
       : notOneOf('--on-validation-error', values['on-validation-error'], SEVERITIES))

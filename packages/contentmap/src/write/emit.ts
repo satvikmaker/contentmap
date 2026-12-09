@@ -156,7 +156,7 @@ export async function emitCollection({
     : new Set<string>(await withFdRetry(() => readdir(dir)).catch(() => []))
 
   const format = collection.format ?? config.output.format
-  const emitModules = format === 'modules' || format === 'both'
+  const emitModules = format === 'modules'
 
   // Scoped to this call. A module-level map would leak across builds and
   // across collections, reporting collisions that are not there — and this
