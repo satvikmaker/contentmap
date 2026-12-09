@@ -44,6 +44,13 @@ describe('mapLimit', () => {
   it('handles an empty input', async () => {
     expect(await mapLimit([], 4, async () => 1)).toEqual([])
   })
+
+  it('still runs every item when the limit is not a number', async () => {
+    // `Number(process.env.UNSET)` is NaN. Array.from({ length: NaN }) starts
+    // no workers at all, so every result came back undefined and a build
+    // reported 0 documents with exit code 0.
+    expect(await mapLimit([1, 2, 3], Number.NaN, async n => n * 2)).toEqual([2, 4, 6])
+  })
 })
 
 describe('stableStringify', () => {

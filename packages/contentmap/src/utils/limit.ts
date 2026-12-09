@@ -17,7 +17,9 @@ export async function mapLimit<T, R>(
 ): Promise<R[]> {
   const total = items.length
   if (total === 0) return []
-  const limit = Math.max(1, Math.min(n, total))
+  // `n >= 1` is false for NaN, so a limit read from an unset environment
+  // variable degrades to serial rather than starting no workers at all.
+  const limit = n >= 1 ? Math.min(n, total) : 1
   const results = new Array<R>(total)
   let next = 0
   let failure: { error: unknown } | undefined
