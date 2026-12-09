@@ -256,7 +256,7 @@ module.exports = () => {
   </TabItem>
 </Tabs>
 
-Put `withContentmap` last when you compose plugins. A wrapper that spreads the config it receives drops the non-enumerable `then` that makes Next wait for the first build. See [with other config plugins](/contentmap/docs/frameworks/next/#with-other-config-plugins).
+`withContentmap` composes with other config plugins in any order. See [with other config plugins](/contentmap/docs/frameworks/next/#with-other-config-plugins).
 
 Then the path alias, in `tsconfig.json` or `jsconfig.json`:
 

@@ -88,7 +88,7 @@ With several hooks, the message numbers them: `afterBuild #3 failed: …`. If th
 
 - **It skips unchanged bytes.** Rewriting an identical file bumps its modification time, and a dev server watching it reloads the page for nothing.
 - **It writes atomically**, through a temporary file and a rename, so nothing ever reads half a file.
-- **contentmap's own watcher ignores it.** A hook that writes into a watched directory, or writes something different every time, would otherwise start a build from every build, forever. Its temporary files are ignored too.
+- **contentmap's watcher ignores it, and so does `astro dev`.** A hook that writes into a watched directory, or writes something different every time, would otherwise start a build from every build, forever. Its temporary files are ignored too. Since 1.3.0 the Astro loader asks contentmap's watcher about each change; before, a hook writing into a collection directory looped under `astro dev`.
 - **It refuses a path outside the project.** `../escaped.txt` fails the hook with `writeFile only writes inside the project`.
 
 Missing directories are created. The returned path is absolute.

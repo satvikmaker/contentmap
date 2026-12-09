@@ -172,7 +172,7 @@ When a build finishes without errors, `afterBuild` hooks run with every document
 
 ## The runtime
 
-`contentmap/runtime` is the only contentmap code that reaches your users. It has no dependencies and uses no `eval`, `Function` or `Proxy`, so it runs under a strict Content Security Policy and on React Native. Minified and gzipped it measured 684 bytes on 2026-12-09, against a 1,024-byte budget that CI enforces.
+`contentmap/runtime` is the only contentmap code that reaches your users. It has no dependencies and uses no `eval`, `Function` or `Proxy`, so it runs under a strict Content Security Policy and on React Native. Minified and gzipped it measured 795 bytes for 1.3.0 on 2026-12-09, against a 1,024-byte budget that CI enforces.
 
 `collection(index, modules)` returns a [`Query`](/contentmap/docs/reference/query-api/). `select`, `where`, `sortBy`, `limit` and `skip` each return a new query over the same index rows. None of them copies a row, and the fields `select` asks for are picked once, by the terminal method: `all()`, `first()`, `count()`, `ids()` or `groupBy()`. All of those read only the index.
 

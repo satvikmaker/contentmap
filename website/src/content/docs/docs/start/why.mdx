@@ -21,7 +21,7 @@ A tool that emits each collection as one array cannot do better than the whole c
 
 contentmap's figure is what is left, and it is worth knowing what it is: one row per document, holding the light fields (here `title`, `date` and `tags`) and `_meta` for all 5,000, plus a loader entry for each. The index grows with the number of documents and the fields you keep in it, not with the size of their bodies. A collection with thousands of entries still ships thousands of rows to any client module that imports it, so query it on the server where you can, and keep the index to the fields a list needs.
 
-The runtime that queries the index is 684 bytes minified and gzipped (2026-12-09), against a 1,024-byte budget that fails CI if exceeded. It has no dependencies and no `eval`, `Function` or `Proxy`.
+The runtime that queries the index is 795 bytes minified and gzipped (1.3.0, measured 2026-12-09), against a 1,024-byte budget that fails CI if exceeded. It has no dependencies and no `eval`, `Function` or `Proxy`.
 
 ## The build fails when it should
 

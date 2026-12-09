@@ -64,13 +64,14 @@ Returns its argument unchanged; it exists for type inference. A key that is not 
 | `output` | [`OutputOptions`](#output-options) | see below | Where and how output is written. |
 | `parsers` | `Parser[]` | `[]` | Extra parsers, checked before the built-in ones. See [custom parsers](/contentmap/docs/guides/custom-parsers/). |
 | `renderer` | `Renderer` | none | Markdown renderer, such as `markdown()` from [`@contentmap/markdown`](/contentmap/docs/packages/markdown/) or `unifiedRenderer()` from [`@contentmap/unified`](/contentmap/docs/packages/unified/). Without one, `ctx.markdown()` and `ctx.toc()` fail the document. |
-| `images` | `ImageProcessor` | none | Image measurement, such as `image()` from [`@contentmap/image`](/contentmap/docs/packages/image/). Without one, `ctx.image()` still copies the file but returns a width, height and aspect ratio of 0. |
+| `images` | `ImageProcessor` | none | Image measurement, such as `image()` from [`@contentmap/image`](/contentmap/docs/packages/image/). Without one, `ctx.image()` fails the document with `MissingImageProcessorError`; `ctx.asset()` copies a file and gives its URL without one. |
 | `mdx` | `MdxCompiler` | none | MDX compiler, `mdx()` from [`@contentmap/mdx`](/contentmap/docs/packages/mdx/). Without one, `ctx.mdx()` fails the document. |
 | `assetExtensions` | `string[]` | see below | File extensions treated as copyable assets, with or without the dot, case-insensitive. Replaces the default list rather than extending it. |
 | `concurrency` | `number` | the number of available CPUs | Maximum parallel transforms. |
 | `readConcurrency` | `number` | `64` | Maximum parallel file reads. Reads are IO-bound, so this is separate from `concurrency`. |
 | `onValidationError` | `'fail' \| 'warn' \| 'skip' \| 'ignore'` | `'fail'` | What a document that fails its schema does to the build. See [policies](#validation-policies). |
 | `onUnknownField` | `'fail' \| 'warn' \| 'skip' \| 'ignore'` | `'warn'` | How a frontmatter or data key the schema does not declare is reported: `'fail'` as an error, `'warn'` and `'skip'` as a warning, `'ignore'` not at all. The key is discarded and the document kept in every case. |
+| `onSecretPattern` | `'warn' \| 'ignore' \| 'fail'` | `'warn'` | What a remote record holding a string shaped like a token does to the build. A value the build knows is secret always fails it. See [credentials](/contentmap/docs/guides/remote-content/#credentials). |
 | `afterBuild` | `AfterBuildHook \| AfterBuildHook[]` | none | Functions run after every successful build, in order. See [afterBuild](/contentmap/docs/guides/after-build/). |
 
 The default `assetExtensions` are `.png .jpg .jpeg .gif .webp .avif .svg .ico .bmp .tif .tiff .mp4 .webm .ogv .mp3 .wav .m4a .oga .mov .pdf .zip .csv .txt .woff .woff2 .ttf .otf`. The list is what stops a link such as `[next](./other.md)` from being treated as an asset.

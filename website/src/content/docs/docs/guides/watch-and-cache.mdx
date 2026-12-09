@@ -24,11 +24,11 @@ Framework integrations do the same inside their dev servers. The Vite plugin han
 
 ## What is watched
 
-- the config file, and every file it imports with a **relative** specifier: static `import`, side-effect `import './x'`, `require()` and dynamic `import()`. Only the config's direct imports are tracked, not what those files import in turn;
+- the config file, and every file it imports with a **relative** specifier: static `import`, side-effect `import './x'`, `require()` and dynamic `import()`, at any depth, so a helper imported by a helper is tracked too;
 - each collection's `directory`;
 - every file a transform declared with [`ctx.addWatchFile()`](/contentmap/docs/guides/transforms/#build-control-addwatchfile-cache-skip-logger), added after the build that declared it.
 
-Never watched: the output directory, the assets directory, `node_modules`, and any path under the project root with a segment starting with `.`. That last rule keeps editor and VCS directories quiet, and it also means content kept in a dot-directory (`.content/`) builds but does not rebuild on change. Collections with a [loader](/contentmap/docs/guides/remote-content/) have no files to watch; restart, or call `refreshContent()` from a long-lived process.
+Never watched: the output directory, the assets directory, and files an [`afterBuild`](/contentmap/docs/guides/after-build/) hook wrote, so a hook writing into a collection directory cannot start a rebuild from every build. Hidden folders (a segment starting with `.`) and `node_modules` are watched only where the build reads them: a collection whose `directory` is under a dot folder, such as `.content/posts`, or one whose `include` names a hidden folder, such as `.drafts/*.md`. Everywhere else they are skipped, which keeps editor and VCS folders like `.obsidian` and `.git` quiet. Collections with a [loader](/contentmap/docs/guides/remote-content/) have no files to watch; restart, or call `refreshContent()` from a long-lived process.
 
 When a host watcher reports a file outside all of these, the event is ignored, so editing application code does not rebuild content.
 
@@ -96,14 +96,14 @@ transform: async (post, ctx) => ({
 
 `fn` runs once. Its result is stored under a key made of three parts, and reused on any later build, in any process, while all three match:
 
-- **the config digest**: a hash of the config file and the files it imports directly. Any edit to either, even a comment, invalidates every cached value, so editing a transform never serves results the old one computed;
+- **the config digest**: a hash of the config file, every file it imports at any depth, and the nearest lockfile (`pnpm-lock.yaml`, `package-lock.json`, `yarn.lock`, `bun.lock` or `bun.lockb`) at or above the project root. Any edit to them, even a comment, and any dependency upgrade invalidates every cached value, so neither an edited transform nor an upgraded highlighter serves results the old code computed;
 - **`input`**, serialised with stable key order. Make it everything the result depends on;
 - **`options.key`**, a string to tell two computations over the same input apart.
 
 Entries belong to one document in one collection. Each build keeps only the entries it used, plus those of documents it reused unchanged, so deleting a document deletes its entries and removing a collection deletes its file. Values round-trip through a structured codec, so `Date`, `Map`, `Set`, `BigInt`, `RegExp`, `URL` and `undefined` come back as themselves, not as the strings plain JSON would leave. `contentmap check` reads the cache but never writes it.
 
 <Aside type="caution">
-The digest covers your config, not `node_modules`. Upgrading a highlighter or renderer does not invalidate values computed by the old version, and neither does an environment variable `fn` reads. Put anything like that in `input` or `key` (`{ key: 'shiki-3' }`), or delete the cache directory.
+The lockfile is read once per process, so restart `contentmap dev` after an upgrade. The first build after one also refetches `http()` collections, whose mappings share this key. An environment variable `fn` reads is not covered, and neither is a dependency installed without a lockfile: put anything like that in `input` or `key` (`{ key: 'shiki-3' }`), or delete the cache directory.
 </Aside>
 
 ### Moving the cache: `--cache-dir`

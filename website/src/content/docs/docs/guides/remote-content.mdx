@@ -138,22 +138,35 @@ Snapshots live in the cache directory, at `.contentmap/.cache/remote/<collection
 
 Remote loaders are where secrets enter a content build, and there are two obvious places for one to leak: the cache file, which lives in the project and may be committed, and a diagnostic printed into a CI log. contentmap guards both.
 
-**The cache is screened before it is written.** Every key and string value in the snapshot is checked against two signals:
+**Records are screened before anything is written.** Every key and string value a loader returns is checked, under `contentmap check` as well as `build`, before any module or cache file is written. A match is one of two kinds, and they are handled differently.
 
-- well-known credential shapes: bearer tokens, `sk-` secret keys, GitHub tokens (`ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_`, `github_pat_`), Slack tokens, AWS access key ids, PEM private keys and JWTs;
-- the exact value of any environment variable, at least 8 characters long, whose **name** contains `TOKEN`, `SECRET`, `PASSWORD`, `PASSWD`, `CREDENTIAL`, `PRIVATE_KEY`, `ACCESS_KEY`, `API_KEY`, `APIKEY` or `AUTH`. This is the strong one: it catches a bespoke token no pattern would recognise.
+**A value the build knows is secret** fails the build with `SecretLeakError` and exit code 1:
 
-A match throws `SecretLeakError` and the build stops with exit code 1. The message names the collection, the path inside the snapshot and the reason, and the hint says what to do:
+- the value, at least 8 characters long, of an environment variable whose **name** contains `TOKEN`, `SECRET`, `PASSWORD`, `PASSWD`, `CREDENTIAL`, `PRIVATE_KEY`, `ACCESS_KEY`, `API_KEY` or `APIKEY`, or has `AUTH` as a word of its own (`BASIC_AUTH`, but not `AUTHOR`, `NEXTAUTH_URL` or an address such as `AUTH_URL`). This is the strong signal: it catches a bespoke token no pattern would recognise;
+- a credential `http()` sends: a credential-like header, the token after an `Authorization` scheme, a Basic password, a password or token in the URL;
+- a value a [custom loader](#writing-a-loader-defineloader) declared with `ctx.secret(value)`.
+
+The message names the collection, the record, the field and the reason, and the hint says what to do:
 
 ```
-Refusing to write a credential into remote cache for collection "items" (at $.records[0].data.note: matches an environment variable that looks like a credential)
+Refusing to write a credential into collection "items", record "a" (at $.data.note: matches an environment variable that looks like a credential)
   Move the value into a header function, which is evaluated per request and never persisted. Values read from the environment must not end up in loader output.
 ```
 
-It is an error rather than a silent redaction, because dropping a value you believe was stored produces a build that works once and fails mysteriously later. The screen is deliberately precise rather than an entropy heuristic: this codebase writes SHA digests everywhere, and a heuristic would flag them.
+It is an error rather than a silent redaction, because dropping a value you believe was stored produces a build that works once and fails mysteriously later.
+
+**A string that only looks like a credential** is a `CM_SECRET_PATTERN` warning naming the record and field. The shapes are bearer tokens, `sk-` secret keys, GitHub tokens (`ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_`, `github_pat_`), Slack tokens, AWS access key ids, PEM private keys and JWTs. API documentation that says `Authorization: Bearer YOUR_API_TOKEN` has one, which is why it is not an error by default. `onSecretPattern` chooses:
+
+| Value | A string that looks like a credential |
+| --- | --- |
+| `'warn'` (default) | is written as it is, with a `CM_SECRET_PATTERN` warning |
+| `'ignore'` | is written as it is, silently |
+| `'fail'` | fails the build with `SecretLeakError`, as before 1.3.0 |
+
+The screen is deliberately precise rather than an entropy heuristic: this codebase writes SHA digests everywhere, and a heuristic would flag them.
 
 <Aside type="danger">
-The screen runs when the cache is written, which is after that build's documents were emitted. The build fails, but its generated modules may already contain the value. Treat anything that trips it as exposed: remove it from the loader's `data` or `body`, and rotate it.
+A `CM_SECRET_PATTERN` warning means the string was written to the output and the remote cache. If it is a real credential, treat it as exposed: remove it at the source and rotate it. Set `onSecretPattern: 'fail'` where remote content should never contain anything shaped like a token.
 </Aside>
 
 **Loader errors are redacted.** The message and hint of a `CM_LOADER` diagnostic pass through `redactSecrets()`, which replaces the same patterns and environment values with `[redacted]`:
@@ -255,6 +268,7 @@ const episodes = defineCollection({
 | `refreshContext` | The `context` passed to `refreshContent()`, if any.                                                      |
 | `snapshot()`     | The records from the last `save()`, or `undefined` if there are none.                                    |
 | `save(records)`  | Records a successful load. Written to the cache at the end of the build (not under `check`), and screened for credentials. |
+| `secret(value)`  | Declares a credential this loader used, such as a token it read from somewhere other than the environment. A record containing it fails the build with `SecretLeakError`. Optional: check `ctx.secret?.(token)` to support versions before 1.3.0. |
 | `meta`           | A persisted string store (`get`, `set`, `delete`) for etags, cursors and sync tokens, saved with the snapshot. |
 | `digest(input)`  | The digest function contentmap uses, for a string or bytes.                                              |
 | `signal`         | An `AbortSignal` that fires when the builder is closed. Pass it to `fetch`.                              |

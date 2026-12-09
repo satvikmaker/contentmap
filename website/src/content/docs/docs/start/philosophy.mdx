@@ -39,7 +39,7 @@ Frameworks change bundlers every few years, and a content layer that lives insid
 
 A page that lists ten titles should download ten titles' worth of data, not the corpus. contentmap writes a module per document plus an index of light fields, so a bundle grows with what a page reads. Bodies load only when a page asks for one.
 
-The client runtime that queries the index is 684 bytes minified and gzipped. It uses no `eval` and no `Proxy`, so it runs under a strict Content Security Policy and on React Native.
+The client runtime that queries the index is 795 bytes minified and gzipped. It uses no `eval` and no `Proxy`, so it runs under a strict Content Security Policy and on React Native.
 
 ### Your validator, your renderer, your framework
 
