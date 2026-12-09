@@ -208,7 +208,9 @@ The placeholder is a PNG data URI of a few kilobytes. It is part of the field, s
 
 ### Without an image processor
 
-Leave `images` unset and `ctx.image()` still copies the file and returns `src` and `size`, but `width`, `height` and `aspectRatio` are `0` and there is no placeholder. Images in rendered HTML are copied and rewritten without dimensions. Nothing warns, so if your layout depends on the numbers, check the config.
+Leave `images` unset and `ctx.image()` fails the document with `MissingImageProcessorError` ("No image processor configured, but ctx.image() was called"), reported as a `CM_TRANSFORM` error with a hint to add `images: image()` from `@contentmap/image`. If you only need the file's URL, call `ctx.asset()` instead. Images in rendered HTML are still copied and rewritten, without dimensions.
+
+Before 1.3.0, `ctx.image()` returned the image with `width`, `height` and `aspectRatio` all `0` and no placeholder, and nothing warned, so every `<img>` that used them shipped as `width="0" height="0"`.
 
 ## Not the same as `ctx.emitFile()`
 

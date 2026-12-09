@@ -18,10 +18,10 @@ There is no codemod for this. `npx @contentmap/migrate` converts Contentlayer, C
 | --- | --- | --- |
 | Pages query with | `getCollection()` and `getEntry()`, as now | `select`, `where`, `sortBy`, `load` from `contentmap/generated` |
 | Types in `.astro` files | Astro's entry type, with loosely typed `data` | contentmap's generated types, including fields the transform adds |
-| Rebuilds in `astro dev` | no; restart the dev server | yes, with a full page reload |
+| Rebuilds in `astro dev` | yes, from 1.3.0 | yes, with a full page reload |
 | Pages you change | those that call `render()` or look up references | every page that reads content |
 
-Choose the loader for the smallest change, or while you move a large site one collection at a time. Choose the Vite plugin for typed queries, rebuilds in dev, or a config that other frameworks share. Both fail `astro build` on invalid content. The [Astro page](/contentmap/docs/frameworks/astro/) covers each in full.
+Choose the loader for the smallest change, or while you move a large site one collection at a time. Choose the Vite plugin for typed queries, or a config that other frameworks share. Both fail `astro build` on invalid content. The [Astro page](/contentmap/docs/frameworks/astro/) covers each in full.
 
 ## Steps
 
@@ -249,7 +249,7 @@ Every field is typed, `post.author.name` and `post.readingTime.minutes` included
 - **Markdown is rendered by contentmap, not Astro.** Your `markdown` settings in `astro.config.mjs` no longer apply. `@contentmap/markdown` turns on GFM but does not highlight code; add [`@contentmap/shiki`](/contentmap/docs/packages/shiki/), or use [`@contentmap/unified`](/contentmap/docs/packages/unified/) with your remark and rehype plugins.
 - **Images are copied, not optimised.** `ctx.image()` copies the file to `public/_content/` and returns its URL, with dimensions and a placeholder if you configure [`@contentmap/image`](/contentmap/docs/packages/image/). Nothing resizes or converts it.
 - **`file()` ids.** An array file's items get ids from their position, `authors[0]`, not from an `id` field. To reference them by your own ids, split the file into one file per item, or look them up with `ctx.documents(authors)` in the transform.
-- **Dev.** With the loader, an edited file reaches `astro dev` only after a restart. The Vite plugin rebuilds and reloads the page.
+- **Dev.** Both rebuild when you save: the loader refreshes its collections, and the Vite plugin reloads the page. Before 1.3.0 the loader needed a restart.
 
 ## Checking the result
 

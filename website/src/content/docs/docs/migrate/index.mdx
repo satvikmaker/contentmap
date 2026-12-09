@@ -78,7 +78,7 @@ When there is nothing to report, it says "Nothing needs manual attention." `--dr
 -h, --help         Show this message
 ```
 
-It exits 1 when no config is found, when the output exists and `--force` was not passed, or on an unknown flag. `--out` and `--report` are joined onto `--root`, so give them relative paths.
+It exits 1 when no config is found, when the output exists and `--force` was not passed, or on an unknown flag. A relative `--out` or `--report` is resolved against `--root`; an absolute one is used as given. Before 1.3.0 both were joined onto `--root`, so an absolute path ended up inside it.
 
 ## From code
 

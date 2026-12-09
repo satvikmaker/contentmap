@@ -129,13 +129,13 @@ A contentmap config is not Astro's. `contentmap build` writes plain ES modules, 
 
 ### Keep `getCollection()` if you prefer it
 
-You do not have to give up Astro's API to get contentmap's checks. [`contentmapLoader()`](/contentmap/docs/frameworks/astro/#the-loader) from `@contentmap/astro` puts contentmap's parsing, validation and transforms behind an ordinary Astro collection, and `getCollection()` and `getEntry()` work as before. The trade-offs, no `render()` and no rebuild in `astro dev`, are on the [Astro page](/contentmap/docs/frameworks/astro/#caveats).
+You do not have to give up Astro's API to get contentmap's checks. [`contentmapLoader()`](/contentmap/docs/frameworks/astro/#the-loader) from `@contentmap/astro` puts contentmap's parsing, validation and transforms behind an ordinary Astro collection, and `getCollection()` and `getEntry()` work as before. The main trade-off, no `render()`, is on the [Astro page](/contentmap/docs/frameworks/astro/#caveats).
 
 ## Where Astro content collections are the better choice
 
 - **An Astro-only site.** Nothing extra to install for Markdown, and `render(entry)` gives you `<Content />` and the headings through Astro's own Markdown and MDX pipeline, including MDX that imports Astro components. With contentmap you render an HTML string with `set:html`, or evaluate compiled MDX yourself.
 - **Optimised images.** `image()` in a schema hands the file to `astro:assets`, whose `<Image />` can resize and convert it. contentmap copies images as they are, with dimensions and a placeholder; responsive variants are on the [roadmap](/contentmap/roadmap/).
-- **Editing in `astro dev`.** Content updates as you save. contentmap's Vite plugin rebuilds and reloads the page, and its loader does not rebuild in dev at all.
+- **Editing in `astro dev`.** Astro updates just the entry you saved. contentmap reruns its build on each save, from its cache so unchanged documents are not transformed again; the loader then refreshes its collections and the Vite plugin reloads the page. Before 1.3.0 the loader did not rebuild in dev at all.
 - **Loaders and live collections.** Astro's loader API has third-party loaders for CMSs and APIs, and live collections fetch at request time. contentmap builds what it can read during the build.
 - **Tools built on collections**, such as Starlight, expect Astro's collections. This website keeps Starlight's docs collection and uses contentmap for everything else.
 
