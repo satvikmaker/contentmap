@@ -22,7 +22,7 @@
 - DiagnosticSeverity  type DiagnosticSeverity = "error" | "warning" | "info";
 - DocumentMeta  interface DocumentMeta { id: string; filePath: string; fileName: string; directory: string; extension: string; path: string; slug: string; digest: string; }
 - DocumentOf  type DocumentOf<C> = C extends CollectionDefinition<infer S, infer O> ? (unknown extends O ? InferOutput<S> : O) extends (infer Data) ? Data extends Record<string, unknown> ? Data & { _meta: Omit<DocumentMeta, "digest">; } : AnyDocument : AnyDocument : AnyDocument;
-- EmitFormat  type EmitFormat = "modules" | "bundle";
+- EmitFormat  type EmitFormat = "modules" | "bundle" | "both";
 - ExcerptOptions  interface ExcerptOptions { length?: number; separator?: string | false; }
 - HasUnserializable  type HasUnserializable<T, Depth extends readonly unknown[] = []> = Depth["length"] extends 6 ? false : IsAny<T> extends true ? false : T extends ((...args: never[]) => unknown) ? true : T extends symbol ? true : T extends Date | RegExp | URL | string | number | boolean | bigint | null | undefined ? false : T extends readonly (infer U)[] ? HasUnserializable<U, [...Depth, 0]> : T extends Map<infer K, infer V> ? HasUnserializable<K | V, [...Depth, 0]> : T extends Set<infer U> ? HasUnserializable<U, [...Depth, 0]> : T extends object ? true extends { [K in keyof T]-?: HasUnserializable<T[K], [...Depth, 0]>; }[keyof T] ? true : false : false;
 - Heading  interface Heading { depth: number; text: string; id: string; }

@@ -188,31 +188,49 @@ describe('cli', () => {
     expect(failed.err).not.toContain('catgeory')
   })
 
-  fixtureTest('format "both" is refused and names its replacement', async ({ fixture }) => {
-    // `both` wrote exactly what `modules` writes, and nothing documented what
-    // else it should have done. It is gone; the error says what to use.
-    const path = `${fixture.dir}/contentmap.config.ts`
-    await fixture.write('content/a.md', '---\ntitle: A\n---\nBody')
-    await fixture.write('contentmap.config.ts', config(POSTS))
+  fixtureTest(
+    'format "both" still builds, as "modules", with a deprecation warning',
+    async ({ fixture }) => {
+      // `both` wrote exactly what `modules` writes, and nothing documented what
+      // else it should have done. 1.x deprecates before it removes: it keeps
+      // building, the output is the same, and the warning says what to write.
+      const path = `${fixture.dir}/contentmap.config.ts`
+      await fixture.write('content/a.md', '---\ntitle: A\n---\nBody')
+      await fixture.write('contentmap.config.ts', config(POSTS))
+      const modules = await capture(() => run(['build', '--format', 'modules', '--config', path]))
+      expect(modules.code).toBe(0)
+      const expected = await fixture.read('.contentmap/posts/index.js')
 
-    const flag = await capture(() => run(['build', '--format', 'both', '--config', path]))
-    expect(flag.code).toBe(1)
-    expect(flag.err).toMatch(/"both" was removed/)
-    expect(flag.err).toContain('"modules"')
+      const warnings: Error[] = []
+      const onWarning = (w: Error) => warnings.push(w)
+      process.on('warning', onWarning)
+      try {
+        const flag = await capture(() => run(['build', '--format', 'both', '--config', path]))
+        expect(flag.code).toBe(0)
+        expect(await fixture.read('.contentmap/posts/index.js')).toBe(expected)
 
-    for (const [where, edit] of [
-      ['output', "collections: { posts }, output: { format: 'both' }"],
-      ['collection', "collections: { posts: { ...posts, format: 'both' } }"]
-    ] as const) {
-      await fixture.write(
-        'contentmap.config.ts',
-        config(POSTS.replace('collections: { posts }', edit))
-      )
-      await expect(createBuilder({ root: fixture.dir }).build(), where).rejects.toThrow(
-        /"both" was removed/
-      )
+        for (const edit of [
+          "collections: { posts }, output: { format: 'both' }",
+          "collections: { posts: { ...posts, format: 'both' } }"
+        ]) {
+          await fixture.write(
+            'contentmap.config.ts',
+            config(POSTS.replace('collections: { posts }', edit))
+          )
+          await createBuilder({ root: fixture.dir }).build()
+          expect(await fixture.read('.contentmap/posts/index.js')).toBe(expected)
+        }
+        // Warnings are delivered on the next tick.
+        await new Promise(r => setImmediate(r))
+      } finally {
+        process.off('warning', onWarning)
+      }
+      const ours = warnings.filter(w => (w as { code?: string }).code === 'CM_FORMAT_BOTH')
+      expect(ours).toHaveLength(3)
+      expect(ours[0]!.name).toBe('DeprecationWarning')
+      expect(ours[0]!.message).toContain('use "modules"')
     }
-  })
+  )
 
   fixtureTest('rejects a misspelled policy in the config', async ({ fixture }) => {
     for (const [key, value] of [
