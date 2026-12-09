@@ -431,6 +431,15 @@ describe('content-collections function schemas', () => {
     expect(note(result, 'posts.schema')?.message).toContain('with the `content` field')
   })
 
+  it('lays out a config saved with CRLF as it does one saved with LF', () => {
+    // Windows editors save CRLF. The layout looked for `{` then `\n`, found
+    // `\r\n`, and put `content: z.string()` on the line with `{`.
+    const path = join(FIXTURES, 'content-collections-function-schema', 'content-collections.ts')
+    const crlf = migrate(readFileSync(path, 'utf8').replace(/\r?\n/g, '\r\n'), 'content-collections', path)
+    expect(crlf.config).toBe(result.config.replace(/\r?\n/g, '\r\n'))
+    expect(crlf.config).not.toMatch(/[^\r]\n/)
+  })
+
   it('renames the parameter when it is not called z', () => {
     expect(result.config).toContain('schema: z.object({ content: z.string(), text: z.string().min(1) })')
     expect(result.config).not.toContain('zod.')
