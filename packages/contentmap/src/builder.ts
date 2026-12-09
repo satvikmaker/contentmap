@@ -36,7 +36,7 @@ import { TransformCache } from './cache/index.ts'
 import { RemoteStore } from './loaders/meta.ts'
 import type { LoadedRecord, LoaderContext } from './loaders/types.ts'
 import { redactSecrets } from './security/secrets.ts'
-import { suggest, toPosix } from './utils/paths.ts'
+import { isWithin, suggest, toPosix } from './utils/paths.ts'
 import { startWatch, type WatchHandle, type WatchOptions } from './watch/index.ts'
 /** Field the frontmatter parsers write the document body into. */
 const BODY_FIELD = 'content'
@@ -1281,9 +1281,15 @@ export class Builder {
       const sourcePath = resolve(dirname(from), decoded)
       // Content must not reach outside the project. `../../../etc/x.png` would
       // otherwise copy a file the author never intended to publish into the
-      // public output directory.
-      const rel = relative(config.root, sourcePath)
-      if (rel.startsWith('..') || isAbsolute(rel)) {
+      // public output directory. A collection's own directory counts as inside
+      // even when it sits above the root, as `../../content` does for an app in
+      // a monorepo: the images beside those posts are content too.
+      if (
+        !isWithin(config.root, sourcePath) &&
+        !Object.values(config.collections).some(
+          c => c.directory !== undefined && isWithin(c.directory, sourcePath)
+        )
+      ) {
         throw new OutsideRootError(url, sourcePath)
       }
 
@@ -1625,7 +1631,8 @@ class OutsideRootError extends Error {
   constructor(url: string, resolved: string) {
     super(`"${url}" resolves outside the project root (${resolved})`)
     this.url = url
-    this.hint = 'Assets must live inside the project. Move the file, or set `root` in your config.'
+    this.hint =
+      "Assets must live inside the project or a collection's directory. Move the file, or set `root` in your config."
   }
 }
 

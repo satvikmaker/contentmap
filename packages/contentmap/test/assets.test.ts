@@ -355,6 +355,32 @@ describe('asset safety', () => {
     expect(emitted.filter(n => n.startsWith('outside'))).toEqual([])
   })
 
+  fixtureTest('copies an image beside content that lives outside the root', async ({ fixture }) => {
+    // A monorepo app reading `../../content/posts` is a supported layout, but
+    // every image beside those posts was refused as "outside the project
+    // root": the build exited 0 and the HTML kept a src that 404s.
+    await fixture.write(
+      'apps/web/contentmap.config.ts',
+      config(`
+const posts = defineCollection({
+  name: 'posts', directory: '../../content/posts', include: '**/*.md',
+  schema: z.object({ title: z.string() }),
+  transform: ${RENDER}
+})
+export default defineConfig({ collections: { posts }, renderer: markdown(), images: image() })`)
+    )
+    await fixture.writeBytes('content/posts/cover.png', PNG)
+    await fixture.write('content/posts/a.md', '---\ntitle: A\n---\n![c](./cover.png)')
+
+    const result = await createBuilder({ root: join(fixture.dir, 'apps/web') }).build()
+
+    expect(result.errors).toBe(0)
+    const doc = await readFile(join(fixture.dir, 'apps/web/.contentmap/posts/a.js'), 'utf8')
+    const name = /cover-[0-9a-f]{8}\.png/.exec(doc)?.[0]
+    expect(name).toBeDefined()
+    await expect(stat(join(fixture.dir, 'apps/web/public/_content', name!))).resolves.toBeTruthy()
+  })
+
   fixtureTest('ctx.asset() rejects an escaping path by name', async ({ fixture }) => {
     await fixture.write(
       'contentmap.config.ts',
