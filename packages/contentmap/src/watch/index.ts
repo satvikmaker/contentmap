@@ -21,9 +21,10 @@ export interface WatchOptions {
   /**
    * A watcher supplied by the host, when one exists.
    *
-   * Vite and Nuxt already run a watcher over the project; adding a second one
-   * doubles the inotify handles and produces two events per edit. Astro and
-   * fumadocs both take the host's, and so do we.
+   * Vite already runs a watcher over the project; adding a second one doubles
+   * the inotify handles and produces two events per edit. Astro and fumadocs
+   * both take the host's, and so does the Vite plugin. The Nuxt module does
+   * not: it starts its own.
    */
   watcher?: FSWatcher
   /** Trailing-edge debounce, in milliseconds. */

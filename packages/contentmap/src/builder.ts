@@ -341,8 +341,9 @@ export class Builder {
   /**
    * Rebuild whenever content changes.
    *
-   * Pass the host's watcher when one exists — Vite and Nuxt already run one
-   * over the project, and a second doubles the handles and the events.
+   * Pass the host's watcher when one exists — Vite already runs one over the
+   * project, and a second doubles the handles and the events. (The Nuxt
+   * module passes none and gets its own.)
    */
   async watch(options: WatchOptions = {}): Promise<WatchHandle> {
     const config = this.#config ?? (await this.#time('config', () => this.resolve()))
