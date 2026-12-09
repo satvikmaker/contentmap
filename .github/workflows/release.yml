@@ -32,7 +32,14 @@ jobs:
 
       # Trusted publishing needs npm 11.5.1 or newer; the bundled npm on the
       # runner may be older than the Node release implies.
-      - run: npm install -g npm@latest
+      #
+      # Pinned to 11, not latest: npm 12 prints `npm view <pkg> --json` as a
+      # one-element array, and @changesets/cli 3.0.0 reads that output through
+      # pnpm without unwrapping it, so `changeset publish` crashed with
+      # "Cannot read properties of undefined (reading 'includes')" before
+      # publishing anything. npm 10 and 11 print an object. Move to 12 once
+      # changesets handles the array; the plan step below will say when.
+      - run: npm install -g npm@11
       - run: npm --version
 
       - run: pnpm install --frozen-lockfile
@@ -54,6 +61,11 @@ jobs:
             echo "=== $(basename "$f") ==="
             tar -tzf "$f" | sed 's/^/  /'
           done
+
+      # The same planning step publish runs first, so a dry run exercises it:
+      # which packages are unpublished, read from the registry.
+      - name: Plan the publish
+        run: pnpm changeset publish-plan
 
       - name: Publish
         if: ${{ inputs.dry-run == false }}
