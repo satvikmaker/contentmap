@@ -48,6 +48,16 @@ export interface WatchHandle {
   sync(config: ResolvedConfig, extra?: Iterable<string>): void
   /** Paths currently watched, for diagnostics and tests. */
   readonly paths: readonly string[]
+  /**
+   * What an event on this path does: reload the config, rebuild the content,
+   * or nothing.
+   *
+   * The rule the watcher applies to its own events, for a host that takes the
+   * events itself. The Astro loader does: it rebuilds on Astro's watcher, and
+   * a copy of this rule there could miss what only the builder knows, such
+   * as the files an `afterBuild` hook wrote into a collection directory.
+   */
+  classify(path: string): 'config' | 'content' | undefined
 }
 
 /**
@@ -162,15 +172,21 @@ export async function startWatch(
     }, debounceMs)
   }
 
+  const classify = (path: string): 'config' | 'content' | undefined => {
+    const absolute = resolve(path)
+    if (isIgnored(absolute, active, current) || hooks.isOutput?.(absolute) === true) return undefined
+    // A host watcher also reports files outside our content and dependencies.
+    if (![...current].some(watched => isWithin(watched, absolute))) return undefined
+    return isConfigPath(absolute, active) ? 'config' : 'content'
+  }
+
   const onEvent = (event: string, path: string): void => {
     if (closed) return
     if (event === 'addDir' || event === 'unlinkDir') return
+    const kind = classify(path)
+    if (kind === undefined) return
     const absolute = resolve(path)
-    if (isIgnored(absolute, active, current) || hooks.isOutput?.(absolute) === true) return
-    // A host watcher also reports files outside our content and dependencies.
-    if (![...current].some(watched => isWithin(watched, absolute))) return
-
-    if (isConfigPath(absolute, active)) pendingConfig = absolute
+    if (kind === 'config') pendingConfig = absolute
     else pendingPaths.add(absolute)
     schedule()
   }
@@ -221,6 +237,7 @@ export async function startWatch(
   return {
     close,
     sync,
+    classify,
     get paths() {
       return [...current].sort()
     }
