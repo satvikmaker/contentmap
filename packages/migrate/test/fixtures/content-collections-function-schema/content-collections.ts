@@ -3,7 +3,8 @@ import { defineCollection, defineConfig } from '@content-collections/core'
 // The schema as content-collections took it before Standard Schema: a
 // function that is handed zod and returns the shape. It was copied across
 // unchanged, contentmap cannot validate with a function, and the report said
-// nothing needed attention.
+// nothing needed attention. The same versions gave each document its body as
+// `content` without the schema naming it, which a migrated schema has to.
 const posts = defineCollection({
   name: 'posts',
   directory: 'content/posts',
