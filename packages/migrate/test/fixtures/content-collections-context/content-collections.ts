@@ -78,4 +78,17 @@ const counts = defineCollection({
   }
 })
 
-export default defineConfig({ collections: [authors, posts, notes, loud, pages, counts] })
+// cache()'s function takes a parameter named like its input, the usual way to
+// write it. A default parameter, `(content = content)`, read itself.
+const words = defineCollection({
+  name: 'words',
+  directory: 'content/posts',
+  include: '*.md',
+  schema: z.object({ title: z.string(), author: z.string(), content: z.string() }),
+  transform: async ({ content, ...post }, { cache }) => ({
+    ...post,
+    words: await cache(content, async content => content.split(/\s+/).filter(Boolean).length)
+  })
+})
+
+export default defineConfig({ collections: [authors, posts, notes, loud, pages, counts, words] })
