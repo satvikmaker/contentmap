@@ -1,0 +1,177 @@
+---
+title: contentmap vs Velite
+description: Velite reports invalid content and exits 0; contentmap fails the build. They also differ in schema language, where build-time work lives and what pages import.
+sidebar:
+  order: 11
+  label: Velite
+---
+
+import { LinkCard } from '@astrojs/starlight/components'
+import BenchmarkVs from '~/components/BenchmarkVs.astro'
+
+[Velite](https://velite.js.org), by zce, turns Markdown, MDX, YAML and JSON files into JSON with type declarations beside it. Its schema language, `s`, is zod plus helpers that do build-time work: `s.markdown()`, `s.mdx()`, `s.image()`, `s.toc()`, `s.metadata()`. It had 403,000 npm downloads in the month to 9 December 2026. As of that date its latest release is v0.4.0 (17 June 2026), its last commit was in August 2026, and a 1.0 alpha is on npm under the `next` tag (1.0.0-alpha.3, 19 June 2026).
+
+The difference that matters most is what happens to invalid content. Velite reports it and exits 0, keeping some invalid documents and dropping others; contentmap fails the build and names every file. The other differences follow from its design: contentmap keeps the schema to validation and does build-time work in a transform, and writes a module per document instead of one array per collection.
+
+## At a glance
+
+|                                 | contentmap 1.2                                                    | Velite 0.4                                                              |
+| ------------------------------- | ----------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| Tied to                         | nothing: a CLI, plus integrations for Vite, Next.js, Nuxt, Astro and webpack | nothing: a CLI; Next.js through a snippet in `next.config`, Vite through `@velite/plugin-vite` 0.0.3 |
+| Schema                          | any Standard Schema validator                                     | `s`, Velite's own copy of zod 3, plus helpers                           |
+| A required field is missing     | the build fails                                                   | an error is printed, the document is left out, the build exits 0       |
+| A constraint fails (`.max(20)`) | the build fails                                                   | an `info` line is printed, the document is kept as written, the build exits 0 |
+| Failing the build               | the default                                                       | `strict: true` or `--strict`                                            |
+| Output                          | an index of light fields, plus a module per document              | one JSON array per collection, with `index.js` and `index.d.ts`        |
+| Querying                        | generated queries: `where`, `select`, `sortBy`, `groupBy`, `limit`, `load` | the array                                                        |
+| Build-time work                 | in a transform: `ctx.markdown()`, `ctx.mdx()`, `ctx.image()`, `ctx.toc()` | in the schema: `s.markdown()`, `s.mdx()`, `s.image()`, `s.toc()` |
+| Images                          | `ctx.image()`; sharp optional, for a thumbhash placeholder        | `s.image()`; sharp is a dependency, for a blur placeholder              |
+| Remote content                  | the `http()` loader, with `revalidate` and `--frozen`             | files only: a loader parses a file type                                 |
+| Rebuilds in watch mode          | only changed files and what depends on them                       | incremental builds are an unticked item on its README roadmap           |
+| After the build                 | `afterBuild`                                                      | `complete`                                                              |
+| Activity, as of 9 Dec 2026      | 1.2.1 released 9 Dec 2026                                         | v0.4.0 released 17 Jun 2026; last commit Aug 2026                      |
+
+The Velite rows were read from the published 0.4.0 package, its types and source, and its documentation. The invalid-content rows were checked by building the same three documents with both tools on 9 December 2026, as shown below.
+
+## Measured
+
+<BenchmarkVs tool="velite" />
+
+## Where contentmap is better
+
+### Invalid content fails the build
+
+Three posts, one valid, one with no `title`, and one whose `description` is longer than its schema allows:
+
+```ts title="velite.config.ts"
+import { defineCollection, defineConfig, s } from 'velite'
+
+const posts = defineCollection({
+  name: 'Post',
+  pattern: 'posts/*.md',
+  schema: s.object({ title: s.string(), description: s.string().max(20) })
+})
+
+export default defineConfig({ root: 'content', collections: { posts } })
+```
+
+Velite 0.4.0 prints both problems and exits 0:
+
+```txt
+content/posts/missing-title.md
+ error Required                                     title
+
+content/posts/too-long.md
+ info  String must contain at most 20 character(s)  description
+
+2 messages (✖ 1 error)
+[VELITE] build finished in 61.07ms
+```
+
+The two problems are treated differently. The missing title aborts parsing, so that document is left out of `posts.json`. The long description does not abort it, so the document is written with the value the schema rejected. A CI job that runs `velite build` passes either way: one page has gone missing, and another shows text its own schema forbids. Setting `strict: true` in the config, or passing `--strict`, makes the build exit 1 with `Schema validation failed.`
+
+The same schema in contentmap:
+
+```ts title="contentmap.config.ts"
+import { defineCollection, defineConfig } from 'contentmap'
+import { z } from 'zod'
+
+const posts = defineCollection({
+  directory: 'content/posts',
+  include: '*.md',
+  schema: z.object({ title: z.string(), description: z.string().max(20) })
+})
+
+export default defineConfig({ collections: { posts } })
+```
+
+fails, and shows where:
+
+```txt
+✖ contentmap — 2 errors, 0 warnings in 3 documents (1 ok)
+
+  Validation (2)
+  ├─ missing-title.md
+  │  title        Invalid input: expected string, received undefined
+  └─ too-long.md:3:1
+     description  Too big: expected string to have <=20 characters
+                    1 | ---
+                    2 | title: Long
+                  > 3 | description: this description is far longer than twenty characters
+                      | ^
+                    4 | ---
+                    5 | body
+
+✖ Build failed — 2 errors. Run with --on-validation-error=warn to build anyway.
+```
+
+It exits 1, and a production build through any integration, such as `next build` or `vite build`, fails the same way. When you need a green build while you fix content, `onValidationError: 'warn'` keeps each invalid document and reports it, which is what a [migrated Velite config](/contentmap/docs/migrate/from-velite/#onvalidationerror-warn-and-why) starts with. See [diagnostics and CI](/contentmap/docs/guides/diagnostics-and-ci/).
+
+### Any validator, and a schema that only validates
+
+Velite 0.4's `s` is a copy of zod 3 that ships inside Velite, so the schema language is fixed. Its 1.0 alpha depends on zod 4 instead. contentmap takes any [Standard Schema](https://standardschema.dev) validator, such as zod, valibot, arktype or effect, so a content schema can share definitions with the rest of your app. See [schemas](/contentmap/docs/guides/schemas/).
+
+In Velite, helpers in the schema also produce values: `s.markdown()` renders, `s.image()` copies and measures, `s.metadata()` counts words. In contentmap the schema checks what is in the file, and a transform derives the rest, in one function you can read top to bottom:
+
+```ts title="contentmap.config.ts"
+import { defineCollection, defineConfig } from 'contentmap'
+import { image } from '@contentmap/image'
+import { markdown } from '@contentmap/markdown'
+import { z } from 'zod'
+
+const posts = defineCollection({
+  directory: 'content/posts',
+  include: '*.md',
+  schema: z.object({ title: z.string().max(99), cover: z.string(), content: z.string() }),
+  transform: async (post, ctx) => ({
+    ...post,
+    slug: ctx.meta.slug,
+    cover: await ctx.image(post.cover),
+    html: await ctx.markdown(),
+    toc: await ctx.toc(),
+    readingTime: await ctx.readingTime()
+  })
+})
+
+export default defineConfig({ collections: { posts }, renderer: markdown(), images: image() })
+```
+
+The renderer is a choice too: [`@contentmap/markdown`](/contentmap/docs/packages/markdown/) (marked) is small, [`@contentmap/unified`](/contentmap/docs/packages/unified/) runs remark and rehype plugins, and [`@contentmap/shiki`](/contentmap/docs/packages/shiki/) highlights code.
+
+### A page imports what it shows
+
+Velite writes `.velite/posts.json`, one array of every post with every field, including any rendered HTML or compiled MDX, and `index.js` re-exports it. A page that imports `posts` to list five titles imports all of it.
+
+contentmap writes an index of light fields and a module per document. Fields named `content`, `html`, `mdx`, `body` or `raw` stay out of the index by default:
+
+```ts title="app/page.tsx"
+import { posts } from 'contentmap/generated'
+
+const latest = posts.select('title', 'slug').sortBy('date', 'desc').limit(5).all()
+```
+
+That page imports no bodies; the page for one post calls `await posts.load(id)` and imports that post alone. See [querying](/contentmap/docs/guides/querying/#what-your-bundle-pays-for).
+
+### Integrations that come with the package
+
+Velite's own README lists a Next.js plugin package as an open question; its documentation has you start the build from `next.config` with a snippet that checks the command line. Its Vite plugin is at 0.0.3. contentmap ships an integration for each of [Vite](/contentmap/docs/frameworks/vite/), [Next.js](/contentmap/docs/frameworks/next/), [Nuxt](/contentmap/docs/frameworks/nuxt/), [Astro](/contentmap/docs/frameworks/astro/) and [webpack](/contentmap/docs/frameworks/webpack/). Each builds before the framework resolves its first module, and in a production build fails on exactly what makes `contentmap build` exit 1, with the same report. CI builds a real app with each one.
+
+### Rebuilds that redo only what changed
+
+In watch mode, under `contentmap dev` or an integration's dev server, a change re-reads only the files that changed, then redoes the documents that depend on them through `resolve()`, `documents()`, `siblings()` or a referenced asset. Output is compared byte for byte before it is written, so your bundler reloads only what actually changed. Incremental builds are on Velite's roadmap and not yet done as of 0.4.0. See [watch and cache](/contentmap/docs/guides/watch-and-cache/).
+
+## Where Velite is the better choice
+
+- **Plain JSON.** Velite's output is JSON files that a tool in any language can read. contentmap's output is JavaScript modules.
+- **Helpers with no contentmap equivalent.** `s.unique()` checks that a value is unique across a collection; in contentmap that is a check you write over `ctx.siblings()`. `s.mdx()` minifies by default, where `@contentmap/mdx` needs `minify: true` and esbuild installed.
+- **Everything in the schema.** If you like build-time work declared field by field, next to the type, Velite's helpers put it there.
+
+## Moving over
+
+`npx @contentmap/migrate` reads `velite.config.ts`, rewrites `s.` to `z.`, carries the `output` block across, reports each helper with its replacement, and starts you on `onValidationError: 'warn'` so the first build behaves like the last Velite one.
+
+<LinkCard
+  title="Migrating from Velite"
+  href="/contentmap/docs/migrate/from-velite/"
+  description="s.* to zod, the helpers to transform calls, s.mdx() to @contentmap/mdx, complete to afterBuild, and a real migration."
+/>

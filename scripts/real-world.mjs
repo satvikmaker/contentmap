@@ -134,9 +134,10 @@ function checkPacks(dir) {
  * What each content layer adds to a project that already has Next.
  *
  * Measured as a delta, not as a raw closure, because the raw closures are not
- * comparable: `next-contentlayer2` declares `next` as a dependency, so
- * installing it alone drags in Next and React and reports 434 MB, while
- * `@contentmap/next` takes next as a peer and reports 13.7 MB. Subtracting a
+ * comparable: `next-contentlayer2` declares `next`, `react` and `react-dom` as
+ * required peers, which npm 7+ installs with it, so installing it alone drags
+ * in Next and React and reports 434 MB, while `@contentmap/next` marks next as
+ * an optional peer and reports 13.7 MB. Subtracting a
  * baseline that already holds next and react measures the thing a project
  * actually decides — and it is the honest direction, since it hands
  * contentlayer back everything it was being charged for.

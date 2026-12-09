@@ -1,13 +1,13 @@
 ---
 title: Migrating
-description: '@contentmap/migrate converts a Contentlayer, Velite or Content Collections config, writes a report of what needs a human, and never touches the original.'
+description: 'Guides for moving to contentmap from ten tools, and @contentmap/migrate, which converts a Contentlayer, Velite or Content Collections config and never touches the original.'
 sidebar:
   order: 0
   label: Overview
 ---
 import { CardGrid, LinkCard, Steps } from '@astrojs/starlight/components'
 
-`@contentmap/migrate` reads your existing content config and writes a contentmap one beside it, together with a report of everything that needs a human. Run it in the project root:
+There is a guide for each of the ten tools people most often move from, [listed below](#the-guides). For four of them, the content layers whose config is a file contentmap can read, `@contentmap/migrate` does the first step for you: it reads your existing config and writes a contentmap one beside it, together with a report of everything that needs a human. Run it in the project root:
 
 ```sh
 npx @contentmap/migrate --dry-run
@@ -62,7 +62,7 @@ When there is nothing to report, it says "Nothing needs manual attention." `--dr
 ## What always needs a human
 
 - **Your application code.** Only the config is translated. Imports in your pages still point at the old package, and the generated shape differs in places (`_meta` instead of `_raw`, `load()` for bodies). Each migration guide lists the usual edits.
-- **Behaviour the old tool had and contentmap deliberately does not.** Contentlayer skipped invalid documents and Velite kept them; contentmap fails the build. The codemod sets a policy that matches the old behaviour where it can and says how to tighten it.
+- **Behaviour the old tool had and contentmap deliberately does not.** Contentlayer skipped invalid documents, and Velite reported them and exited 0; contentmap fails the build. The codemod sets a policy that matches the old behaviour where it can and says how to tighten it.
 - **Code it cannot follow without running it.** A spread of an object imported from another module (`...sharedFields`), a spread of a function call (`...makeComputed()`) and a computed key (`[key]: …`) are each named in the report, with what to add by hand.
 - **Velite's `prepare`**, which changed output before it was written. contentmap has no hook at that point.
 - **Imports inside MDX files.** Contentlayer bundled them with mdx-bundler; `@contentmap/mdx` compiles each file on its own, so you pass those components when rendering.
@@ -122,8 +122,24 @@ Three real applications have been migrated and built, one per incumbent. Each gu
 
 </Steps>
 
+## The guides
+
+With the codemod:
+
 <CardGrid>
-  <LinkCard title="From Contentlayer" href="/contentmap/docs/migrate/from-contentlayer/" description="Field DSL to zod, computedFields to a transform, the body shape kept, useMDXComponent kept." />
+  <LinkCard title="From Contentlayer2" href="/contentmap/docs/migrate/from-contentlayer2/" description="withContentlayer to withContentmap, allPosts to a query, useMDXComponent replaced, and tailwind-nextjs-starter-blog migrated." />
+  <LinkCard title="From Contentlayer" href="/contentmap/docs/migrate/from-contentlayer/" description="The original 0.3.4: field DSL to zod, computedFields to a transform, the body shape kept." />
   <LinkCard title="From Velite" href="/contentmap/docs/migrate/from-velite/" description="s.* to zod, s.mdx() to @contentmap/mdx, complete to afterBuild, the output block mapped." />
   <LinkCard title="From Content Collections" href="/contentmap/docs/migrate/from-content-collections/" description="The schema lifted as-is, _meta onto the context, onSuccess to afterBuild." />
+</CardGrid>
+
+By hand, step by step. [Open an issue](https://github.com/satvikmaker/contentmap/issues) if a codemod for one of these would help you; more codemods are on the [roadmap](/contentmap/roadmap/).
+
+<CardGrid>
+  <LinkCard title="From Astro content collections" href="/contentmap/docs/migrate/from-astro-content/" description="Collections in content.config.ts to contentmap, with or without Astro's getCollection()." />
+  <LinkCard title="From Nuxt Content" href="/contentmap/docs/migrate/from-nuxt-content/" description="queryCollection() to typed queries, with every document validated in the build." />
+  <LinkCard title="From Fumadocs MDX" href="/contentmap/docs/migrate/from-fumadocs-mdx/" description="Feed Fumadocs UI from contentmap through a short adapter." />
+  <LinkCard title="From next-mdx-remote" href="/contentmap/docs/migrate/from-next-mdx-remote/" description="Move reading and validation first, then compile MDX in the build." />
+  <LinkCard title="From mdx-bundler" href="/contentmap/docs/migrate/from-mdx-bundler/" description="compat: 'mdx-bundler' keeps getMDXComponent rendering your MDX unchanged." />
+  <LinkCard title="From Keystatic" href="/contentmap/docs/migrate/from-keystatic/" description="Replace the Reader API, and keep the admin UI beside contentmap if you want it." />
 </CardGrid>

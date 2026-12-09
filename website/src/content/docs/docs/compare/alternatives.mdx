@@ -1,80 +1,79 @@
 ---
 title: contentmap and the alternatives
-description: How contentmap compares with Content Collections, Velite and Contentlayer, what each does differently, and when another tool is the better choice.
+description: The ten tools people most often use for content in a JavaScript site, what each one is for, how contentmap differs, and when each is the better choice.
 sidebar:
   order: 0
   label: Overview
 ---
 
 import { LinkCard, CardGrid } from '@astrojs/starlight/components'
+import BenchmarkTable from '~/components/BenchmarkTable.astro'
 
-Four tools do roughly the same job: read content files, validate them against a schema, and hand your app typed data. They differ in what they emit, what happens when content is wrong, and how much they install. This page compares them as of **9 December 2026**, using each tool's latest release that day.
+Content in a JavaScript site usually comes through one of four kinds of tool: a **content layer** that reads files and hands your app typed data, a framework's **built-in collections**, **MDX you compile yourself**, or a **git-based CMS**. contentmap is a content layer. This page puts it next to the ten tools people most often use instead, as of **9 December 2026**, and each section links to a full comparison with a section on when the other tool is the better choice.
 
-## At a glance
+Every comparison was written by running both tools on the same files that week. Measured figures come from the [latest benchmark run](/contentmap/docs/compare/benchmarks/), so they update when a new run is published. The benchmarks page has the machine, the container and every earlier run.
 
-|                                     | contentmap 1.2                             | Content Collections 0.15 | Velite 0.4                  | Contentlayer2 0.5          |
-| ----------------------------------- | ------------------------------------------ | ------------------------ | --------------------------- | -------------------------- |
-| Installed size, with validator      | **8.6 MB**                                 | 63.8 MB                  | 54.7 MB                     | 132.5 MB                   |
-| Packages installed                  | **10**                                     | 38                       | 131                         | 287                        |
-| Output                              | a module per document, plus a light index | one array per collection | one JSON file per collection | a JSON file per document  |
-| Shipped to list 10 of 5,000 posts   | **1.3 MB**                                 | 16.3 MB                  | not measured                | not measured               |
-| Validators                          | any Standard Schema                        | any Standard Schema      | `s`, which is zod plus helpers | its own field DSL       |
-| A document fails its schema         | the build fails                            | the build fails          | reported; the build exits 0 | skipped with a warning     |
-| Without a bundler plugin            | `contentmap build`                         | `content-collections build` | `velite build`           | `contentlayer2 build`      |
-| Activity                            | released 9 Dec 2026                        | released 2 Dec 2026      | last release June 2026; last commit August 2026 | last commit May 2025 |
+## Content layers
 
-Install sizes and package counts come from the [9 December 2026 benchmark run](/contentmap/docs/compare/benchmarks/). The schema-violation row was checked the same day by building one valid and one invalid document with each tool. Content Collections' bundle figure was measured on 19 August 2026; the benchmarks page explains why it hasn't been re-run.
+[Content Collections](/contentmap/docs/compare/content-collections/), [Velite](/contentmap/docs/compare/velite/), [Contentlayer2](/contentmap/docs/compare/contentlayer2/) and the original [Contentlayer](/contentmap/docs/compare/contentlayer/) do the job contentmap does: read a directory of content files, validate them against a schema, and generate typed data for your app. The benchmark gives each one the same 1,000 Markdown documents.
 
-## Content Collections
+| Tool | What it writes | Validates with | A document breaks its schema | Latest release |
+| --- | --- | --- | --- | --- |
+| **contentmap** | an index of light fields, plus a module per document | any Standard Schema | the build fails | 1.2.1, 9 Dec 2026 |
+| Content Collections | one array per collection | any Standard Schema | the build fails | 0.15.5, 2 Dec 2026 |
+| Velite | one JSON array per collection | `s`: zod 3 plus helpers | reported; exits 0 (`--strict` exits 1) | 0.4.0, 17 Jun 2026 |
+| Contentlayer2 | a JSON file per document, plus an index of all of them | its own field DSL | skipped with a warning; exits 0 | 0.5.8, 3 May 2025 |
+| Contentlayer | the same as Contentlayer2 | its own field DSL | skipped with a warning; exits 0 | 0.3.4, 29 Jun 2023 |
 
-[Content Collections](https://www.content-collections.dev) is the closest to contentmap, and a good tool. Both validate with any [Standard Schema](https://standardschema.dev) library, both define a collection with `defineCollection({ name, directory, include, schema, transform })`, and both fail the build on a document that violates its schema. It is actively maintained, with a release on 2 December 2026.
+What each one installs, with its validator:
 
-**Where they differ.**
+<BenchmarkTable metric="install" />
 
-- **Output shape.** Content Collections writes one array per collection (`allPosts`). Importing any field of any post imports every post, body included, so the client bundle grows with the corpus: 16.3 MB to list ten titles from 5,000 posts. contentmap writes one module per document and an index of light fields, so the same page ships 1.3 MB and the bodies load only when a page asks for one.
-- **Querying.** contentmap's generated collections are queries: `select()`, `where()`, `sortBy()`, `groupBy()` and `limit()`, with `select()` narrowing the row type. Content Collections gives you the array and leaves the rest to `Array` methods, which is simpler and familiar.
-- **The transform context.** In contentmap the transform receives only the schema's output, and file metadata lives on the context (`ctx.meta`). Content Collections puts it on the document (`doc._meta`).
-- **Install.** 8.6 MB and 10 packages against 63.8 MB and 38.
+What happens to one invalid document among two:
 
-**Choose Content Collections** if you already use it, your collections are small enough that shipping them whole doesn't matter, and you value its longer track record. contentmap first shipped on 21 August 2026.
+<BenchmarkTable metric="violation" />
 
-## Velite
+What a page that lists 10 of 5,000 documents ships to the browser, minified:
 
-[Velite](https://velite.js.org) turns content into JSON, with a schema language, `s`, that is zod plus about a dozen helpers for build-time work: `s.markdown()`, `s.image()`, `s.excerpt()`, `s.toc()` and `s.metadata()`. Its output is plain JSON files, readable by anything, with type declarations beside them.
+<BenchmarkTable metric="bundle" />
 
-**Where they differ.**
+- **[Content Collections](/contentmap/docs/compare/content-collections/)** is the closest to contentmap and a good tool: the same `defineCollection` shape, any Standard Schema, and a build that fails on bad content. The difference is the output. Its array means a page that imports one field imports every document with its content, where contentmap's pages import an index and load one body when they render it. It is [the better choice](/contentmap/docs/compare/content-collections/#where-content-collections-is-the-better-choice) for MDX that imports components, for its longer track record, and for its Remix and SolidStart adapters.
+- **[Velite](/contentmap/docs/compare/velite/)** puts build-time work in the schema (`s.markdown()`, `s.image()`) and writes plain JSON. A document that breaks its schema is reported, but the build exits 0: run on 9 December 2026, it dropped a document missing a required field and kept one that broke a `.max()` rule with the invalid value. It is [the better choice](/contentmap/docs/compare/velite/#where-velite-is-the-better-choice) when tools outside JavaScript read the output.
+- **[Contentlayer2](/contentmap/docs/compare/contentlayer2/)** is the community fork of Contentlayer. Its Next plugin runs inside webpack, so a plain `next build` on Next.js 16, which uses Turbopack, fails; `next build --webpack` works. A site that [builds today and won't change its toolchain](/contentmap/docs/compare/contentlayer2/#where-contentlayer2-is-the-better-choice) can reasonably stay.
+- **[Contentlayer](/contentmap/docs/compare/contentlayer/)** has had no release since June 2023. `next-contentlayer` won't install beside Next.js 14 or later without forcing it, and its generated data fails to import on Node 22. If you want to keep its API, Contentlayer2 is the closer replacement; if you're moving anyway, contentmap's codemod reads both.
 
-- **Invalid content.** Velite reports a schema violation and the build exits 0. In the check on 9 December 2026, the invalid document was left out of `posts.json` and the build exited 0, so a CI job running it passes with a page missing. contentmap fails the build by default. To build anyway, set `onValidationError: 'warn'` in the config: the document is kept and the violation reported.
-- **Where build-time work lives.** Velite does it inside the schema (`s.markdown()`); contentmap keeps the schema to validation and does the work in a transform (`ctx.markdown()`, `ctx.image()`, `ctx.toc()`). The schema then stays a plain zod, valibot, arktype or effect schema.
-- **Output shape.** Velite writes one JSON array per collection, so a page that imports it imports every document.
-- **Maintenance.** As of 9 December 2026, Velite's latest release is v0.4.0 from June 2026, with the last commit in August 2026.
+## Built into a framework
 
-**Choose Velite** if you want plain JSON output that non-JavaScript tools can read, and its schema helpers fit how you work.
+[Astro content collections](/contentmap/docs/compare/astro-content/), [Nuxt Content](/contentmap/docs/compare/nuxt-content/) and [Fumadocs MDX](/contentmap/docs/compare/fumadocs-mdx/) come with the framework you already use. For a site that is one framework and only that framework, they are the natural default. contentmap runs inside each of them and outside them too, and adds checks they leave to you.
 
-## Contentlayer and Contentlayer2
+- **[Astro content collections](/contentmap/docs/compare/astro-content/)** need nothing installed and render Markdown and MDX through Astro's own pipeline, with optimised images. contentmap runs inside Astro through [a loader](/contentmap/docs/frameworks/astro/) or the Vite plugin, and fails the build on problems Astro logs and builds past. Astro's collections are [the better choice](/contentmap/docs/compare/astro-content/#where-astro-content-collections-are-the-better-choice) for an Astro-only site, for `astro:assets` images, and for tools built on them, such as Starlight: this website keeps Starlight's docs collection and uses contentmap for everything else.
+- **[Nuxt Content](/contentmap/docs/compare/nuxt-content/)** stores each collection in an SQL database and queries it from pages and server routes. It stores frontmatter as it finds it; contentmap validates every document in the build and fails on invalid content. Nuxt Content is [the better choice](/contentmap/docs/compare/nuxt-content/#where-nuxt-content-is-the-better-choice) for Vue components inside Markdown (MDC), Nuxt Studio, and content queried at runtime.
+- **[Fumadocs MDX](/contentmap/docs/compare/fumadocs-mdx/)** compiles MDX inside the bundler to feed a Fumadocs docs site with no glue code. contentmap is a content layer for any site, and can feed Fumadocs UI through a short adapter. For [a Fumadocs site and nothing else](/contentmap/docs/compare/fumadocs-mdx/#where-fumadocs-mdx-is-the-better-choice), Fumadocs MDX is less to maintain.
 
-[Contentlayer](https://github.com/contentlayerdev/contentlayer) defined the category. Its last release was in June 2023, after its sponsor withdrew. [Contentlayer2](https://github.com/timlrx/contentlayer2) is the community fork that carried it on; as of 9 December 2026 its last commit was in May 2025.
+## MDX you compile yourself
 
-**Where they differ.**
+Many sites have no content tool at all: they read files with `fs` and compile MDX per page.
 
-- **Schemas.** Contentlayer uses its own field DSL (`{ type: 'string', required: true }`); contentmap uses any Standard Schema library.
-- **Invalid content.** Contentlayer skips a document that fails validation, with a warning, and the build carries on. contentmap fails the build.
-- **Rendering.** Contentlayer renders every Markdown body to HTML whether or not you use it. contentmap renders only when a transform calls `ctx.markdown()` or `ctx.mdx()`, with the renderer you choose.
-- **Install.** 132.5 MB and 287 packages against 8.6 MB and 10.
+- **[next-mdx-remote and gray-matter](/contentmap/docs/compare/next-mdx-remote/)** are the most common version of this on Next.js. Finding, checking, listing and typing the files is code in your app; contentmap is that code, run before any page renders. next-mdx-remote's repository is archived. It is still [the better choice](/contentmap/docs/compare/next-mdx-remote/#where-next-mdx-remote-and-gray-matter-are-the-better-choice) for MDX that only exists at request time, MDX from people you don't fully trust, and a handful of pages with nothing that lists them.
+- **[mdx-bundler](/contentmap/docs/compare/mdx-bundler/)** compiles one MDX string per call and bundles its imports with esbuild. contentmap collects, validates and compiles every document in the build, and with `compat: 'mdx-bundler'` its output renders under mdx-bundler's own `getMDXComponent`, so your render component doesn't change. mdx-bundler is [the better choice](/contentmap/docs/compare/mdx-bundler/#where-mdx-bundler-is-the-better-choice) for MDX that imports code, `{frontmatter.x}` in a body, and MDX compiled at request time.
 
-**Staying on Contentlayer2** is reasonable if a site builds today and you aren't changing its toolchain. The risk is the next Next.js or Node upgrade, with no maintainer to fix what it breaks.
+## A git-based CMS
 
-## Framework built-ins
-
-Astro has content collections built in, and Nuxt has the Nuxt Content module. Both are tied to their framework. If your site is built with one framework and its built-in collections do what you need, use them. contentmap is for content shared across frameworks, for sites without a bundler plugin, and for when you want the same typed queries everywhere. On Astro you can have both: [`@contentmap/astro`](/contentmap/docs/frameworks/astro/) is a loader for Astro's own content layer, so `getCollection()` serves documents contentmap built.
+- **[Keystatic](/contentmap/docs/compare/keystatic/)** is a CMS first: an editing UI that writes files to your repository, or commits them to GitHub. contentmap has no editing UI. The two work together, because Keystatic's files are ordinary files: keep Keystatic for the people who edit, and use contentmap as the layer the app reads. Keystatic alone is [the better choice](/contentmap/docs/compare/keystatic/#where-keystatic-is-the-better-choice) when that layer isn't needed.
 
 ## Moving over
 
-`npx @contentmap/migrate` reads a Contentlayer, Velite or Content Collections config and writes a contentmap one beside it. Your original config is never modified, and anything it can't convert exactly is listed in a report with its replacement.
+`npx @contentmap/migrate` reads a Contentlayer, Contentlayer2, Velite or Content Collections config and writes a contentmap one beside it. Your original config is never modified, and anything it can't convert exactly is listed in a report with its replacement. The other guides take you through the move by hand.
 
 <CardGrid>
-  <LinkCard title="From Contentlayer" href="/contentmap/docs/migrate/from-contentlayer/" description="Field DSL to zod, computedFields to a transform, and a document shape your pages already read." />
+  <LinkCard title="From Contentlayer2" href="/contentmap/docs/migrate/from-contentlayer2/" description="The codemod, withContentlayer to withContentmap, and a real migration." />
+  <LinkCard title="From Contentlayer" href="/contentmap/docs/migrate/from-contentlayer/" description="The original: field DSL to zod, computedFields to a transform." />
   <LinkCard title="From Velite" href="/contentmap/docs/migrate/from-velite/" description="The s helpers, s.mdx(), the complete hook and the output block." />
   <LinkCard title="From Content Collections" href="/contentmap/docs/migrate/from-content-collections/" description="The closest port: the schema is lifted as it is." />
-  <LinkCard title="Benchmarks" href="/contentmap/docs/compare/benchmarks/" description="Every measured number, its date and the script that produced it." />
+  <LinkCard title="From Astro content collections" href="/contentmap/docs/migrate/from-astro-content/" description="Keep getCollection() through the loader, or read contentmap directly." />
+  <LinkCard title="From Nuxt Content" href="/contentmap/docs/migrate/from-nuxt-content/" description="queryCollection() to typed queries, with validation in the build." />
+  <LinkCard title="From Fumadocs MDX" href="/contentmap/docs/migrate/from-fumadocs-mdx/" description="Feed Fumadocs UI from contentmap through a short adapter." />
+  <LinkCard title="From next-mdx-remote" href="/contentmap/docs/migrate/from-next-mdx-remote/" description="Move reading and validation first, then compile in the build." />
+  <LinkCard title="From mdx-bundler" href="/contentmap/docs/migrate/from-mdx-bundler/" description="compat: 'mdx-bundler' keeps getMDXComponent working." />
+  <LinkCard title="From Keystatic" href="/contentmap/docs/migrate/from-keystatic/" description="Replace the Reader API, and keep the admin UI if you want it." />
 </CardGrid>

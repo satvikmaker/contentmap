@@ -1,0 +1,152 @@
+---
+title: contentmap vs Contentlayer2
+description: Contentlayer2 runs in webpack and skips invalid documents. contentmap builds under Next.js 16's Turbopack, fails on bad content and keeps bodies out of lists.
+sidebar:
+  order: 12
+  label: Contentlayer2
+---
+
+import { LinkCard } from '@astrojs/starlight/components'
+import BenchmarkVs from '~/components/BenchmarkVs.astro'
+
+[Contentlayer2](https://github.com/timlrx/contentlayer2) is the community fork of [Contentlayer](/contentmap/docs/compare/contentlayer/), maintained by timlrx, who also maintains tailwind-nextjs-starter-blog. It keeps Contentlayer's API: document types with a field DSL, computed fields, `allPosts` imported from `contentlayer/generated`, and a Next.js integration in `next-contentlayer2`. It had 332,000 npm downloads in the month to 9 December 2026. As of that date its latest release is 0.5.8, published on 3 May 2025, which is also the month of its last commit.
+
+The difference that decides most migrations is Next.js 16: `withContentlayer` adds a webpack plugin, and Next 16 builds with Turbopack by default, so `next build` fails until you opt back into webpack. contentmap builds content while `next.config` is evaluated, before any bundler starts. It also fails the build on invalid content, where Contentlayer2 skips the document with a warning.
+
+## At a glance
+
+|                                  | contentmap 1.2                                                    | Contentlayer2 0.5                                                        |
+| -------------------------------- | ----------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| Tied to                          | nothing: a CLI, plus integrations for Vite, Next.js, Nuxt, Astro and webpack | Next.js, through a webpack plugin; a CLI, `contentlayer2 build`  |
+| `next build` on Next.js 16       | builds                                                            | fails: a `webpack` config and no `turbopack` config                      |
+| Schema                           | any Standard Schema validator                                     | its own field DSL: a type, `required`, `default`, and `options` for enums |
+| A document fails its schema      | the build fails                                                   | the document is skipped with a warning; the build exits 0               |
+| Output                           | an index of light fields, plus a module per document              | a JSON file per document, plus `_index.json` holding every document with its body |
+| What `allPosts` or a listing imports | the index, without bodies                                     | `_index.json`, every body included                                       |
+| Querying                         | generated queries: `where`, `select`, `sortBy`, `groupBy`, `limit`, `load` | the array                                                       |
+| Markdown                         | rendered when a transform calls `ctx.markdown()`, by the renderer you choose | every Markdown body rendered to `body.html`                   |
+| MDX                              | `@contentmap/mdx`, compatible with `getMDXComponent`; imports in MDX are not bundled | mdx-bundler; imports in MDX are bundled               |
+| Dates                            | `Date` objects                                                    | ISO strings                                                              |
+| Images                           | `ctx.image()`: dimensions and a thumbhash placeholder             | the `image` field: dimensions and a blurhash placeholder                 |
+| Remote content                   | the `http()` loader, with `revalidate` and `--frozen`             | `contentlayer2/source-remote-files`                                     |
+| Activity, as of 9 Dec 2026       | 1.2.1 released 9 Dec 2026                                         | 0.5.8 released 3 May 2025; last commit May 2025                          |
+
+The Contentlayer2 rows were read from the published 0.5.8 packages, their types and source. Contentlayer2's side of the Next.js and invalid-content rows was checked by running it on 9 December 2026, as shown below; contentmap's side of both is checked by its CI on every change.
+
+## Measured
+
+<BenchmarkVs tool="contentlayer2" />
+
+## Where contentmap is better
+
+### It builds on Next.js 16
+
+`withContentlayer` adds a `webpack()` function to your Next config that registers a webpack plugin, and the plugin runs the Contentlayer build in webpack's `beforeCompile` hook. Turbopack runs no webpack plugins, and from Next.js 16 it is what `next build` uses. A minimal app on Next.js 16.5.1 with `next-contentlayer2` 0.5.8, built on 9 December 2026:
+
+| Command | Result |
+| --- | --- |
+| `next build` | fails before compiling: ``This build is using Turbopack, with a `webpack` config and no `turbopack` config.`` |
+| `next build --turbopack` | the plugin never runs, so `.contentlayer` is never written: `Module not found: Can't resolve 'contentlayer/generated'` |
+| `next build --webpack` | builds |
+| `contentlayer2 build && next build --turbopack` | builds, with content built by the CLI beforehand |
+
+So a Contentlayer2 site on Next.js 16 either stays on webpack or builds its content in a separate step, with `contentlayer2 build` before each build and `contentlayer2 dev` running beside `next dev`.
+
+[`withContentmap`](/contentmap/docs/frameworks/next/) builds content while `next.config` is evaluated, before either bundler starts, and starts contentmap's own watcher under `next dev`. Nothing it does depends on which bundler Next picks:
+
+```js title="next.config.mjs"
+import { withContentmap } from '@contentmap/next'
+
+export default withContentmap({ reactStrictMode: true })
+```
+
+[`examples/next`](https://github.com/satvikmaker/contentmap/tree/main/examples/next) is built twice on every CI run, with `next build` (Turbopack) and with `next build --webpack`.
+
+### Invalid content fails the build
+
+Contentlayer2's default for `onMissingOrIncompatibleData` is `'skip-warn'`. Three documents, one with no `title` and one with an invalid `date`, built with `contentlayer2 build` on 9 December 2026:
+
+```txt
+Warning: Found 2 problems in 3 documents.
+
+ ├── 1 documents contain field data which didn't match the structure defined in the document type definition. (Skipping documents)
+ │
+ │   • "posts/bad-date.md" of type "Post" has the following incompatible fields:
+ │     • date: "not-a-date"
+ │
+ └── Missing required fields for 1 documents. (Skipping documents)
+
+     • "posts/missing-title.md" (of type "Post") is missing the following required fields:
+       • title: string
+
+Generated 1 documents in .contentlayer
+```
+
+The build exits 0 with two posts missing from the site, and a CI job running it passes. `onMissingOrIncompatibleData: 'fail'` makes it exit 1, but you have to know to set it.
+
+contentmap fails by default, under `contentmap build` and under `next build` through `withContentmap`, and names each file and field. If you want Contentlayer2's behaviour while you fix content, `onValidationError: 'skip'` is the same policy: each invalid document is dropped and reported as a warning. See [diagnostics and CI](/contentmap/docs/guides/diagnostics-and-ci/).
+
+### A listing page does not ship every body
+
+Contentlayer2 writes one JSON file per document, and also `.contentlayer/generated/Post/_index.json`, an array of every post with its `body.raw` and `body.html` (or `body.code` for MDX). `allPosts` is that array, so a page that lists titles imports every body.
+
+contentmap's index holds the light fields, and `body` is one of the fields kept out of it by default:
+
+```tsx title="app/blog/page.tsx"
+import Link from 'next/link'
+import { posts } from 'contentmap/generated'
+
+export default function Blog() {
+  const list = posts.select('title', 'slug', 'date').sortBy('date', 'desc').all()
+  return (
+    <ul>
+      {list.map(post => (
+        <li key={post.slug}>
+          <Link href={`/blog/${post.slug}`}>{post.title}</Link>
+        </li>
+      ))}
+    </ul>
+  )
+}
+```
+
+The page that renders one post calls `await posts.load(id)` and imports that post's module alone. See [querying](/contentmap/docs/guides/querying/#what-your-bundle-pays-for).
+
+### Rendering is your choice
+
+Contentlayer2 renders every Markdown document's body to `body.html` whether or not a page uses it, with remark and rehype. contentmap renders only when a transform asks, with the renderer you configure: [`@contentmap/markdown`](/contentmap/docs/packages/markdown/) (marked), [`@contentmap/unified`](/contentmap/docs/packages/unified/) for remark and rehype plugins, [`@contentmap/mdx`](/contentmap/docs/packages/mdx/) for MDX, and [`@contentmap/shiki`](/contentmap/docs/packages/shiki/) for highlighting. A collection that never renders installs none of them.
+
+### Any validator, with constraints
+
+Contentlayer2's field DSL checks each field's type and presence, with `default` and, for enums, a list of `options`. A length limit, a URL format or a refinement has no place in it. contentmap takes any [Standard Schema](https://standardschema.dev) validator, so the schema can say everything you mean:
+
+```ts
+schema: z.object({
+  title: z.string().max(70),
+  date: z.coerce.date(),
+  canonical: z.url().optional(),
+  tags: z.array(z.string()).max(5).default([])
+})
+```
+
+zod, valibot, arktype and effect are tested for parity. See [schemas](/contentmap/docs/guides/schemas/).
+
+### Maintained, with a recorded API
+
+contentmap follows semver, and since 1.0 every exported signature of every package is recorded under `api/` and checked in CI, so an unintended change fails before it ships. Every change is tested on Linux, macOS and Windows with Node 22 and 24, and each framework integration is built against a real app. See [stability](/contentmap/docs/project/stability/).
+
+## Where Contentlayer2 is the better choice
+
+- **A site that builds today.** On Next.js 15, or on 16 with `next build --webpack`, Contentlayer2 still works. If you are not changing the toolchain, staying is reasonable; the risk is the next Next.js or Node upgrade, with no release since May 2025.
+- **Imports inside MDX.** Contentlayer2 bundles them with mdx-bundler, so an `.mdx` file can import a component. `@contentmap/mdx` compiles each file on its own, and you pass components in when rendering.
+- **Libraries built on it.** pliny, used by tailwind-nextjs-starter-blog, depends on contentlayer2. Its MDX renderer keeps working with contentmap's output, but its Contentlayer helpers, such as `coreContent` and `sortPosts`, are written for Contentlayer's document shape; the [starter's migration](/contentmap/docs/migrate/from-contentlayer2/#a-real-migration-tailwind-nextjs-starter-blog) reimplemented them in a new `lib/content.ts`.
+
+## Moving over
+
+`npx @contentmap/migrate` reads `contentlayer.config.ts`, turns each document type into a collection and each field into zod, carries `computedFields` into a transform, and keeps the document shape your pages read, `type` and `body` included.
+
+<LinkCard
+  title="Migrating from Contentlayer2"
+  href="/contentmap/docs/migrate/from-contentlayer2/"
+  description="next-contentlayer2 to @contentmap/next, the codemod, allPosts to queries, useMDXComponent, and the tailwind-nextjs-starter-blog migration."
+/>

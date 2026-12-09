@@ -1,18 +1,25 @@
 ---
 title: From Contentlayer
-description: 'Move a Contentlayer or contentlayer2 project to contentmap: field types, computedFields, the body shape, MDX, onSuccess, Next and a real migration.'
+description: 'Move a project on the original Contentlayer (contentlayer and next-contentlayer 0.3.4) to contentmap: field types, computedFields, the body shape, MDX, onSuccess and Next.'
 sidebar:
   order: 1
 ---
-import { Steps } from '@astrojs/starlight/components'
+import { LinkCard, Steps } from '@astrojs/starlight/components'
 
-The original Contentlayer's last release was in June 2023, and contentlayer2, the community fork, had its last commit in May 2025 (as of 2026-12-09). Contentlayer is the furthest of the three incumbents from contentmap, so the codemod does the most work here, and it keeps your documents in the shape your pages already read.
+This page is for the original Contentlayer: `contentlayer` and `next-contentlayer`, whose last release, 0.3.4, was on 29 June 2023. If your config imports `contentlayer2/source-files`, follow [From Contentlayer2](/contentmap/docs/migrate/from-contentlayer2/) instead; the config mapping below is the same for both.
+
+A project still on the original is usually there because it can't upgrade around it. Checked on 9 December 2026:
+
+- **It won't install beside a current Next.js.** `next-contentlayer` 0.3.4 declares a peer range of `next@^12 || ^13`, so `npm install` beside Next 14 or later stops with `ERESOLVE` unless you force it.
+- **Its generated data doesn't import on current Node.** `.contentlayer/generated/index.mjs` imports JSON with the `assert { type: 'json' }` syntax, which Node 22 removed. It loads on Node 20.10 and fails on 22 and 24, so a script that imports `contentlayer/generated` directly breaks when Node is upgraded.
+
+Contentlayer is the furthest of the incumbents from contentmap, so the codemod does the most work here, and it keeps your documents in the shape your pages already read:
 
 ```sh
 npx @contentmap/migrate --dry-run
 ```
 
-Configs that import `contentlayer` or `contentlayer2` are both handled. The [overview](/contentmap/docs/migrate/) covers the options and the report.
+The [overview](/contentmap/docs/migrate/) covers the options and the report.
 
 ## Collections
 
@@ -65,7 +72,7 @@ Computed fields move into the collection's `transform`, which receives the valid
 A resolver with more than one statement is kept exactly as written and called with an object shaped the way Contentlayer shaped it, so it runs unchanged. Given this Contentlayer config:
 
 ```ts title="contentlayer.config.ts"
-import { defineDocumentType, makeSource } from 'contentlayer2/source-files'
+import { defineDocumentType, makeSource } from 'contentlayer/source-files'
 
 export const Blog = defineDocumentType(() => ({
   name: 'Blog',
@@ -159,7 +166,7 @@ What changes is provenance: `_id` and `_raw` are gone, and the equivalent fields
 
 ## MDX and useMDXComponent
 
-MDX is compiled with `compat: 'mdx-bundler'`, so `body.code` runs under mdx-bundler's `getMDXComponent`. `useMDXComponent(post.body.code)` keeps rendering it, and so does anything else built on `getMDXComponent`, such as pliny's `MDXLayoutRenderer`, which tailwind-nextjs-starter-blog renders with unchanged. `run()` from `@mdx-js/mdx` also works on the same string.
+MDX is compiled with `compat: 'mdx-bundler'`, so `body.code` runs under mdx-bundler's `getMDXComponent`. `useMDXComponent` comes from `next-contentlayer/hooks`, so it renders `body.code` only until you uninstall `next-contentlayer` in the last step. Replace it with `run()` from `@mdx-js/mdx` in a server component, or with `getMDXComponent` from `mdx-bundler/client` in a client one; [Rendering MDX without next-contentlayer2](/contentmap/docs/migrate/from-contentlayer2/#rendering-mdx-without-next-contentlayer2) shows both, and the code is the same for the original. A renderer built on `getMDXComponent`, such as pliny's `MDXLayoutRenderer`, keeps working unchanged.
 
 Your `mdx.remarkPlugins` and `mdx.rehypePlugins` are carried across. `mdx.cwd` and `resolveCwd` are dropped: each file compiles with its own path, so relative references resolve against it. Other mdx-bundler options have no equivalent and are reported.
 
@@ -187,11 +194,11 @@ It runs after every successful build, under `contentmap build`, `contentmap dev`
 
 | `makeSource` option | Becomes |
 | --- | --- |
-| `onMissingOrIncompatibleData: 'skip-warn'` | `onValidationError: 'skip'` |
-| `onMissingOrIncompatibleData: 'skip'` | `onValidationError: 'ignore'` |
+| `onMissingOrIncompatibleData: 'skip-warn'` | `onValidationError: 'skip'`: dropped, with a warning |
+| `onMissingOrIncompatibleData: 'skip-ignore'` | `onValidationError: 'ignore'`: dropped, silently |
 | `onMissingOrIncompatibleData: 'fail'` | the default, `'fail'` |
 | no `onMissingOrIncompatibleData` | the default, `'fail'`, with a note |
-| `onExtraFieldData: 'ignore'` or `'fail'` | `onUnknownField` with the same value |
+| `onExtraFieldData: 'warn'`, `'ignore'` or `'fail'` | `onUnknownField` with the same value |
 | `disableImportAliasWarning`, `onUnknownDocuments` | dropped, with a note |
 | `contentDirInclude` | a note: narrow each collection's `include` instead |
 | `date` (timezone options) | a note: adjust dates in a transform if the timezone mattered |
@@ -212,16 +219,23 @@ This was the one schema edit the tailwind-nextjs-starter-blog migration needed.
 
 <Steps>
 
-1. Replace the config wrapper:
+1. Remove Contentlayer and install the Next integration. Removing `next-contentlayer` also removes its peer-range conflict, so you can upgrade Next afterwards:
+
+   ```sh
+   npm rm contentlayer next-contentlayer
+   npm i @contentmap/next
+   ```
+
+2. Replace the config wrapper:
 
    ```js title="next.config.js" del={1} ins={2}
-   const { withContentlayer } = require('next-contentlayer2')
+   const { withContentlayer } = require('next-contentlayer')
    const { withContentmap } = require('@contentmap/next')
    ```
 
    If you compose plugins, put `withContentmap` last. See [Next.js](/contentmap/docs/frameworks/next/#with-other-config-plugins).
 
-2. Replace the path in `tsconfig.json`:
+3. Replace the path in `tsconfig.json`:
 
    ```json title="tsconfig.json" del={1} ins={2}
    "contentlayer/generated": ["./.contentlayer/generated"],
@@ -230,7 +244,7 @@ This was the one schema edit the tailwind-nextjs-starter-blog migration needed.
 
    and replace `.contentlayer/generated` with `.contentmap` in `include`.
 
-3. Update imports. `allPosts` was an array of every document with its body; `posts` is a query over the index:
+4. Update imports. `allPosts` was an array of every document with its body; `posts` is a query over the index:
 
    ```ts del={1} ins={2-3}
    import { allPosts } from 'contentlayer/generated'
@@ -240,47 +254,12 @@ This was the one schema edit the tailwind-nextjs-starter-blog migration needed.
 
    For a page that renders one document, find it in the index and load it: `await posts.load(summary._meta.id)`.
 
-4. Delete `contentlayer.config.ts`. `next build` type-checks it even though nothing imports it.
+5. Delete `contentlayer.config.ts`. `next build` type-checks it even though nothing imports it.
 
 </Steps>
 
-## A real migration: tailwind-nextjs-starter-blog
+## A real migration
 
-[tailwind-nextjs-starter-blog](https://github.com/timlrx/tailwind-nextjs-starter-blog) at [`b45bef6`](https://github.com/timlrx/tailwind-nextjs-starter-blog/commit/b45bef66b40c63b6f57c15ee8cd090682238df4c): 13 documents, MDX, a search index, an RSS feed and tag counts, none of it written by anyone working on contentmap. It was migrated with `@contentmap/migrate` and built with `next build`. [`scripts/real-world.mjs`](https://github.com/satvikmaker/contentmap/blob/main/scripts/real-world.mjs) reproduces all of it: it clones that commit, runs the codemod, applies [the application patch](https://github.com/satvikmaker/contentmap/blob/main/scripts/real-world/tailwind-nextjs-starter-blog.patch) and measures both sides. These figures were published on 2026-09-12.
+The real migration we measured, [tailwind-nextjs-starter-blog](/contentmap/docs/migrate/from-contentlayer2/#a-real-migration-tailwind-nextjs-starter-blog), ran on Contentlayer2, so it is in that guide. Everything from the config onwards applies here unchanged: the codemod output, the application diff, and the feed and search index that came out the same.
 
-| | contentlayer2 | contentmap |
-| --- | --- | --- |
-| Install, added to a Next + React baseline | +394 packages, +119.4 MB | +148 packages, +13.7 MB |
-| Generated data | 1.66 MB | 0.91 MB |
-| Application code changed | — | 20 files, +88 −44 |
-| Routes built | 21 | 21 |
-| Shared First Load JS | 102 kB | 102 kB |
-
-Most of the application diff is one new 38-line `lib/content.ts`, standing in for the `allBlogs` and `allAuthors` exports Contentlayer generated. Its first lines:
-
-```ts title="lib/content.ts"
-import { blogs, authors } from 'contentmap/generated'
-
-export type { Blog, Authors } from 'contentmap/generated'
-export { blogs, authors }
-
-/**
- * Every document, without its body.
- *
- * contentmap emits a module per document plus an index; `all()` reads the
- * index, so listing pages never load a single body. The post page loads the
- * one body it renders with `blogs.load(id)`.
- */
-export const allBlogs = blogs.all()
-export const allAuthors = authors.all()
-```
-
-The rest reimplements the two pliny helpers the starter used, `coreContent` and `sortPosts`, for documents that carry `_meta`. The other nineteen files change an import line or two each; no page's logic was rewritten.
-
-It is the same site afterwards, which is the part worth checking hardest: `public/feed.xml` is byte-identical, `app/tag-data.json` is identical as data, and `public/search.json` is identical on every field both tools emit.
-
-What those numbers do not say:
-
-- **The project's whole `node_modules` grew**, from 573.4 MB to 582.4 MB. The starter depends on `pliny`, which depends on contentlayer2, so the old tool stays installed regardless. The install row measures each content layer against a 306-package, 314.7 MB baseline that already holds Next and React, the part a project chooses anyway. It is a difference rather than a raw closure because `next-contentlayer2` declares `next` as a dependency where `@contentmap/next` takes it as a peer; measured raw, Contentlayer would be charged for the copy of Next inside its own closure, which would flatter contentmap by about 300 MB.
-- **There is no build-time row.** The script times the two sides in alternating pairs and discards any pair whose load average moved between its halves; on the run that produced this table, all three pairs were discarded. The discarded pairs show why: 23.6 s and 95.4 s on Contentlayer, 22.7 s, 91.6 s and 17.4 s on contentmap. The spikes land on both sides because they are not the content layer: the layout loads a font through `next/font/google`, a cold build deletes `.next` and its font cache, and every build refetches it.
-- **It was not automatic.** The codemod converted the config and reported the rest. This starter sorts and formats dates as strings, so its `z.coerce.date()` fields needed a `.transform()` back to ISO strings, and the old `contentlayer.config.ts` had to be deleted before `next build` passed, because Next type-checks it even though nothing imports it. Both are in the report the codemod prints. Three fixes in contentmap came out of the attempt: documents now carry Contentlayer's `type` field, the generated directory is marked as ESM, and the CLI names the integration to install, the packages to remove and the config to delete.
+<LinkCard title="From Contentlayer2" href="/contentmap/docs/migrate/from-contentlayer2/" description="The same migration for the community fork, with before and after pages and the tailwind-nextjs-starter-blog case study." />

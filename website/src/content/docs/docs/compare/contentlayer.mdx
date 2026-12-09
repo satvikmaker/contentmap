@@ -1,0 +1,117 @@
+---
+title: contentmap vs Contentlayer
+description: Contentlayer last released in June 2023. Its Next plugin won't install beside current Next.js, and its output fails in Node 22. What contentmap does instead.
+sidebar:
+  order: 13
+  label: Contentlayer
+---
+
+import { CardGrid, LinkCard } from '@astrojs/starlight/components'
+import BenchmarkVs from '~/components/BenchmarkVs.astro'
+
+[Contentlayer](https://github.com/contentlayerdev/contentlayer) defined the category: document types in a config file, an `allPosts` array you import with types generated for it, and a Next.js plugin that built content along with your app. It had 86,000 npm downloads in the month to 9 December 2026. Its last release, 0.3.4 of `contentlayer` and `next-contentlayer`, was published on 29 June 2023, and there has been none since. [Contentlayer2](/contentmap/docs/compare/contentlayer2/) is the community fork that carried it on, with the same API.
+
+Three and a half years on, the original no longer fits a current stack. `next-contentlayer` declares Next.js 12 or 13 as its peer, so npm refuses to install it beside Next.js 14 or later, and the `index.mjs` it generates fails to import in Node 22 and 24. contentmap is maintained, declares Next.js 13 to 16 and Node 22 and 24, and on every change CI builds a Next.js 16 app and runs its tests on Node 22 and 24.
+
+## At a glance
+
+|                                       | contentmap 1.2                                                    | Contentlayer 0.3                                                       |
+| ------------------------------------- | ----------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| Tied to                               | nothing: a CLI, plus integrations for Vite, Next.js, Nuxt, Astro and webpack | Next.js, through a webpack plugin in `next-contentlayer`; a CLI, `contentlayer build` |
+| Next.js versions                      | `^13 \|\| ^14 \|\| ^15 \|\| ^16`, Next.js 16 built in CI          | `^12 \|\| ^13`, the peer range of `next-contentlayer`                 |
+| Node versions                         | `^22.11.0 \|\| >=24`, 22 and 24 tested in CI                      | `>=14.18` declared; its generated `index.mjs` fails to import in Node 22 and 24 |
+| Schema                                | any Standard Schema validator                                     | its own field DSL: a type, `required`, `default`, and `options` for enums |
+| A document fails its schema           | the build fails                                                   | the document is skipped with a warning; the build exits 0             |
+| Output                                | an index of light fields, plus a module per document              | a JSON file per document, plus `_index.json` holding every document with its body |
+| Markdown                              | rendered when a transform calls `ctx.markdown()`, by the renderer you choose | every Markdown body rendered to `body.html`                 |
+| Dates                                 | `Date` objects                                                    | ISO strings                                                            |
+| esbuild                               | an optional peer of `@contentmap/mdx`, `^0.25` to `^0.28`, for `minify` only | pinned to `0.17.x \|\| 0.18.x` by `@contentlayer/core`, with mdx-bundler 9 |
+| Activity, as of 9 Dec 2026            | 1.2.1 released 9 Dec 2026                                         | 0.3.4 released 29 Jun 2023                                             |
+
+The Contentlayer rows were read from the published 0.3.4 packages and their source. The install, Node and invalid-content rows were checked by running it on 9 December 2026, as shown below.
+
+## Measured
+
+<BenchmarkVs
+  tool="contentlayer"
+  reason="This benchmark run did not include the original Contentlayer. Contentlayer2, the fork with the same API, is measured on its own comparison page."
+/>
+
+## Where contentmap is better
+
+### It installs beside a current Next.js
+
+`next-contentlayer` 0.3.4 declares `next` `^12 || ^13` as a peer dependency. On 9 December 2026, installing it beside Next.js 16:
+
+```txt
+npm error code ERESOLVE
+npm error ERESOLVE unable to resolve dependency tree
+npm error Found: next@16.5.1
+npm error Could not resolve dependency:
+npm error peer next@"^12 || ^13" from next-contentlayer@0.3.4
+```
+
+Next.js 15 gives the same error. `--legacy-peer-deps` or `--force` gets it installed, and then it meets the problem [Contentlayer2 has](/contentmap/docs/compare/contentlayer2/#it-builds-on-nextjs-16): its `withContentlayer` also adds a `webpack()` function that runs the build in a webpack plugin, and Next.js 16 builds with Turbopack by default and refuses a `webpack` config without a `turbopack` one.
+
+[`@contentmap/next`](/contentmap/docs/frameworks/next/) takes Next.js `^13 || ^14 || ^15 || ^16` as an optional peer and builds content while `next.config` is evaluated, before any bundler starts. Next.js 16 is what CI builds, with Turbopack and with webpack.
+
+### Output that loads in current Node
+
+Contentlayer 0.3.4 generates `.contentlayer/generated/index.mjs` with an import assertion:
+
+```js title=".contentlayer/generated/index.mjs"
+import allPosts from './Post/_index.json' assert { type: 'json' }
+```
+
+Node 22 dropped the `assert` form in favour of `with`, so anything that imports the output directly in Node, such as a script that writes an RSS feed or a sitemap after the build, fails on Node 22 and 24:
+
+```txt
+SyntaxError: Unexpected identifier 'assert'
+```
+
+It loads on Node 20.10. Contentlayer2's output uses `with` and loads on Node 22. contentmap's output is plain ESM, generated with `{ "type": "module" }` beside it, and its packages support Node `^22.11.0 || >=24`, tested on Linux, macOS and Windows on every change.
+
+On the same Node versions, 20, 22 and 24, `contentlayer build` also ends a successful build with a stack trace:
+
+```txt
+Generated 1 documents in .contentlayer
+TypeError: The "code" argument must be of type number. Received an instance of Object
+```
+
+The output is written and the exit code is 0, so the build has succeeded, but a CI log that ends in a `TypeError` is one someone will stop to read.
+
+### Invalid content fails the build
+
+Contentlayer's default for `onMissingOrIncompatibleData` is `'skip-warn'`: a document with a missing required field or an invalid value is left out of the output with a warning, and the build exits 0. On 9 December 2026, three posts with one missing `title` and one invalid `date` gave `Generated 1 documents in .contentlayer` and exit code 0.
+
+contentmap fails the build on the same content and names each file and field. To keep Contentlayer's behaviour while you fix things, set `onValidationError: 'skip'`. See [diagnostics and CI](/contentmap/docs/guides/diagnostics-and-ci/).
+
+### Everything else on the Contentlayer2 page
+
+The original and the fork share their design, so the rest of the [Contentlayer2 comparison](/contentmap/docs/compare/contentlayer2/) applies here too:
+
+- **Listing pages.** `allPosts` is `_index.json`, every document with its body. contentmap's index leaves bodies out, and `load(id)` imports one document.
+- **Rendering.** Contentlayer renders every Markdown body to `body.html`. contentmap renders when a transform asks, with the renderer you choose.
+- **Schemas.** The field DSL checks type and presence. contentmap takes any [Standard Schema](https://standardschema.dev) validator, constraints and refinements included.
+- **Integrations.** Contentlayer has one, for Next.js. contentmap has five, and its CLI, `contentmap build`, is the same build each one runs.
+
+## Where Contentlayer is the better choice
+
+There is little left here. A site pinned to Next.js 13 and Node 20 that builds today, and will not be upgraded, can stay as it is. Contentlayer bundles imports inside MDX with mdx-bundler, which `@contentmap/mdx` does not do. If you want to keep Contentlayer's API on a current stack, Contentlayer2 is closer to a drop-in replacement than contentmap is, though it has had no release since May 2025.
+
+## Moving over
+
+`npx @contentmap/migrate` reads a config that imports `contentlayer/source-files` exactly as it reads a Contentlayer2 one: document types become collections, fields become zod, `computedFields` move into a transform, and `type` and `body` keep their shape. It says it found a contentlayer2 config, because the translation is the same, and prints the old packages to remove, `contentlayer` and `next-contentlayer`.
+
+<CardGrid>
+  <LinkCard
+    title="Migrating from Contentlayer"
+    href="/contentmap/docs/migrate/from-contentlayer/"
+    description="The field DSL to zod, computedFields to a transform, the body shape kept, onSuccess to afterBuild."
+  />
+  <LinkCard
+    title="Migrating from Contentlayer2"
+    href="/contentmap/docs/migrate/from-contentlayer2/"
+    description="The Next.js swap step by step, allPosts to queries, rendering MDX, and a real migration."
+  />
+</CardGrid>

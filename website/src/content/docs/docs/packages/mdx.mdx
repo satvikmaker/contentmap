@@ -186,6 +186,6 @@ Calling `ctx.mdx()` with no `mdx` compiler configured fails the document with `N
 
 ## What it costs
 
-The MDX toolchain is most of a unified pipeline, and there is no small version of it. The package README measures `@contentmap/mdx` at 114 packages and 12 MB installed, from a packed tarball. In the two real-world migrations that used it on Next.js, tailwind-nextjs-starter-blog off Contentlayer2 and neobrutalism-components off Velite, the whole contentmap side added 148 packages and 13.7 MB to a Next and React baseline each time, against 394 packages and 119.4 MB for Contentlayer2 and 150 packages and 40.3 MB for Velite ([conditions](/contentmap/docs/migrate/from-contentlayer/#a-real-migration-tailwind-nextjs-starter-blog)).
+The MDX toolchain is most of a unified pipeline, and there is no small version of it. The package README measures `@contentmap/mdx` at 114 packages and 12 MB installed, from a packed tarball. In the two real-world migrations that used it on Next.js, tailwind-nextjs-starter-blog off Contentlayer2 and neobrutalism-components off Velite, the whole contentmap side added 148 packages and 13.7 MB to a Next and React baseline each time, against 394 packages and 119.4 MB for Contentlayer2 and 150 packages and 40.3 MB for Velite ([conditions](/contentmap/docs/migrate/from-contentlayer2/#a-real-migration-tailwind-nextjs-starter-blog)).
 
 None of it reaches your users: the compiler runs at build time, and a project rendering only `.md` never installs it. For plain Markdown, use [`@contentmap/markdown`](/contentmap/docs/packages/markdown/).
