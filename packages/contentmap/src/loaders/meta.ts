@@ -7,6 +7,11 @@ import type { LoadedRecord, MetaStore } from './types.ts'
 interface Persisted {
   meta: Record<string, string>
   records: LoadedRecord[]
+  /**
+   * A successful fetch was saved. An empty feed is still a snapshot; without
+   * this it could not be told apart from a cold cache.
+   */
+  saved?: true
 }
 
 /**
@@ -61,12 +66,14 @@ export class RemoteStore {
 
   snapshot(collection: string): LoadedRecord[] | undefined {
     const state = this.#loaded.get(collection)
-    return state && state.records.length > 0 ? state.records : undefined
+    // Files written before `saved` existed count only when they hold records.
+    return state && (state.saved === true || state.records.length > 0) ? state.records : undefined
   }
 
   save(collection: string, records: readonly LoadedRecord[]): void {
     const state = this.#loaded.get(collection)!
     state.records = [...records]
+    state.saved = true
     this.#dirty.add(collection)
   }
 
