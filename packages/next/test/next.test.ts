@@ -1,0 +1,272 @@
+import { Module } from 'node:module'
+import { readFile, readdir } from 'node:fs/promises'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { afterEach, beforeEach, describe, expect, vi } from 'vitest'
+import { fixtureTest, type Fixture } from '../../contentmap/test/helpers.ts'
+import { withContentmap } from '../src/index.ts'
+
+const SRC = pathToFileURL(join(import.meta.dirname, '../../contentmap/src/index.ts')).href
+
+async function seed(fixture: Fixture, extra = '') {
+  await fixture.write(
+    'contentmap.config.ts',
+    `import { defineConfig, defineCollection } from ${JSON.stringify(SRC)}
+import { z } from 'zod'
+const posts = defineCollection({
+  name: 'posts', directory: 'content', include: '**/*.md',
+  schema: z.object({ title: z.string() })
+})
+export default defineConfig({ collections: { posts }${extra} })
+`
+  )
+  await fixture.write('content/a.md', '---\ntitle: A\n---\nbody')
+}
+
+const built = async (dir: string): Promise<boolean> =>
+  readdir(join(dir, '.contentmap')).then(
+    () => true,
+    () => false
+  )
+
+/** Everything written to stderr while `run` runs. */
+async function stderrOf(run: () => Promise<unknown>): Promise<string> {
+  const output: string[] = []
+  const spy = vi.spyOn(process.stderr, 'write').mockImplementation(chunk => {
+    output.push(String(chunk))
+    return true
+  })
+  try {
+    await run()
+  } finally {
+    spy.mockRestore()
+  }
+  return output.join('')
+}
+
+const MARKER = 'CONTENTMAP_NEXT_BUILD'
+let marker: string | undefined
+beforeEach(() => {
+  marker = process.env[MARKER]
+  delete process.env[MARKER]
+})
+afterEach(() => {
+  if (marker === undefined) delete process.env[MARKER]
+  else process.env[MARKER] = marker
+})
+
+describe('a function next.config', () => {
+  fixtureTest('is wrapped, not spread into nothing', async ({ fixture }) => {
+    // `{ ...fn }` copies nothing, so a config written as a function — which
+    // Next documents — was silently replaced by `{}`.
+    await seed(fixture)
+    const config = withContentmap(
+      (phase: string, { defaultConfig }: { defaultConfig: { basePath: string } }) => ({
+        reactStrictMode: phase === 'phase-production-build',
+        basePath: defaultConfig.basePath
+      }),
+      { root: fixture.dir, watch: false, logging: false }
+    )
+    expect(typeof config).toBe('function')
+
+    const resolved = await config('phase-production-build', { defaultConfig: { basePath: '/docs' } })
+    expect(resolved).toEqual({ reactStrictMode: true, basePath: '/docs' })
+    // Next only compiles once the config resolves, so the content is there.
+    expect(await readFile(join(fixture.dir, '.contentmap/posts/index.js'), 'utf8')).toContain('"a"')
+  })
+
+  fixtureTest('may be async', async ({ fixture }) => {
+    await seed(fixture)
+    const config = withContentmap(async () => ({ output: 'export' }), {
+      root: fixture.dir,
+      watch: false,
+      logging: false
+    })
+    expect(await config()).toEqual({ output: 'export' })
+  })
+})
+
+describe('a config another plugin copies', () => {
+  // `withMDX(withContentmap(config))`: @next/mdx returns `{ ...config, webpack }`,
+  // which dropped a non-enumerable `then`. Next stopped waiting for the first
+  // build, and a failed build no longer failed `next build`.
+  const webpack = (config: unknown) => config
+
+  fixtureTest('still makes Next wait, and keeps what the plugin added', async ({ fixture }) => {
+    await seed(fixture)
+    const copied = {
+      ...withContentmap(
+        { reactStrictMode: true },
+        { root: fixture.dir, watch: false, logging: false }
+      ),
+      webpack
+    }
+    const resolved = (await copied) as Record<string, unknown>
+    expect(await built(fixture.dir)).toBe(true)
+    expect(resolved).toEqual({ reactStrictMode: true, webpack })
+    expect('then' in resolved).toBe(false)
+    // Object.assign, as @next/bundle-analyzer does, copies it the same way.
+    const assigned = Object.assign(
+      {},
+      withContentmap({ basePath: '/docs' }, { root: fixture.dir, watch: false, logging: false }),
+      { webpack }
+    )
+    expect(await assigned).toEqual({ basePath: '/docs', webpack })
+  })
+
+  fixtureTest('still fails next build when the content build fails', async ({ fixture }) => {
+    await seed(fixture, ", onValidationError: 'fail'")
+    await fixture.write('content/b.md', '---\ntitle: 1\n---\nbody')
+    const copied = {
+      ...withContentmap({}, { root: fixture.dir, watch: false, logging: false }),
+      webpack
+    }
+    await expect(stderrOf(async () => await copied)).rejects.toThrow()
+  })
+})
+
+describe('the project directory', () => {
+  // Next does not chdir: `next build apps/web` from the repository root
+  // evaluates apps/web/next.config with the root as cwd, and contentmap looked
+  // for its config there.
+  let cwd: string
+  beforeEach(() => {
+    cwd = process.cwd()
+    ;(globalThis as Record<string, unknown>)['__withContentmap'] = withContentmap
+  })
+  afterEach(() => {
+    process.chdir(cwd)
+    delete (globalThis as Record<string, unknown>)['__withContentmap']
+  })
+
+  fixtureTest('is where next.config.ts is, as Next compiles it', async ({ fixture }) => {
+    await seed(fixture, '')
+    await fixture.write('elsewhere/.keep', '')
+    process.chdir(join(fixture.dir, 'elsewhere'))
+
+    // How Next loads next.config.ts: transpiled, then compiled as CommonJS
+    // under this name, next to the original.
+    const filename = join(fixture.dir, 'next.config.compiled.js')
+    const module = new Module(filename)
+    module.filename = filename
+    ;(module as unknown as { _compile(code: string, file: string): void })._compile(
+      'module.exports = globalThis.__withContentmap({}, { watch: false, logging: false })',
+      filename
+    )
+    await module.exports
+
+    expect(await built(fixture.dir)).toBe(true)
+    expect(await built(join(fixture.dir, 'elsewhere'))).toBe(false)
+  })
+
+  fixtureTest('is where next.config.mjs is, loaded by URL', async ({ fixture }) => {
+    await seed(fixture)
+    await fixture.write('elsewhere/.keep', '')
+    const file = await fixture.write(
+      'next.config.mjs',
+      'export default globalThis.__withContentmap({}, { watch: false, logging: false })\n'
+    )
+    process.chdir(join(fixture.dir, 'elsewhere'))
+
+    const loaded = (await import(/* @vite-ignore */ pathToFileURL(file).href)) as { default: unknown }
+    await loaded.default
+
+    expect(await built(fixture.dir)).toBe(true)
+    expect(await built(join(fixture.dir, 'elsewhere'))).toBe(false)
+  })
+
+  fixtureTest('is still the root you give it', async ({ fixture }) => {
+    await seed(fixture)
+    await withContentmap({}, { root: fixture.dir, watch: false, logging: false })
+    expect(await built(fixture.dir)).toBe(true)
+  })
+})
+
+describe('one content build per next build', () => {
+  fixtureTest('a worker process of the process that built does not build again', async ({ fixture }) => {
+    // `next build` evaluates next.config again in each worker it starts: the
+    // content built four times under webpack, twice under Turbopack, and
+    // afterBuild ran each time.
+    await seed(fixture)
+    process.env[MARKER] = `${process.ppid}:${fixture.dir}`
+    await withContentmap({}, { root: fixture.dir, watch: false, logging: false })
+    expect(await built(fixture.dir)).toBe(false)
+  })
+
+  fixtureTest('nor does a worker thread of it', async ({ fixture }) => {
+    // Turbopack's worker is a thread: the same pid, and a copy of the
+    // environment the main thread had when it started it.
+    await seed(fixture)
+    vi.resetModules()
+    vi.doMock('node:worker_threads', () => ({ isMainThread: false }))
+    try {
+      const inThread = ((await import('../src/index.ts')) as { withContentmap: typeof withContentmap })
+        .withContentmap
+      process.env[MARKER] = `${process.pid}:${fixture.dir}`
+      await inThread({}, { root: fixture.dir, watch: false, logging: false })
+      expect(await built(fixture.dir)).toBe(false)
+    } finally {
+      vi.doUnmock('node:worker_threads')
+      vi.resetModules()
+    }
+  })
+
+  fixtureTest('the main thread does not mistake its own marker for a parent', async ({ fixture }) => {
+    await seed(fixture)
+    process.env[MARKER] = `${process.pid}:${fixture.dir}`
+    await withContentmap({}, { root: fixture.dir, watch: false, logging: false })
+    expect(await built(fixture.dir)).toBe(true)
+  })
+
+  fixtureTest('the process that builds marks it for its workers', async ({ fixture }) => {
+    await seed(fixture)
+    const config = withContentmap({}, { root: fixture.dir, watch: false, logging: false })
+    // Set while next.config evaluates, before anything is awaited: that is
+    // when Next copies the environment it hands its workers.
+    expect(process.env[MARKER]).toBe(`${process.pid}:${fixture.dir}`)
+    await config
+  })
+
+  fixtureTest('a marker for another project, or from further up, is not this build', async ({ fixture }) => {
+    await seed(fixture)
+    process.env[MARKER] = `${process.ppid}:/some/other/project`
+    await withContentmap({}, { root: fixture.dir, watch: false, logging: false })
+    expect(await built(fixture.dir)).toBe(true)
+  })
+
+  fixtureTest('nor is one left by a process that is not the parent', async ({ fixture }) => {
+    await seed(fixture)
+    process.env[MARKER] = `999999999:${fixture.dir}`
+    await withContentmap({}, { root: fixture.dir, watch: false, logging: false })
+    expect(await built(fixture.dir)).toBe(true)
+  })
+})
+
+describe('warnings', () => {
+  // `contentmap build` prints these. Under `next build` and `next dev` only
+  // errors were ever printed, so a misspelt key went unreported.
+  const SKIP = ", onValidationError: 'skip'"
+
+  fixtureTest('a production build prints them', async ({ fixture }) => {
+    await seed(fixture, SKIP)
+    await fixture.write('content/typo.md', '---\ntitel: Typo\n---\nbody')
+    const output = await stderrOf(() => withContentmap({}, { root: fixture.dir, watch: false }))
+    expect(output).toContain('typo.md')
+    expect(output).toContain('"titel"')
+  })
+
+  fixtureTest('so does dev, on each build', async ({ fixture }) => {
+    await seed(fixture, SKIP)
+    await fixture.write('content/typo.md', '---\ntitel: Typo\n---\nbody')
+    const env = process.env['NODE_ENV']
+    process.env['NODE_ENV'] = 'development'
+    try {
+      const output = await stderrOf(() =>
+        withContentmap({}, { root: fixture.dir, watch: false, logging: false })
+      )
+      expect(output).toContain('"titel"')
+    } finally {
+      process.env['NODE_ENV'] = env
+    }
+  })
+})

@@ -1,6 +1,7 @@
 import {
   callsTo,
   elementsOf,
+  parse,
   prop,
   resolveArray,
   resolveObject,
@@ -90,14 +91,65 @@ export function migrateContentCollections(file: ts.SourceFile): EmitPlan {
 
     const schema = prop(object, 'schema')
     if (schema) {
-      plan.schema = text(schema)
+      // Older content-collections took a function handed zod, returning the
+      // shape. Copied as written it was a function where contentmap needs a
+      // schema: the build failed, and the report said nothing was wrong.
+      //
+      // That form is from before 0.12, where the frontmatter parser (the
+      // default) also put the body in `content` whether the schema named it
+      // or not. contentmap passes only what the schema declares, so
+      // without `content` a transform reading `doc.content` threw.
+      const implicitContent = parser === undefined || parser === 'frontmatter'
+      const lifted = functionSchema(schema, implicitContent)
+      plan.schema = lifted?.code ?? text(schema)
       carry.push(schema)
+      if (lifted !== undefined) {
+        notes.push({
+          kind: 'review',
+          collection: key,
+          subject: 'schema',
+          message:
+            'was a function returning the shape; contentmap takes the schema itself, so it became a `z.object()`' +
+            (lifted.addedContent ? ', with the `content` field content-collections added to it' : ''),
+          hint:
+            'The `z` in it is now the zod this config imports.' +
+            (lifted.addedContent
+              ? ' content-collections before 0.12 gave every document its body as `content` without the ' +
+                'schema naming it; contentmap needs it declared, so `content: z.string()` was added.'
+              : '')
+        })
+      }
     }
 
     const transform = prop(object, 'transform')
     if (transform) {
       carry.push(transform)
-      const original = text(transform)
+      // The calls whose meaning changed, rewritten first; what follows reads
+      // the rewritten function as if it had been written that way.
+      const adapted = adaptContext(transform)
+      const node = adapted.changes.length > 0 ? reparse(adapted.source) : transform
+      for (const message of adapted.manual) {
+        notes.push({
+          kind: 'manual',
+          collection: key,
+          subject: 'transform',
+          message,
+          hint: 'contentmap\'s `documents()` returns a promise. Make that function async and await it.'
+        })
+      }
+      if (adapted.changes.some(change => change !== 'meta')) {
+        notes.push({
+          kind: 'review',
+          collection: key,
+          subject: 'transform',
+          message: `rewritten where contentmap's context behaves differently: ${adapted.changes
+            .filter(change => change !== 'meta')
+            .map(change => CONTEXT_CHANGES[change])
+            .join('; ')}`,
+          hint: 'contentmap\'s `documents()` returns a promise, and its `cache(input, fn)` calls `fn` with no arguments.'
+        })
+      }
+      const original = text(node)
       // content-collections hands `_meta` to the transform on the document.
       // contentmap validates first and passes only the schema's own output, so
       // `_meta` lives on the context. Same field names, different owner — and
@@ -105,17 +157,28 @@ export function migrateContentCollections(file: ts.SourceFile): EmitPlan {
       // Whatever the transform calls its context, `_meta` has to move onto
       // that name — spelling it `ctx` regardless emitted a reference to a
       // parameter the function never declared.
-      const uses = /\b\w+\._meta\b/.test(original)
-      const context = contextFor(transform)
+      //
+      // Only the document's own: `documents(authors).find(a => a._meta.path
+      // === doc.author)` reads another document's `_meta`, which contentmap's
+      // documents() still carry. Rewriting every `x._meta` turned that into
+      // the current document's path and matched nothing.
+      //
+      // Everything from here reads `node`, the rewritten function when there
+      // is one. Offsets taken from the original were spliced into the
+      // rewritten text, which garbled it: `(doc, { documents })` came out as
+      // `(doc, { doc, metauments })`.
+      const own = ownMeta(node)
+      const uses = own !== undefined && original.search(own) !== -1
+      const context = contextFor(node)
       const declared = uses ? context.declare(original) : original
       // A method is not a value. `transform(doc) { … }` is as valid a way to
       // write one as `transform: doc => …`, and emitted as written it produced
       // `transform: transform(doc) { … }` — a config that did not parse.
       // Applied after `declare`, whose offsets all sit past the method name.
-      const asValue = methodAsFunction(transform, declared)
-      const rewritten = uses ? asValue.replace(/\b(\w+)\._meta\b/g, context.expression) : asValue
+      const asValue = methodAsFunction(node, declared)
+      const rewritten = uses ? asValue.replace(own, context.expression) : asValue
       plan.transform = rewritten
-      if (rewritten !== original) {
+      if (rewritten !== original || adapted.changes.includes('meta')) {
         notes.push({
           kind: 'review',
           collection: key,
@@ -139,15 +202,28 @@ export function migrateContentCollections(file: ts.SourceFile): EmitPlan {
             'so `doc._meta.path` becomes `ctx.meta.path` where that function is written.'
         })
       }
+      // Only a function written here is rewritten. One named here and
+      // declared elsewhere is carried over as it was, so saying its calls were
+      // rewritten sent the user to the first build to find `.find is not a
+      // function`.
+      const written = functionLike(transform) !== undefined
       notes.push({
         kind: 'manual',
         collection: key,
         subject: 'transform',
-        message: 'carried over, but the context object is not the same',
+        message: written
+          ? 'carried over, but the context object is not the same'
+          : `\`${short(transform)}\` is declared outside the config and was carried over unchanged, but the context object is not the same`,
         hint:
-          'content-collections passes `{ documents, collection, cache }`; contentmap passes ' +
-          '`{ meta, body, markdown, image, documents, addWatchFile, emitFile }`. `cache()` has ' +
-          'no equivalent — contentmap caches every transform by content digest already.'
+          'content-collections passes `{ documents, collection, cache, skip }`. contentmap passes ' +
+          "the document's `meta` and `body`, `documents()`, `siblings()`, `cache()` and `skip()`, " +
+          'renderers such as `markdown()` and `image()`, and more. Two of those behave differently' +
+          (written
+            ? ', and the calls written in the transform were rewritten for them: '
+            : '. Nothing inside that function was rewritten, so change its calls by hand: ') +
+          '`documents()` returns a promise, and `cache(input, fn)` calls `fn` with no arguments. ' +
+          '`collection.documents()` has no direct equivalent; `siblings()` is the other documents ' +
+          'in this collection, as validated.'
       })
     }
 
@@ -246,6 +322,233 @@ function readsMeta(file: ts.SourceFile, node: ts.Expression): boolean {
   return false
 }
 
+const CONTEXT_CHANGES: Record<string, string> = {
+  documents: '`documents()` is awaited',
+  cache: "`cache()`'s function is handed its input itself"
+}
+
+/**
+ * `<doc>._meta`, for the names the transform's document goes by: its first
+ * parameter, or the rest of it when that parameter is destructured
+ * (`({ content, ...doc }) => doc._meta`). Undefined when it has neither.
+ */
+function ownMeta(node: ts.Expression): RegExp | undefined {
+  const first = functionLike(node)?.parameters[0]
+  if (!first) return undefined
+  const names: string[] = []
+  if (ts.isIdentifier(first.name)) names.push(first.name.text)
+  else if (ts.isObjectBindingPattern(first.name)) {
+    const rest = first.name.elements.find(element => element.dotDotDotToken)
+    if (rest && ts.isIdentifier(rest.name)) names.push(rest.name.text)
+  }
+  if (names.length === 0) return undefined
+  return new RegExp(`(?<![\\w$.])(?:${names.map(n => n.replace(/\$/g, '\\$')).join('|')})\\._meta\\b`, 'g')
+}
+
+/** A transform's source, rewritten, back as a node to read. */
+function reparse(source: string): ts.Expression {
+  const statement = parse(`(${source})`).statements[0]
+  let node = (statement as ts.ExpressionStatement).expression
+  while (ts.isParenthesizedExpression(node)) node = node.expression
+  return node
+}
+
+interface Adapted {
+  /** The transform as a function expression, with the rewrites applied. */
+  source: string
+  /** Which rewrites were made: 'meta', 'documents' or 'cache'. */
+  changes: string[]
+  /** Calls that could not be rewritten, as report messages. */
+  manual: string[]
+}
+
+/**
+ * A content-collections transform, rewritten where contentmap's context
+ * means something different by the same call.
+ *
+ * Three of them, each of which broke at runtime rather than at load:
+ *
+ * - `({ _meta, ...doc }) => …` takes `_meta` off the document. contentmap's
+ *   document is the schema's output, so it was undefined. It is taken from
+ *   the context instead, as `{ meta: _meta }`.
+ * - `context.documents(x)` is synchronous there and a promise here, so
+ *   `.find()` on it was not a function. Each call is awaited, and the
+ *   transform made async when it was not.
+ * - `context.cache(input, fn)` hands `input` to `fn` there; here `fn` is
+ *   called with nothing. The input is handed over in the code itself.
+ *
+ * The edits are made on the original text, at offsets the AST reported, so
+ * nothing is guessed from the shape of the source.
+ */
+function adaptContext(node: ts.Expression): Adapted {
+  const original = text(node)
+  const fn = functionLike(node)
+  const unchanged: Adapted = { source: original, changes: [], manual: [] }
+  if (!fn?.body) return unchanged
+
+  const base = node.getStart()
+  const start = (n: ts.Node): number => n.getStart() - base
+  const end = (n: ts.Node): number => n.getEnd() - base
+  const edits: Array<{ start: number; end: number; text: string }> = []
+  const changes = new Set<string>()
+  const manual: string[] = []
+  let needsAsync = false
+
+  const [first, second] = fn.parameters
+  const context = second && ts.isIdentifier(second.name) ? second.name.text : undefined
+  // `(doc, { documents, cache: memo })`: the names its members go by.
+  const bound = new Map<string, string>()
+  if (second && ts.isObjectBindingPattern(second.name)) {
+    for (const element of second.name.elements) {
+      if (ts.isIdentifier(element.name)) bound.set(element.name.text, (element.propertyName ?? element.name).getText())
+    }
+  }
+  const memberOf = (call: ts.CallExpression): string | undefined => {
+    const callee = call.expression
+    if (ts.isIdentifier(callee)) return bound.get(callee.text)
+    if (context !== undefined && ts.isPropertyAccessExpression(callee)) {
+      if (ts.isIdentifier(callee.expression) && callee.expression.text === context) return callee.name.text
+    }
+    return undefined
+  }
+
+  // `_meta` destructured off the document.
+  if (first && ts.isObjectBindingPattern(first.name)) {
+    const elements = first.name.elements
+    const index = elements.findIndex(
+      element => !element.dotDotDotToken && !element.initializer && (element.propertyName ?? element.name).getText() === '_meta'
+    )
+    const element = elements[index]
+    if (element) {
+      const local = element.name
+      const binding = ts.isIdentifier(local) && local.text === 'meta' ? 'meta' : `meta: ${local.getText()}`
+      let placed = true
+      if (!second) {
+        edits.push({ start: end(first), end: end(first), text: `, { ${binding} }` })
+      } else if (ts.isObjectBindingPattern(second.name)) {
+        const head = second.name.elements[0]
+        // At the front: a rest element has to stay last.
+        edits.push(
+          head
+            ? { start: start(head), end: start(head), text: `${binding}, ` }
+            : { start: start(second.name), end: end(second.name), text: `{ ${binding} }` }
+        )
+      } else if (context !== undefined && ts.isIdentifier(local)) {
+        for (const reference of referencesTo(fn.body, local.text)) {
+          const shorthand = ts.isShorthandPropertyAssignment(reference.parent)
+          edits.push({
+            start: start(reference),
+            end: end(reference),
+            text: shorthand ? `${local.text}: ${context}.meta` : `${context}.meta`
+          })
+        }
+      } else {
+        placed = false
+      }
+      if (placed) {
+        const next = elements[index + 1]
+        const previous = elements[index - 1]
+        if (next) edits.push({ start: start(element), end: start(next), text: '' })
+        else if (previous) edits.push({ start: end(previous), end: end(element), text: '' })
+        else edits.push({ start: start(first.name), end: end(first.name), text: '{}' })
+        changes.add('meta')
+      } else {
+        manual.push('`_meta` is destructured from the document, which contentmap does not put it on')
+      }
+    }
+  }
+
+  const visit = (child: ts.Node): void => {
+    if (ts.isCallExpression(child)) {
+      const member = memberOf(child)
+      if (member === 'documents' && !isAwaited(child)) {
+        const enclosing = enclosingFunction(child, fn)
+        if (enclosing === fn || isAsync(enclosing)) {
+          edits.push({ start: start(child), end: end(child), text: `(await ${text(child)})` })
+          if (enclosing === fn) needsAsync = true
+          changes.add('documents')
+        } else {
+          manual.push(`\`${short(child)}\` is inside a function that is not async, and returns a promise in contentmap`)
+        }
+        // The arguments are a collection; nothing inside needs rewriting.
+        return
+      }
+      if (member === 'cache') {
+        const [input, compute] = child.arguments
+        if (input && compute) {
+          const literal = functionLike(compute)
+          if (!literal) {
+            const callee = ts.isIdentifier(compute) || ts.isPropertyAccessExpression(compute) ? text(compute) : `(${text(compute)})`
+            edits.push({ start: start(compute), end: end(compute), text: `() => ${callee}(${text(input)})` })
+            changes.add('cache')
+            visit(input)
+            return
+          }
+          // Called with the input, inside a function that takes none. A
+          // default parameter, `(content = content) =>`, read the parameter
+          // itself whenever it had the input's name, which is the usual way
+          // to write it: "Cannot access 'content' before initialization".
+          // Two insertions around the function, so the calls inside it are
+          // still rewritten where they are.
+          if (literal.parameters.length > 0) {
+            edits.push({ start: start(compute), end: start(compute), text: '() => (' })
+            edits.push({ start: end(compute), end: end(compute), text: `)(${text(input)})` })
+            changes.add('cache')
+          }
+        }
+      }
+    }
+    ts.forEachChild(child, visit)
+  }
+  visit(fn.body)
+
+  if (edits.length === 0) return { ...unchanged, manual }
+  let source = original
+  for (const edit of edits.sort((a, b) => b.start - a.start)) {
+    source = source.slice(0, edit.start) + edit.text + source.slice(edit.end)
+  }
+  source = methodAsFunction(node, source)
+  if (needsAsync && !isAsync(fn)) source = `async ${source}`
+  return { source, changes: [...changes], manual }
+}
+
+/** Uses of `name` as a value: not a property name, a key, or a declaration of its own. */
+function referencesTo(node: ts.Node, name: string): ts.Identifier[] {
+  const found: ts.Identifier[] = []
+  const visit = (child: ts.Node): void => {
+    if (ts.isIdentifier(child) && child.text === name) {
+      const parent = child.parent
+      const isName =
+        (ts.isPropertyAccessExpression(parent) && parent.name === child) ||
+        (ts.isPropertyAssignment(parent) && parent.name === child) ||
+        (ts.isBindingElement(parent) && (parent.name === child || parent.propertyName === child)) ||
+        (ts.isVariableDeclaration(parent) && parent.name === child) ||
+        (ts.isParameter(parent) && parent.name === child)
+      if (!isName) found.push(child)
+    }
+    ts.forEachChild(child, visit)
+  }
+  visit(node)
+  return found
+}
+
+function isAwaited(node: ts.Node): boolean {
+  let parent = node.parent
+  while (ts.isParenthesizedExpression(parent)) parent = parent.parent
+  return ts.isAwaitExpression(parent)
+}
+
+function isAsync(node: ts.Node): boolean {
+  return ts.canHaveModifiers(node) && (ts.getModifiers(node)?.some(m => m.kind === ts.SyntaxKind.AsyncKeyword) ?? false)
+}
+
+/** The innermost function `node` is written in, stopping at `outer`. */
+function enclosingFunction(node: ts.Node, outer: ts.Node): ts.Node {
+  let current = node.parent
+  while (current !== outer && !ts.isFunctionLike(current)) current = current.parent
+  return current
+}
+
 interface ContextUse {
   /** What `<doc>._meta` becomes. */
   expression: string
@@ -342,6 +645,91 @@ function contextFor(node: ts.Expression): ContextUse {
       return `${isAsync ? 'async ' : ''}(${name}, ctx) ${source.slice(head.length)}`
     }
   }
+}
+
+/**
+ * The schema a function-form `schema` describes: `(z) => ({ … })` becomes
+ * `z.object({ … })`.
+ *
+ * The shape is lifted out when there is one to lift — an arrow returning an
+ * object literal — with the parameter renamed to `z` if it was called
+ * something else. Anything else, a block body or a named function, is called
+ * as written with zod, which is exactly what content-collections did with it.
+ */
+function functionSchema(
+  node: ts.Expression,
+  implicitContent: boolean
+): { code: string; addedContent: boolean } | undefined {
+  const fn = functionLike(node)
+  if (!fn) return undefined
+  const first = fn.parameters[0]
+  const param = first && ts.isIdentifier(first.name) ? first.name.text : undefined
+  if (ts.isArrowFunction(fn) && !ts.isBlock(fn.body) && param !== undefined) {
+    let body: ts.Expression = fn.body
+    while (ts.isParenthesizedExpression(body)) body = body.expression
+    if (ts.isObjectLiteralExpression(body)) {
+      const shape = renamed(body, param, 'z')
+      if (shape !== undefined) {
+        const add = implicitContent && !declaresContent(body)
+        return { code: `z.object(${add ? withContent(shape, body) : shape})`, addedContent: add }
+      }
+    }
+  }
+  const called = `(${methodAsFunction(node, text(node))})(z)`
+  // First, so a `content` the function returns still wins.
+  return implicitContent
+    ? { code: `z.object({ content: z.string(), ...${called} })`, addedContent: true }
+    : { code: `z.object(${called})`, addedContent: false }
+}
+
+function declaresContent(shape: ts.ObjectLiteralExpression): boolean {
+  return shape.properties.some(
+    property =>
+      property.name !== undefined &&
+      (ts.isIdentifier(property.name) || ts.isStringLiteral(property.name)) &&
+      property.name.text === 'content'
+  )
+}
+
+/** `{ title: … }` as `{ content: z.string(), title: … }`, laid out as written. */
+function withContent(shape: string, body: ts.ObjectLiteralExpression): string {
+  if (body.properties.length === 0) return '{ content: z.string() }'
+  const indent = /^\{\n([ \t]*)/.exec(shape)?.[1]
+  if (indent !== undefined) return `{\n${indent}content: z.string(),${shape.slice(1)}`
+  return `{ content: z.string(), ${shape.slice(1).trimStart()}`
+}
+
+/**
+ * `node`'s source with every reference to `from` spelled `to`.
+ *
+ * Undefined when that is not a plain rename: the code already uses `to` for
+ * something, or `from` appears as a shorthand property, where renaming the
+ * reference would rename the key with it.
+ */
+function renamed(node: ts.Node, from: string, to: string): string | undefined {
+  if (from === to) return text(node)
+  const spots: ts.Identifier[] = []
+  let clash = false
+  const visit = (child: ts.Node): void => {
+    if (ts.isIdentifier(child)) {
+      const parent = child.parent
+      const isKey =
+        (ts.isPropertyAccessExpression(parent) && parent.name === child) ||
+        (ts.isPropertyAssignment(parent) && parent.name === child)
+      if (ts.isShorthandPropertyAssignment(parent) && child.text === from) clash = true
+      else if (!isKey && child.text === from) spots.push(child)
+      else if (!isKey && child.text === to) clash = true
+    }
+    ts.forEachChild(child, visit)
+  }
+  visit(node)
+  if (clash) return undefined
+  const start = node.getStart()
+  let code = text(node)
+  for (const spot of spots.reverse()) {
+    code = code.slice(0, spot.getStart() - start) + to + code.slice(spot.getEnd() - start)
+  }
+  return code
 }
 
 /** `defineSingleton(...)` means one document, which contentmap spells `single`. */

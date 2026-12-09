@@ -1,6 +1,6 @@
 import { parseArgs } from 'node:util'
-import { access, readFile, writeFile } from 'node:fs/promises'
-import { join, relative } from 'node:path'
+import { access, mkdir, readFile, writeFile } from 'node:fs/promises'
+import { dirname, join, relative, resolve, sep } from 'node:path'
 import { detect } from './detect.ts'
 import { renderNotes } from './emit.ts'
 import { migrate } from './index.ts'
@@ -64,13 +64,14 @@ export async function run(argv: readonly string[] = process.argv.slice(2)): Prom
     return 1
   }
 
-  const outPath = join(root, values.out ?? 'contentmap.config.ts')
-  const reportPath = join(root, values.report ?? 'CONTENTMAP-MIGRATION.md')
+  // `resolve`, not `join`: an absolute --out is a path, not a name under root.
+  const outPath = resolve(root, values.out ?? 'contentmap.config.ts')
+  const reportPath = resolve(root, values.report ?? 'CONTENTMAP-MIGRATION.md')
 
   // Where the config lands decides how carried relative imports are spelled.
   const result = migrate(found.source, found.tool, found.path, { outFile: outPath })
   process.stdout.write(
-    `Found a ${found.tool} config at ${relative(root, found.path)}\n` +
+    `Found a ${found.name} config at ${relative(root, found.path)}\n` +
       `Translated ${result.collections.length} collection(s): ${result.collections.join(', ')}\n\n`
   )
 
@@ -82,6 +83,23 @@ export async function run(argv: readonly string[] = process.argv.slice(2)): Prom
     return 0
   }
 
+  // The report says the original was not modified, and nothing else stops
+  // `--report velite.config.ts`, or `-o` onto it with --force, replacing it.
+  const original = resolve(found.path)
+  for (const [flag, path] of [
+    ['--out', outPath],
+    ['--report', reportPath]
+  ] as const) {
+    if (path === original) {
+      process.stderr.write(`${flag} ${path} is the original config. Write somewhere else.\n`)
+      return 1
+    }
+  }
+  if (outPath === reportPath) {
+    process.stderr.write(`--out and --report are both ${outPath}. Give them different paths.\n`)
+    return 1
+  }
+
   if (values.force !== true && (await exists(outPath))) {
     process.stderr.write(
       `${outPath} already exists. Pass --force to replace it, or --dry-run to see the result.\n`
@@ -89,10 +107,13 @@ export async function run(argv: readonly string[] = process.argv.slice(2)): Prom
     return 1
   }
 
+  // `-o config/contentmap.config.ts` before config/ exists failed with ENOENT.
+  await mkdir(dirname(outPath), { recursive: true })
+  await mkdir(dirname(reportPath), { recursive: true })
   await writeFile(outPath, result.config, 'utf8')
   await writeFile(
     reportPath,
-    `# Migrating from ${found.tool}\n\n` +
+    `# Migrating from ${found.name}\n\n` +
       `Generated from \`${relative(root, found.path)}\`. ` +
       'Your original config was not modified.\n\n' +
       report,
@@ -117,7 +138,12 @@ export async function run(argv: readonly string[] = process.argv.slice(2)): Prom
   if (project.remove.length > 0) {
     process.stdout.write(`  Remove:  npm rm ${project.remove.join(' ')}\n`)
   }
-  process.stdout.write('  Then:    npx contentmap build\n')
+  // contentmap looks for its config beside where it runs, by its usual name.
+  // Forward slashes: every Windows shell passes them through to Node, where
+  // Git Bash reads `config\contentmap.config.ts` as `configcontentmap.config.ts`.
+  const elsewhere = outPath !== resolve(root, 'contentmap.config.ts')
+  const command = relative(root, outPath).split(sep).join('/')
+  process.stdout.write(`  Then:    npx contentmap build${elsewhere ? ` --config ${command}` : ''}\n`)
   // The original config is deliberately left alone, and a project that
   // type-checks its own files — `next build` does — fails on it until it goes.
   process.stdout.write(
