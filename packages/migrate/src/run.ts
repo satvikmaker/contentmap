@@ -1,6 +1,6 @@
 import { parseArgs } from 'node:util'
-import { access, readFile, writeFile } from 'node:fs/promises'
-import { join, relative, resolve } from 'node:path'
+import { access, mkdir, readFile, writeFile } from 'node:fs/promises'
+import { dirname, join, relative, resolve } from 'node:path'
 import { detect } from './detect.ts'
 import { renderNotes } from './emit.ts'
 import { migrate } from './index.ts'
@@ -107,6 +107,9 @@ export async function run(argv: readonly string[] = process.argv.slice(2)): Prom
     return 1
   }
 
+  // `-o config/contentmap.config.ts` before config/ exists failed with ENOENT.
+  await mkdir(dirname(outPath), { recursive: true })
+  await mkdir(dirname(reportPath), { recursive: true })
   await writeFile(outPath, result.config, 'utf8')
   await writeFile(
     reportPath,
