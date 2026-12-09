@@ -5,13 +5,15 @@ import type {
   AfterBuildHook,
   BuilderOptions,
   CollectionDefinition,
+  EmitFormat,
   ResolvedConfig,
   ResolvedOutput,
+  Severity,
   UserConfig,
   ResolvedCollection
 } from '../types.ts'
 import { DEFAULT_ASSET_EXTENSIONS } from '../assets/index.ts'
-import { isIdentifier, isWithin } from '../utils/paths.ts'
+import { isIdentifier, isWithin, suggest } from '../utils/paths.ts'
 import { loadModule } from './load.ts'
 
 export class ConfigError extends Error {
@@ -93,8 +95,16 @@ export async function resolveConfig(options: BuilderOptions = {}): Promise<Resol
     assets: resolve(base, out.assets ?? 'public/_content'),
     assetsBase: out.assetsBase ?? '/_content/',
     assetsName: out.assetsName ?? '[name]-[hash:8].[ext]',
-    format: options.format ?? out.format ?? 'modules',
-    types: out.types ?? 'trampoline',
+    format: oneOf(
+      options.format === undefined ? 'output.format' : 'format',
+      options.format ?? out.format ?? 'modules',
+      FORMATS,
+      configPath
+    ),
+    types:
+      out.types === false
+        ? false
+        : oneOf('output.types', out.types ?? 'trampoline', TYPES, configPath),
     clean: options.clean ?? out.clean ?? false
   }
 
@@ -143,10 +153,51 @@ export async function resolveConfig(options: BuilderOptions = {}): Promise<Resol
     ),
     concurrency,
     readConcurrency,
-    onValidationError: options.onValidationError ?? user.onValidationError ?? 'fail',
-    onUnknownField: user.onUnknownField ?? 'warn',
+    onValidationError: oneOf(
+      options.onValidationError === undefined ? 'onValidationError' : 'onValidationError option',
+      options.onValidationError ?? user.onValidationError ?? 'fail',
+      SEVERITIES,
+      configPath
+    ),
+    onUnknownField: oneOf('onUnknownField', user.onUnknownField ?? 'warn', SEVERITIES, configPath),
     afterBuild: afterBuildHooks(user.afterBuild, configPath)
   }
+}
+
+export const SEVERITIES: readonly Severity[] = ['fail', 'warn', 'skip', 'ignore']
+export const FORMATS: readonly EmitFormat[] = ['modules', 'bundle', 'both']
+const TYPES = ['trampoline', 'explicit'] as const
+
+/**
+ * Why `value` is not one of `allowed`, or undefined when it is.
+ *
+ * Shared with the CLI so a flag and a config key are refused in the same
+ * words. Unchecked, a typo fell through every comparison: a policy of `wran`
+ * matched neither `fail` nor `warn` and behaved like `skip`, dropping every
+ * invalid document without a word.
+ */
+export function notOneOf(
+  label: string,
+  value: unknown,
+  allowed: readonly string[]
+): { message: string; hint: string } | undefined {
+  if (typeof value === 'string' && allowed.includes(value)) return undefined
+  const guess = typeof value === 'string' ? suggest(value, allowed) : undefined
+  return {
+    message: `${label} must be one of ${allowed.map(a => `"${a}"`).join(', ')}, got ${JSON.stringify(value) ?? String(value)}`,
+    hint: guess ? `Did you mean "${guess}"?` : `Use one of: ${allowed.join(', ')}.`
+  }
+}
+
+function oneOf<T extends string>(
+  label: string,
+  value: unknown,
+  allowed: readonly T[],
+  configPath?: string
+): T {
+  const problem = notOneOf(label, value, allowed)
+  if (problem) throw new ConfigError(problem.message, problem.hint, configPath)
+  return value as T
 }
 
 /**
@@ -301,6 +352,8 @@ function validateCollections(
         'Pass a zod, valibot, arktype or effect schema — anything implementing Standard Schema.'
       )
     }
+
+    if (def.format !== undefined) oneOf(`Collection "${name}" format`, def.format, FORMATS)
 
     const typeName = def.typeName ?? pascalSingular(name)
     const clash = typeNames.get(typeName)
