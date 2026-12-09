@@ -13,9 +13,12 @@ export class DiagnosticBag {
   add(diagnostic: Diagnostic): void {
     // Only collapse genuinely identical diagnostics. Position is part of
     // identity: the same message at two different lines of one file is two
-    // problems, not a repeat.
+    // problems, not a repeat. So is the collection: one file read by two
+    // collections is checked against two schemas, and fixing it for one does
+    // not fix it for the other.
     const key = [
       diagnostic.code,
+      diagnostic.collection ?? '',
       diagnostic.file ?? '',
       diagnostic.documentId ?? '',
       diagnostic.field ?? '',

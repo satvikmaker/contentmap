@@ -295,6 +295,30 @@ const posts = defineCollection({
     expect(after).not.toBe(before)
     expect(await readFile(join(fixture.dir, '.contentmap/posts/a.js'), 'utf8')).toContain('n: 99')
   })
+
+  fixtureTest('a corrupt cache file warns and is rebuilt', async ({ fixture }) => {
+    // A build killed mid-write left half a JSON file, which was read as an
+    // empty cache with no word to anyone: every value was silently recomputed.
+    await fixture.write(
+      'contentmap.config.ts',
+      `${head}${CACHED}\nexport default defineConfig({ collections: { posts } })`
+    )
+    await fixture.write('content/posts/a.md', '---\ntitle: A\n---\nx')
+    await createBuilder({ root: fixture.dir }).build()
+    const file = join(fixture.dir, '.contentmap/.cache/transforms/posts.json')
+    await writeFile(file, '{"a":{"k":')
+
+    const builder = createBuilder({ root: fixture.dir })
+    const warnings: string[] = []
+    builder.on(e => {
+      if (e.type === 'log' && e.level === 'warn') warnings.push(e.message)
+    })
+    const result = await builder.build()
+
+    expect(result.errors).toBe(0)
+    expect(warnings.some(w => w.includes('posts.json'))).toBe(true)
+    expect(JSON.parse(await readFile(file, 'utf8'))).toHaveProperty('a')
+  })
 })
 
 describe('cache codec', () => {
@@ -330,6 +354,15 @@ describe('cache codec', () => {
     expect(out['$']).toBe('not-a-tag')
     expect(out['v']).toBe(1)
   })
+
+  it('keeps a key named __proto__ as a field', () => {
+    // Copied by assignment, `__proto__` set the copy's prototype: a cached
+    // value or a remote snapshot holding that key lost it on the next build.
+    const value = JSON.parse('{ "a": 1, "__proto__": { "polluted": true } }') as object
+    const out = decode(JSON.parse(JSON.stringify(encode(value)))) as Record<string, unknown>
+    expect(Object.getPrototypeOf(out)).toBe(Object.prototype)
+    expect(Object.getOwnPropertyDescriptor(out, '__proto__')?.value).toEqual({ polluted: true })
+  })
 })
 
 describe('sibling access', () => {
@@ -361,6 +394,106 @@ const posts = defineCollection({
     expect(a.match(/"A"/g)).toHaveLength(1)
   })
 
+  fixtureTest('embeds siblings without the build-internal digest', async ({ fixture }) => {
+    // A transform that embedded `ctx.siblings()` wrote each sibling's
+    // `_meta.digest` into the generated module, which every other path strips.
+    await fixture.write(
+      'contentmap.config.ts',
+      `${head}
+const posts = defineCollection({
+  name: 'posts', directory: 'content/posts', include: '**/*.md',
+  schema: z.object({ title: z.string() }),
+  transform: async (doc, ctx) => ({ title: doc.title, related: await ctx.siblings() })
+})
+export default defineConfig({ collections: { posts } })`
+    )
+    await fixture.write('content/posts/a.md', '---\ntitle: A\n---\nx')
+    await fixture.write('content/posts/b.md', '---\ntitle: B\n---\nx')
+
+    const result = await createBuilder({ root: fixture.dir }).build()
+    expect(result.errors).toBe(0)
+    const a = await readFile(join(fixture.dir, '.contentmap/posts/a.js'), 'utf8')
+    expect(a).toContain('"b.md"')
+    expect(a).not.toMatch(/\bdigest\b/)
+  })
+
+  fixtureTest('still rebuilds when a sibling changes only in its body', async ({ fixture }) => {
+    // The dependency digest of siblings() no longer includes `_meta.digest`
+    // (the file's hash), so it must still see a body edit the schema keeps.
+    await fixture.write(
+      'contentmap.config.ts',
+      `${head}
+const posts = defineCollection({
+  name: 'posts', directory: 'content/posts', include: '**/*.md',
+  schema: z.object({ title: z.string(), content: z.string() }),
+  transform: async (doc, ctx) => ({ title: doc.title, bodies: (await ctx.siblings()).map(s => s.content) })
+})
+export default defineConfig({ collections: { posts } })`
+    )
+    await fixture.write('content/posts/a.md', '---\ntitle: A\n---\nx')
+    await fixture.write('content/posts/b.md', '---\ntitle: B\n---\nfirst body')
+    const builder = createBuilder({ root: fixture.dir })
+    await builder.build()
+    expect(await readFile(join(fixture.dir, '.contentmap/posts/a.js'), 'utf8')).toContain(
+      'first body'
+    )
+
+    await new Promise(r => setTimeout(r, 10))
+    await fixture.write('content/posts/b.md', '---\ntitle: B\n---\nsecond body')
+    await builder.build()
+    expect(await readFile(join(fixture.dir, '.contentmap/posts/a.js'), 'utf8')).toContain(
+      'second body'
+    )
+  })
+
+  fixtureTest('reads the collection once per build, not once per document', async ({ fixture }) => {
+    // Every siblings() call stringified and hashed the whole collection for
+    // its dependency digest, and every reuse check did it again: quadratic,
+    // so 4,000 documents took 30 s to build. The probe counts how often the
+    // build reads a sibling's fields in full.
+    const n = 150
+    await fixture.write(
+      'contentmap.config.ts',
+      `import { defineConfig, defineCollection } from ${JSON.stringify(SRC)}
+const g = globalThis as { __siblingReads?: number }
+const schema = {
+  '~standard': {
+    version: 1, vendor: 'test',
+    validate: (value: Record<string, unknown>) => ({
+      value: { ...value, probe: { get read() { g.__siblingReads = (g.__siblingReads ?? 0) + 1; return 1 } } }
+    })
+  }
+}
+const posts = defineCollection({
+  name: 'posts', directory: 'content/posts', include: '*.md', schema,
+  transform: async (doc, ctx) => ({ title: doc.title, count: (await ctx.siblings()).length })
+})
+export default defineConfig({ collections: { posts } })
+`
+    )
+    for (let i = 0; i < n; i++) {
+      await fixture.write(`content/posts/p${i}.md`, `---\ntitle: P${i}\n---\nx`)
+    }
+    const g = globalThis as { __siblingReads?: number }
+    try {
+      g.__siblingReads = 0
+      const builder = createBuilder({ root: fixture.dir })
+      const first = await builder.build()
+      expect(first.errors).toBe(0)
+      expect(await readFile(join(fixture.dir, '.contentmap/posts/p0.js'), 'utf8')).toContain(
+        `count: ${n - 1}`
+      )
+      expect(g.__siblingReads).toBeLessThan(5 * n)
+
+      // A build that reuses everything checks the digest once, too.
+      g.__siblingReads = 0
+      await builder.build()
+      expect(g.__siblingReads).toBeLessThan(5 * n)
+    } finally {
+      delete g.__siblingReads
+    }
+  })
+
   fixtureTest('rebuilds siblings when a document is added', async ({ fixture }) => {
     await fixture.write(
       'contentmap.config.ts',
@@ -377,6 +510,61 @@ const posts = defineCollection({
     await fixture.write('content/posts/b.md', '---\ntitle: B\n---\nx')
     await builder.build()
     expect(await readFile(join(fixture.dir, '.contentmap/posts/a.js'), 'utf8')).toContain('"B"')
+  })
+
+  const PAGES = `
+const pages = defineCollection({
+  name: 'pages', directory: 'content/pages', include: '**/*.md',
+  schema: z.object({ title: z.string(), parent: z.string().optional() }),
+  transform: async (doc, ctx) => ({
+    ...doc,
+    parent: doc.parent ? await ctx.reference('pages', doc.parent) : undefined,
+    parentTitle: doc.parent ? (await ctx.resolve(pages, doc.parent)).title : undefined
+  })
+})
+export default defineConfig({ collections: { pages } })`
+
+  fixtureTest('reference() and resolve() reach their own collection', async ({ fixture }) => {
+    // A page naming its parent page asked to build its own collection, which
+    // was already in the stack: every such build aborted with a "cycle"
+    // between a collection and itself.
+    await fixture.write('contentmap.config.ts', `${head}${PAGES}`)
+    await fixture.write('content/pages/docs.md', '---\ntitle: Docs\n---\nx')
+    await fixture.write('content/pages/intro.md', '---\ntitle: Intro\nparent: docs\n---\nx')
+
+    const result = await createBuilder({ root: fixture.dir }).build()
+
+    expect(result.diagnostics).toEqual([])
+    const intro = await readFile(join(fixture.dir, '.contentmap/pages/intro.js'), 'utf8')
+    expect(intro).toContain('parent: "docs"')
+    expect(intro).toContain('parentTitle: "Docs"')
+  })
+
+  fixtureTest('a missing page of its own collection is still an error', async ({ fixture }) => {
+    await fixture.write('contentmap.config.ts', `${head}${PAGES}`)
+    await fixture.write('content/pages/docs.md', '---\ntitle: Docs\n---\nx')
+    await fixture.write('content/pages/intro.md', '---\ntitle: Intro\nparent: dosc\n---\nx')
+
+    const result = await createBuilder({ root: fixture.dir }).build()
+
+    const d = result.diagnostics.find(x => x.code === 'CM_TRANSFORM')
+    expect(d?.file).toBe('intro.md')
+    expect(d?.hint).toBe('Did you mean "docs"?')
+  })
+
+  fixtureTest('editing the page it embeds rebuilds it', async ({ fixture }) => {
+    await fixture.write('contentmap.config.ts', `${head}${PAGES}`)
+    await fixture.write('content/pages/docs.md', '---\ntitle: Docs\n---\nx')
+    await fixture.write('content/pages/intro.md', '---\ntitle: Intro\nparent: docs\n---\nx')
+    const builder = createBuilder({ root: fixture.dir })
+    await builder.build()
+
+    await new Promise(r => setTimeout(r, 10))
+    await writeFile(join(fixture.dir, 'content/pages/docs.md'), '---\ntitle: Handbook\n---\nx')
+    await builder.build()
+
+    const intro = await readFile(join(fixture.dir, '.contentmap/pages/intro.js'), 'utf8')
+    expect(intro).toContain('parentTitle: "Handbook"')
   })
 
   fixtureTest('asking for its own collection points at siblings()', async ({ fixture }) => {

@@ -6,7 +6,12 @@ export {
   joinUrl,
   splitUrl
 } from './naming.ts'
-export { AssetStore, type AssetEntry, type RegisteredAsset } from './store.ts'
+export {
+  AssetNameCollisionError,
+  AssetStore,
+  type AssetEntry,
+  type RegisteredAsset
+} from './store.ts'
 export {
   rewriteHtml,
   type ResolvedAsset,

@@ -21,7 +21,21 @@ const TITLES: Record<string, string> = {
   CM_NO_MATCH: 'No matching files',
   CM_SERIALIZE: 'Not serializable',
   CM_TRANSFORM: 'Transform',
-  CM_SKIPPED: 'Skipped'
+  CM_SKIPPED: 'Skipped',
+  CM_LOADER: 'Loader',
+  CM_MODULE_COLLISION: 'Module name collision',
+  CM_AFTER_BUILD: 'afterBuild hook',
+  CM_SECRET_PATTERN: 'Looks like a credential'
+}
+
+/**
+ * Where a diagnostic belongs: its file, else its document, else its
+ * collection. A loader or a "no files matched" warning has no file but does
+ * have a collection, and "(unknown)" told the reader nothing.
+ */
+function placeOf(d: Diagnostic): string {
+  if (d.file ?? d.documentId) return (d.file ?? d.documentId)!
+  return d.collection === undefined ? '(build)' : `collection "${d.collection}"`
 }
 
 const TICK_ERROR = '\u2716'
@@ -87,7 +101,7 @@ export function renderDiagnostics(bag: DiagnosticBag, options: RenderOptions): s
     const suffix = worst === 'error' ? '' : worst === 'warning' ? ', warn' : ', info'
     lines.push('  ' + bold(label) + ' ' + dim('(' + group.length + suffix + ')'))
 
-    const files = [...groupBy(group, d => d.file ?? d.documentId ?? '(unknown)')]
+    const files = [...groupBy(group, placeOf)]
     const shown = files.slice(0, limit)
 
     shown.forEach(([file, ds], i) => {
