@@ -386,6 +386,47 @@ export default defineConfig({ collections: { items } })
     )
   })
 
+  fixtureTest('reads the environment once per collection, not once per record', async ({ fixture }) => {
+    // Each record was screened by its own screenForSecrets() call, and each
+    // call enumerated process.env twice, which crosses into C++ per variable:
+    // 10,000 records spent about 1.5 s there, against 40 ms for the walk.
+    await fixture.write(
+      'contentmap.config.ts',
+      `import { defineConfig, defineCollection } from ${JSON.stringify(SRC)}
+const schema = { '~standard': { version: 1, vendor: 'test', validate: (value) => ({ value }) } }
+const items = defineCollection({
+  name: 'items', schema,
+  loader: {
+    name: 'many',
+    load: async () => ({
+      fromCache: false,
+      records: Array.from({ length: 1000 }, (_, i) => ({ id: 'r' + i, digest: 'd' + i, data: { text: 'row ' + i } }))
+    })
+  }
+})
+export default defineConfig({ collections: { items } })
+`
+    )
+    const original = process.env
+    let enumerations = 0
+    process.env = new Proxy(
+      { ...original },
+      {
+        ownKeys: target => {
+          enumerations++
+          return Reflect.ownKeys(target)
+        }
+      }
+    )
+    try {
+      const result = await createBuilder({ root: fixture.dir }).build()
+      expect(result.documents).toBe(1000)
+    } finally {
+      process.env = original
+    }
+    expect(enumerations).toBeLessThan(100)
+  })
+
   describe('a value that only looks like a credential', () => {
     const DOCS = JSON.stringify({
       items: [

@@ -36,7 +36,7 @@ import { TransformCache } from './cache/index.ts'
 import { RemoteStore } from './loaders/meta.ts'
 import type { StandardSchemaV1 } from '@standard-schema/spec'
 import type { LoadedRecord, LoaderContext } from './loaders/types.ts'
-import { redactSecrets, screenForSecrets } from './security/secrets.ts'
+import { redactSecrets, screener } from './security/secrets.ts'
 import { isWithin, suggest, toPosix } from './utils/paths.ts'
 import {
   coveredByCollections,
@@ -1122,22 +1122,25 @@ export class Builder {
     const policy = config.onSecretPattern
     const known = sent.length === 0 ? '' : cacheKeyOf([...sent].sort())
     const seen = new Set<object>()
+    // The shapes in the record being screened, collected by onPattern.
+    const hits: { path: string; reason: string }[] = []
+    const screen = screener({
+      known: sent,
+      ...(policy === 'fail' ? {} : { onPattern: (path, reason) => void hits.push({ path, reason }) })
+    })
     for (const record of records) {
       if (record === null || typeof record !== 'object') continue
       seen.add(record)
       const id = String((record as { id?: unknown }).id)
       const memo = `${known}\0${String(record.digest)}`
       if (this.#cleanRecords.get(record) === memo) continue
-      let hit: { path: string; reason: string } | undefined
-      screenForSecrets(record, `collection "${collection.name}", record "${id}"`, {
-        known: sent,
-        ...(policy === 'fail' ? {} : { onPattern: (path, reason) => (hit ??= { path, reason }) })
-      })
-      if (hit === undefined) {
+      hits.length = 0
+      screen(record, `collection "${collection.name}", record "${id}"`)
+      const hit = hits[0]
+      if (hit === undefined || policy === 'ignore') {
         this.#cleanRecords.set(record, memo)
         continue
       }
-      if (policy === 'ignore') continue
       const field = hit.path.replace(/^\$\.(?:data\.)?/, '')
       diagnostics.add({
         code: 'CM_SECRET_PATTERN',
@@ -1159,10 +1162,10 @@ export class Builder {
       meta: pending.meta,
       records: pending.records.filter(r => !seen.has(r))
     }
-    screenForSecrets(extra, `remote cache for collection "${collection.name}"`, {
+    screener({
       known: sent,
       ...(policy === 'fail' ? {} : { onPattern: () => undefined })
-    })
+    })(extra, `remote cache for collection "${collection.name}"`)
     this.#remote.screened(collection.name)
   }
 
