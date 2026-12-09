@@ -90,7 +90,7 @@ All three hooks take these.
 | `id` | no | `(document, collection) => string`. A document's identity. Default `` `${collection}/${document._meta.id}` ``. |
 | `filter` | no | `(document, collection) => boolean`. Index only the documents it keeps, such as published ones. |
 
-`id` and `filter` receive the whole document. Each row the engine sees is projected down to `fields` and `store` first, plus `id` and `collection`, and nothing else; that projection is what stops an index quietly becoming a copy of the corpus. A dotted field is stored under its dotted name, so `'_meta.path'` arrives as a key called `_meta.path`, not as a nested object.
+`id` and `filter` receive the whole document. Each row the engine sees is projected down to `fields` and `store` first, plus `id` and `collection`, and nothing else; that projection is what stops an index quietly becoming a copy of the corpus. The hook's own `id` and `collection` always win: a frontmatter field with either name, listed in `fields` or `store`, is overridden, with a warning that names it. A dotted field is stored under its dotted name, so `'_meta.path'` arrives as a key called `_meta.path`, not as a nested object.
 
 The output is written through `ctx.writeFile`, so it is skipped when the bytes have not changed, written atomically, refused if the path is outside the project, and never mistaken by the watcher for an edit that should start another build.
 
@@ -102,11 +102,14 @@ Extra option:
 
 | Option | What it is |
 | --- | --- |
-| `searchOptions` | Extra options for the MiniSearch constructor, despite the name. `fields`, `storeFields` and `idField` are set by the hook and override anything here. To set MiniSearch's default search behaviour, nest it: `searchOptions: { searchOptions: { prefix: true, fuzzy: 0.2 } }`. |
+| `searchOptions` | MiniSearch's own `searchOptions`: the defaults for every `search()` on the client, such as `prefix`, `fuzzy`, `boost` and `combineWith`. |
+| `options` | Any other MiniSearch constructor option, such as `autoSuggestOptions`, `tokenize` or `processTerm`. `fields`, `storeFields` and `idField` are set by the hook and override anything here. |
+
+Before 1.3.0, `searchOptions` was spread into the constructor, so `{ prefix: true }` there did nothing, and the workaround was to nest it as `searchOptions: { searchOptions: … }`. That nesting, and constructor-only keys such as `tokenize` or `processTerm` in `searchOptions`, still work as they did, with a warning to move them to `options`.
 
 The file holds `{ options, index }`, not the bare index, because `MiniSearch.loadJSON` must be given the same options the index was built with, and drift between the two fails quietly. Shipping them together is the only arrangement where a client cannot get it wrong. `collection` is always among the stored fields.
 
-Because the options travel as JSON, only JSON values survive the trip. A custom `tokenize` or `processTerm` function is dropped from the file, so the client would tokenise differently from the build. Keep to serialisable options.
+Because the options travel as JSON, only JSON values survive the trip. A `tokenize`, `processTerm` or `boostDocument` function builds the index but is dropped from the file, and the hook warns when it sees one. Pass the same function to `MiniSearch.loadJSON` on the client, or searches there tokenise differently from the index.
 
 ```ts title="Client"
 import MiniSearch from 'minisearch'
@@ -128,14 +131,11 @@ Extra option:
 
 | Option | What it is |
 | --- | --- |
-| `schema` | Orama types for your fields, such as `{ tags: 'string[]', rank: 'number' }`. Every field in `fields` and `store` that is not named here is declared `'string'`. |
+| `schema` | Orama types for your fields, such as `{ tags: 'enum[]' }`. A field not named here is typed from its values: `string`, `number`, `boolean`, or a list of one of those. |
 
-Orama needs a declared type for every field, and rejects a document whose value does not match. A `Date`, a number or an array left at the default `'string'` fails the hook with a message such as `Cannot insert document due schema validation failure on "date" property.` Declare arrays and numbers in `schema`. Orama has no date type, so store a date as a string or a number, converted in your transform:
+Orama has no date type, so a `Date` is stored as its ISO string, and a `null` is left out of the document. Before 1.3.0 every field was declared `'string'`, and a date, number, boolean or tag list failed the build with `Cannot insert document due schema validation failure`.
 
-```ts
-transform: doc => ({ ...doc, published: doc.date.toISOString() })
-// then: store: ['title', 'published'], schema: { tags: 'string[]' }
-```
+Orama keeps every document it indexes and returns one with every hit, so left alone it would ship everything in `fields`, body included, and a sort copy of every string besides. The hook gives it a documents store that keeps only `id`, `collection` and the `store` fields, and marks the rest unsortable. A field only in `fields` is searchable and goes no further. Before 1.3.0 the whole body was written into the index twice.
 
 ```ts title="Client"
 import { search } from '@orama/orama'
@@ -143,7 +143,7 @@ import { restore } from '@orama/plugin-data-persistence'
 
 const db = await restore('json', await fetch('/search.json').then(r => r.text()))
 const { hits } = await search(db, { term: 'estuary' })
-// hits[0].document is the inserted row: id, collection, and every field in `fields` and `store`
+// hits[0].document: id, collection, and the `store` fields
 ```
 
 ## `pagefind`
@@ -154,31 +154,28 @@ Extra options:
 
 | Option | Default | What it is |
 | --- | --- | --- |
-| `url` | see below | `(row, collection) => string`. The URL a hit points at. |
+| `url` | `` `/${_meta.path}` `` | `(document, collection) => string`. The URL a hit points at. |
 | `language` | `'en'` | ISO 639-1. Pagefind picks its stemmer from it. |
-| `filters` | none | Fields to expose as Pagefind filters (facets). Each value becomes an array of strings. |
+| `filters` | none | Fields to expose as Pagefind filters (facets). Each value becomes an array of strings. A filter field does not have to be in `fields` or `store`. |
 
 ```ts
 pagefind({
   collections: [docs],
   fields: ['title', 'content'],
-  store: ['title', '_meta.path', 'tags'],
+  store: ['title', 'tags'],
   filters: ['tags'],
-  url: row => `/docs/${row['_meta.path']}`,
+  url: doc => `/docs/${doc._meta.path}`,
   out: 'public/pagefind'
 })
 ```
 
 The `fields` are joined, in the order you list them, into the one text Pagefind indexes. `store` becomes Pagefind's metadata, which is strictly flat strings, so every value is coerced first: a `Date` to its ISO form, numbers and booleans to strings, arrays joined with commas. Unguarded, a `Date` makes Pagefind throw `invalid type: integer 3, expected a string`, a message that names neither the document nor the field.
 
-<Aside type="caution" title="url and filters see the projected row in 1.2.1">
-`url` and `filters` read the row after projection, not the whole document. Two consequences:
-
-- A **filter** field must also be in `store` or `fields`. `filters: ['tags']` with `tags` in neither produces no filter at all, silently.
-- **`url`** receives only the projected fields, keyed by their dotted names. `row._meta.path` is undefined there and the hook throws; add `'_meta.path'` to `store` and read `row['_meta.path']`, as above.
-
-Without `url`, a hit points at `` `/${_meta.path}` `` when `'_meta.path'` is in `store` or `fields`, and at `` `/${id}` `` (for example `/posts/estuary`) when it is not.
+<Aside type="caution" title="Index more than one collection? Pass url">
+`_meta.path` is unique within a collection, not across collections: `posts/hello.md` and `docs/hello.md` are both `/hello`. Pagefind keeps one page per URL, so the hook indexes the first and leaves out the rest, with a warning that names each one. Give each collection its own prefix in `url`.
 </Aside>
+
+`url` and `filters` receive the whole document. Before 1.3.0 they received the row projected to `fields` and `store`, so `doc._meta.path` threw and a filter field outside both wrote no filter; and without `url` a hit linked to `/<collection>/<id>`.
 
 The bundle is taken with Pagefind's `getFiles()` and written through `ctx.writeFile`, not with Pagefind's own `writeFiles()`, which would skip the byte-compare, the atomic write and the watcher exemption, so a dev build would see a directory of new files and rebuild on its own output. The Pagefind process is always closed afterwards, so watch mode does not leak one per rebuild.
 

@@ -276,7 +276,7 @@ Importing a collection into client code is fine when the index is small, or when
 
 ### The `bundle` format
 
-A collection with [`format: 'bundle'`](/contentmap/docs/guides/collections/#format) has no document modules. Its index holds every document whole, heavy fields included, and `load()` and `loadAll()` resolve from it without importing anything. The query API and its types are the same. What changes is that importing the collection imports everything in it, so keep `bundle` for small collections.
+A collection with [`format: 'bundle'`](/contentmap/docs/guides/collections/#format) has no document modules. Its index holds every document whole, heavy fields included, and `load()` and `loadAll()` resolve from it without importing anything. The query API is the same, and its rows are typed as whole documents, since that is what the index holds (from 1.3.0; before, they were typed as `modules` rows). What changes is that importing the collection imports everything in it, so keep `bundle` for small collections.
 
 ## Single collections
 

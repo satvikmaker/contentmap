@@ -49,8 +49,12 @@ This is the same thing every tool in this space emits. Contentlayer's `body.code
 The result is memoised per document. JSX, `import` statements and `export`ed values all survive compilation, with one thing to know about imports:
 
 <Aside type="caution" title="Imports inside MDX run when run() does">
-An `import` in an MDX file becomes a dynamic `import()` that executes at render time, not at build time. A relative path is resolved during the build against the document's location, to an absolute `file://` URL on the machine that built it, and that URL is written into the output. It works only where that path exists and the runtime can import the file: on the server, from the same checkout, for plain JavaScript. For components, pass them through the `components` prop instead; it works everywhere.
+An `import` from a package, `import { Chart } from 'my-charts'`, becomes a dynamic `import()` that runs when the page renders, so the package must be importable there. An import of a file next to the document, `import { Note } from './note.js'`, fails the build with the import's line: the compiled code would look for that file at render time, where the content directory usually is not. Pass the component in with `<Content components={{ Note }} />`, import it from a package, or set [`compat: 'mdx-bundler'`](#compat-mdx-bundler), which bundles imports at build time.
+
+Before 1.3.0 a relative import compiled to an absolute `file://` URL on the machine that built it, written into the output, and every document carried that machine's path as its base URL.
 </Aside>
+
+Images in an MDX body are not copied into the output yet: `![Cover](./cover.png)` keeps its relative URL, where the Markdown renderers copy and rewrite it. Use a URL your site serves, or put the image in frontmatter and resolve it with `ctx.image()` or `ctx.asset()` in the transform.
 
 ## Rendering it
 
@@ -67,7 +71,7 @@ import { Callout } from '@/components/callout'
 
 export default async function Page({ params }: { params: Promise<{ slug: string }> }) {
   const post = await posts.load((await params).slug) // the document id, e.g. 'hello-world'
-  const { default: Content } = await run(post.mdx, { ...runtime, baseUrl: import.meta.url })
+  const { default: Content } = await run(post.mdx, runtime)
   return <Content components={{ Callout }} />
 }
 ```
@@ -83,7 +87,7 @@ import { posts } from 'contentmap/generated'
 import Callout from './Callout.vue'
 
 const post = await posts.load('hello-world')
-const { default: Content } = await run(post.mdx, { ...runtime, baseUrl: import.meta.url })
+const { default: Content } = await run(post.mdx, runtime)
 
 // in a render function or setup():
 const vnode = h(Content, { components: { Callout } })
@@ -132,16 +136,20 @@ A development build calls `jsxDEV`, not `jsx`, so it must be run with the develo
 ```ts
 import * as runtime from 'react/jsx-dev-runtime'
 
-const { default: Content } = await run(post.mdx, { ...runtime, baseUrl: import.meta.url })
+const { default: Content } = await run(post.mdx, runtime)
 ```
 
-Run it with `react/jsx-runtime` and it throws `_jsxDEV is not a function`. If you switch `development` on by environment, switch the runtime import with it.
+Run it with `react/jsx-runtime` and it throws `_jsxDEV is not a function`. If you switch `development` on by environment, switch the runtime import with it. Each `jsxDEV` call names the source file by its absolute path, so keep development output out of anything you deploy.
 
 ### `compat: 'mdx-bundler'`
 
 Contentlayer and Content Collections compiled with mdx-bundler, and pages built on them render with `getMDXComponent(code)` or a hook wrapping it: `useMDXComponent` from next-contentlayer, pliny's `MDXLayoutRenderer`. Those call the code with React, ReactDOM and the JSX runtime as named parameters, where `run()` passes the runtime as its first argument.
 
 With `compat: 'mdx-bundler'` the output accepts either convention, so a migrated site keeps rendering without touching a page, and `run()` still works. [`@contentmap/migrate`](/contentmap/docs/migrate/) sets it when it converts a Contentlayer MDX collection.
+
+A document that imports is bundled at build time, as mdx-bundler did: esbuild resolves each import from the file's own directory, and React and the JSX runtime stay outside the bundle. That needs esbuild installed (see below), and the error says so if it is missing. Under `run()`, a bundled component that imports React itself needs it passed in: `run(code, { ...runtime, React })`. A failed import is reported at its line in the `.mdx` file; an error inside an imported file keeps esbuild's position in that file.
+
+Compat mode does not do two things mdx-bundler did: bundle `.mdx`, image or CSS imports, and take esbuild options. A top-level `await` (`export const data = await load()`) fails the build in this mode, because `getMDXComponent` runs the code synchronously and could never wait for it; compute the value in the transform instead. Before 1.3.0 any document with an `import` broke under compat mode, at build time with `minify` and at render time without it.
 
 ### `minify`
 
