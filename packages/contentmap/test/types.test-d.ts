@@ -31,7 +31,8 @@ describe('serializability is enforced at compile time', () => {
       schema: z.object({ title: z.string(), date: z.coerce.date(), tags: z.array(z.string()) })
     })
     expectTypeOf(posts).not.toEqualTypeOf<InvalidType<NotSerializable, unknown>>()
-    expectTypeOf(posts.name).toEqualTypeOf<string>()
+    // Optional since 0.2: it defaults to the collection's key in `collections`.
+    expectTypeOf(posts.name).toEqualTypeOf<string | undefined>()
   })
 
   it('degrades to a readable error type when the output cannot be written', () => {
@@ -152,7 +153,9 @@ describe('a user-shaped config compiles', () => {
 
     const config = defineConfig({ collections: { posts } })
 
-    expectTypeOf(config.collections.posts).toMatchObjectType<{ name: string }>()
+    // The config keeps the collection exactly as defined, transform included,
+    // rather than widening it to the erased CollectionDefinition.
+    expectTypeOf(config.collections.posts).toEqualTypeOf(posts)
   })
 })
 

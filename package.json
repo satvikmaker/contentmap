@@ -18,7 +18,7 @@
     "dev": "pnpm -r --parallel --filter \"./packages/*\" --fail-if-no-match run dev",
     "test": "vitest run",
     "test:watch": "vitest",
-    "typecheck": "pnpm -r --filter \"./packages/*\" --fail-if-no-match exec tsc --noEmit",
+    "typecheck": "pnpm -r --filter \"./packages/*\" --fail-if-no-match exec tsc --noEmit && tsc -p tsconfig.typecheck.json",
     "format": "prettier --write .",
     "check:publish": "pnpm -r --filter \"./packages/*\" --fail-if-no-match exec publint && pnpm -r --filter \"./packages/*\" --fail-if-no-match exec attw --pack . --profile esm-only",
     "changeset": "changeset",

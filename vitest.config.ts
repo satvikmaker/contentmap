@@ -29,7 +29,7 @@ export default defineConfig({
     typecheck: {
       enabled: true,
       include: ['packages/*/test/**/*.test-d.ts'],
-      tsconfig: './packages/contentmap/tsconfig.json'
+      tsconfig: './tsconfig.typecheck.json'
     },
     testTimeout: 20_000
   }
