@@ -254,6 +254,22 @@ describe('`_meta` is typed as what is emitted', () => {
     expectTypeOf<PostIndex['summary']>().toEqualTypeOf<string | undefined>()
     expectTypeOf<{ summary?: string }>().toExtend<Pick<PostIndex, 'summary'>>()
   })
+
+  it('gives a bundle row the whole document, as its declaration is emitted', () => {
+    // `bundle` writes whole documents into the index. emitTypes declares such
+    // a collection exactly like this, so a row reads like the document.
+    const inlined = {} as Query<Post, keyof Post, keyof Post, Post['_meta']>
+    expectTypeOf(inlined.all()[0]!._meta).toEqualTypeOf<Post['_meta']>()
+    expectTypeOf(inlined.all()[0]!._meta.fileName).toEqualTypeOf<string>()
+    expectTypeOf<
+      keyof (typeof inlined.first extends () => infer R ? NonNullable<R> : never)
+    >().toEqualTypeOf<keyof Post>()
+    inlined.where(row => expectTypeOf(row._meta).toEqualTypeOf<Post['_meta']>() || true)
+    // A projection keeps the document's `_meta` too.
+    expectTypeOf(inlined.select('_meta', 'title').all()[0]!._meta).toEqualTypeOf<Post['_meta']>()
+    expectTypeOf(inlined.all()).toExtend<Post[]>()
+    expectTypeOf(inlined.all()[0]!._meta).not.toHaveProperty('digest')
+  })
 })
 
 describe('projection and index keys are separate', () => {

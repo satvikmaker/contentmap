@@ -16,12 +16,12 @@ import type { IndexMeta } from '../infer.ts'
 export type ModuleLoader<T> = () => Promise<{ default: T }>
 
 /**
- * One row as a query hands it back: `Pick<T, K>`, except that `_meta` is what
- * the index actually carries. `T` is the whole document, whose `_meta` has
- * more, and reading `row._meta.fileName` compiled and gave undefined. The rest
- * is on the document: `load(id)`.
+ * One row as a query hands it back: `Pick<T, K>`, except that `_meta` is `M`,
+ * what the index actually carries. `T` is the whole document, whose `_meta`
+ * has more, and reading `row._meta.fileName` compiled and gave undefined. The
+ * rest is on the document: `load(id)`.
  */
-type Row<T, K extends keyof T> = { [P in K]: P extends '_meta' ? IndexMeta : T[P] }
+type Row<T, K extends keyof T, M> = { [P in K]: P extends '_meta' ? M : T[P] }
 
 /**
  * `K` is what a row will be projected to; `I` is what the index actually
@@ -36,18 +36,22 @@ type Row<T, K extends keyof T> = { [P in K]: P extends '_meta' ? IndexMeta : T[P
  *
  * `I` defaults to `K`, so `Query<Post, keyof PostIndex>` as the generated
  * index emits it keeps meaning exactly what it did.
+ *
+ * `M` is the `_meta` of a row. A `modules` index keeps identity only, the
+ * default. A `bundle` index holds whole documents, so its generated
+ * declaration passes the document's own `_meta`.
  */
-export interface Query<T, K extends keyof T = keyof T, I extends keyof T = K> {
+export interface Query<T, K extends keyof T = keyof T, I extends keyof T = K, M = IndexMeta> {
   /** Narrow the projection. Chaining only ever narrows further. */
-  select<S extends keyof T>(...keys: S[]): Query<T, Extract<S, K>, I>
-  where(predicate: Partial<Row<T, I>> | ((doc: Row<T, I>) => boolean)): Query<T, K, I>
-  sortBy<F extends I>(field: F, direction?: 'asc' | 'desc'): Query<T, K, I>
-  limit(n: number): Query<T, K, I>
-  skip(n: number): Query<T, K, I>
-  groupBy<F extends I>(field: F): Map<T[F], Row<T, K>[]>
+  select<S extends keyof T>(...keys: S[]): Query<T, Extract<S, K>, I, M>
+  where(predicate: Partial<Row<T, I, M>> | ((doc: Row<T, I, M>) => boolean)): Query<T, K, I, M>
+  sortBy<F extends I>(field: F, direction?: 'asc' | 'desc'): Query<T, K, I, M>
+  limit(n: number): Query<T, K, I, M>
+  skip(n: number): Query<T, K, I, M>
+  groupBy<F extends I>(field: F): Map<T[F], Row<T, K, M>[]>
 
-  all(): Row<T, K>[]
-  first(): Row<T, K> | undefined
+  all(): Row<T, K, M>[]
+  first(): Row<T, K, M> | undefined
   count(): number
   ids(): string[]
 
@@ -94,8 +98,8 @@ function idOf(row: Record<string, unknown>): string {
   return (row['_meta'] as { id: string }).id
 }
 
-function make<T, K extends keyof T, I extends keyof T>(state: State<T>): Query<T, K, I> {
-  const q: Query<T, K, I> = {
+function make<T, K extends keyof T, I extends keyof T, M>(state: State<T>): Query<T, K, I, M> {
+  const q: Query<T, K, I, M> = {
     select(...next) {
       const keys = state.keys
         ? state.keys.filter(k => (next as string[]).includes(k))
@@ -156,14 +160,14 @@ function make<T, K extends keyof T, I extends keyof T>(state: State<T>): Query<T
         if (g) g.push(rows[i]!)
         else out.set(k, [rows[i]!])
       }
-      return out as Map<T[typeof field], Row<T, K>[]>
+      return out as Map<T[typeof field], Row<T, K, M>[]>
     },
     all() {
-      return project(state.rows, state.keys) as Row<T, K>[]
+      return project(state.rows, state.keys) as Row<T, K, M>[]
     },
     first() {
       const [row] = state.rows
-      return row === undefined ? undefined : (project([row], state.keys)[0] as Row<T, K>)
+      return row === undefined ? undefined : (project([row], state.keys)[0] as Row<T, K, M>)
     },
     count() {
       return state.rows.length
@@ -199,5 +203,5 @@ export function collection<T>(
   index: readonly Record<string, unknown>[],
   modules: Record<string, ModuleLoader<T>>
 ): Query<T> {
-  return make<T, keyof T, keyof T>({ index, modules, keys: null, rows: index })
+  return make<T, keyof T, keyof T, IndexMeta>({ index, modules, keys: null, rows: index })
 }

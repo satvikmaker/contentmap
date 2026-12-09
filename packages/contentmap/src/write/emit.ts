@@ -350,6 +350,18 @@ export async function emitTypes(config: ResolvedConfig, stats: EmitStats): Promi
       lines.push(`export declare const ${name}: ${type}\n\n`)
       continue
     }
+    if ((def.format ?? config.output.format) === 'bundle') {
+      // `bundle` writes every document whole into the index (emitCollection),
+      // so a row is the document: every field, heavy or not listed in `index`,
+      // and the document's `_meta`. Typed as a `modules` row, reading
+      // `row._meta.fileName` or a field outside `index` stopped compiling
+      // though the value is there.
+      lines.push(`export type ${type}Index = ${type}\n`)
+      lines.push(
+        `export declare const ${name}: Query<${type}, keyof ${type}, keyof ${type}, ${type}['_meta']>\n\n`
+      )
+      continue
+    }
     lines.push(`export type ${type}Index = InferIndex<typeof __config, ${key}>\n`)
     lines.push(`export declare const ${name}: Query<${type}, keyof ${type}Index>\n\n`)
   }

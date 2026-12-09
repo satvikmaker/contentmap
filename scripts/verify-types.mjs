@@ -171,12 +171,14 @@ try {
       `const posts = defineCollection({ name: 'articles', ${files}, schema: ${schema} })\n` +
       `const cards = defineCollection({ ${files}, schema: ${schema}, index: ['title'] })\n` +
       `const bare = defineCollection({ ${files}, schema: ${schema}, index: [] })\n` +
-      `const notes = defineCollection({ ${files}, schema: ${schema}, heavy: ['tag'] })\n\n` +
-      `export default defineConfig({ collections: { blog: posts, cards, bare, notes } })\n`
+      `const notes = defineCollection({ ${files}, schema: ${schema}, heavy: ['tag'] })\n` +
+      `const inlined = defineCollection({ ${files}, schema: ${schema}, index: ['title'], format: 'bundle' })\n\n` +
+      `export default defineConfig({ collections: { blog: posts, cards, bare, notes, inlined } })\n`
   )
   await writeFile(
     join(options, 'consumer.ts'),
-    `import { articles, bare, cards, notes, type Article, type NoteIndex } from './.contentmap/index.js'\n\n` +
+    `import { articles, bare, cards, inlined, notes } from './.contentmap/index.js'\n` +
+      `import type { Article, InlinedIndex, NoteIndex } from './.contentmap/index.js'\n\n` +
       `type IsNever<T> = [T] extends [never] ? true : false\n\n` +
       `// A name that differs from the config key: the types were all \`never\`.\n` +
       `export const notNever: IsNever<Article> = false\n` +
@@ -199,7 +201,15 @@ try {
       `// @ts-expect-error digest is build-internal and never emitted\n` +
       `notes.load('first').then(doc => doc._meta.digest)\n` +
       `// A row still fits the generated index type.\n` +
-      `export const asIndex: NoteIndex = notes.all()[0]!\n`
+      `export const asIndex: NoteIndex = notes.all()[0]!\n\n` +
+      `// \`bundle\` writes whole documents into the index, beside modules collections\n` +
+      `// in the same config. A row is the document: all of \`_meta\`, every field.\n` +
+      `export const inlinedFile: string = inlined.all()[0]!._meta.fileName\n` +
+      `export const inlinedTag: string = inlined.all()[0]!.tag\n` +
+      `export const inlinedContent: string = inlined.where({ tag: 'news' }).first()!.content\n` +
+      `export const inlinedRow: InlinedIndex = inlined.all()[0]!\n` +
+      `// @ts-expect-error digest is build-internal and never emitted\n` +
+      `inlined.all()[0]!._meta.digest\n`
   )
   const optionsBuilt = spawnSync(process.execPath, [cli, 'build'], {
     cwd: options,
@@ -221,7 +231,7 @@ try {
     process.exitCode = 1
   } else if (optionsTsc.status === 0) {
     console.log(
-      'PASS  generated types follow the config key, `index`, `heavy` and what `_meta` holds'
+      'PASS  generated types follow the config key, `index`, `heavy`, `format` and what `_meta` holds'
     )
   } else {
     console.log('FAIL  generated types do not match the collection options')

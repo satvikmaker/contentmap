@@ -195,6 +195,51 @@ export default defineConfig({ collections: { blog: posts } })`)
     expect(dts).not.toContain('"articles"')
   })
 
+  fixtureTest('types the rows of a bundle collection as whole documents', async ({ fixture }) => {
+    // `bundle` writes every document whole into the index, so a row carries
+    // all of `_meta` and every field, whatever `index` and `heavy` say. The
+    // declaration typed it as a `modules` row, so reading `row._meta.fileName`
+    // or a field outside `index` stopped compiling though the value is there.
+    // The format is per collection: the global one, or the collection's own.
+    // verify:types compiles a mixed config against the built package.
+    await fixture.write(
+      'contentmap.config.ts',
+      config(`
+const files = { directory: 'content', include: '**/*.md' } as const
+const schema = z.object({ title: z.string(), tag: z.string(), content: z.string() })
+export default defineConfig({ collections: {
+  posts: defineCollection({ ...files, schema }),
+  cards: defineCollection({ ...files, schema, index: ['title'], format: 'bundle' }),
+  legacy: defineCollection({ ...files, schema, format: 'both' })
+} })`)
+    )
+    await fixture.write('content/a.md', '---\ntitle: A\ntag: news\n---\nbody A')
+    const dts = () => readFile(join(fixture.dir, '.contentmap/index.d.ts'), 'utf8')
+
+    expect((await createBuilder({ root: fixture.dir }).build()).errors).toBe(0)
+    let types = await dts()
+    expect(types).toContain('export type CardIndex = Card\n')
+    expect(types).toContain(
+      "export declare const cards: Query<Card, keyof Card, keyof Card, Card['_meta']>"
+    )
+    expect(types).toContain('export declare const posts: Query<Post, keyof PostIndex>')
+    // `both` writes what `modules` writes.
+    expect(types).toContain('export declare const legacy: Query<Legacy, keyof LegacyIndex>')
+    // The rows really are whole documents, which is what the type now says.
+    const cards = await readFile(join(fixture.dir, '.contentmap/cards/index.js'), 'utf8')
+    expect(cards).toContain('tag: "news"')
+    expect(cards).toContain('fileName: "a.md"')
+
+    // A global `bundle` (here from --format) reaches every collection that
+    // does not set its own format.
+    expect((await createBuilder({ root: fixture.dir, format: 'bundle' }).build()).errors).toBe(0)
+    types = await dts()
+    expect(types).toContain(
+      "export declare const posts: Query<Post, keyof Post, keyof Post, Post['_meta']>"
+    )
+    expect(types).toContain('export declare const legacy: Query<Legacy, keyof LegacyIndex>')
+  })
+
   fixtureTest('a single collection matching several files is an error', async ({ fixture }) => {
     await fixture.write(
       'contentmap.config.ts',
