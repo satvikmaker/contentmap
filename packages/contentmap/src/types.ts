@@ -256,9 +256,20 @@ export interface TransformContext {
    * itself through `documents()` is reported as a cycle.
    */
   siblings<T = AnyDocument>(): Promise<T[]>
-  /** Embed one document. Missing ids fail the build, naming the file. */
+  /**
+   * Embed one document. Missing ids fail the build, naming the file.
+   *
+   * From another collection the document is fully transformed, as
+   * `documents()` returns it. From this document's own collection (a page
+   * naming its parent page) it is the schema-validated, pre-transform form
+   * that `siblings()` returns, for the same reason: the transformed form would
+   * make the collection depend on itself.
+   */
   resolve<C extends CollectionRef>(collection: C, id: string): Promise<DocumentOf<C>>
-  /** Embed several. Every missing id is reported, not just the first. */
+  /**
+   * Embed several. Every missing id is reported, not just the first. From
+   * this document's own collection they are pre-transform, as in `resolve()`.
+   */
   resolveMany<C extends CollectionRef>(
     collection: C,
     ids: readonly string[]
