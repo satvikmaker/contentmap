@@ -31,9 +31,17 @@ export default defineConfig({
 })
 ```
 
-## Defaults
+## Options
 
-GitHub Flavored Markdown (`remark-gfm`) and heading slugs (`rehype-slug`) are on by default. `remarkPlugins` and `rehypePlugins` append to those.
+|                      |                                                                           |
+| -------------------- | ------------------------------------------------------------------------- |
+| `gfm`                | GitHub Flavored Markdown, through `remark-gfm`. Default `true`            |
+| `headingIds`         | Give every heading an `id`, through `rehype-slug`. Default `true`         |
+| `allowDangerousHtml` | Pass raw HTML through, see [below](#raw-html). Default `false`            |
+| `remarkPlugins`      | remark plugins, each a plugin or `[plugin, options]`, after `remark-gfm`  |
+| `rehypePlugins`      | rehype plugins, each a plugin or `[plugin, options]`, after `rehype-slug` |
+
+The same options can be passed for one call, `ctx.markdown({ renderer: { headingIds: false } })`, which renders that call with them over the configured ones, as `ctx.mdx()` does. An option the call gives replaces the configured one, so plugins given per call replace the configured list. `ctx.toc()`, `ctx.plain()` and the other helpers keep using the configured render.
 
 ## Raw HTML
 

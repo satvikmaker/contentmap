@@ -88,3 +88,46 @@ describe('table of contents', () => {
     expect(flat(await c.toc()).map(entry => entry.id)).toEqual(ids)
   })
 })
+
+describe('per-call options', () => {
+  // `ctx.markdown({ renderer })` hands `renderer` to `toHtml()` as its
+  // second argument, which core documents as the renderer's per-call
+  // options. markdown() took one argument and dropped it, so the option did
+  // nothing at all.
+  const withRenderer = (body: string, renderer = markdown()) =>
+    createTransformContext({
+      meta,
+      body,
+      path: '/tmp/a.md',
+      renderer,
+      logger: { info() {}, warn() {}, debug() {} }
+    })
+
+  it('applies them to that call, over the configured ones', async () => {
+    const c = withRenderer('## One\n\nfirst line\nsecond line')
+
+    const html = await c.markdown({ renderer: { breaks: true, headingIds: false } })
+    expect(html).toContain('first line<br>')
+    expect(html).toContain('<h2>One</h2>')
+    // The configured render, and everything derived from it, is unchanged.
+    expect(await c.markdown()).not.toContain('<br>')
+    expect(await c.markdown()).toContain('<h2 id="one">')
+    expect(await c.toc()).toEqual([expect.objectContaining({ id: 'one' })])
+  })
+
+  it('keeps a configured option the call does not set', async () => {
+    const shout = { renderer: { strong: () => '<b>!</b>' } }
+    const c = withRenderer('**loud**\nnext', markdown({ extensions: [shout] }))
+
+    const html = await c.markdown({ renderer: { breaks: true } })
+    expect(html).toContain('<b>!</b>')
+    expect(html).toContain('<br>')
+  })
+
+  it('refuses something that is not options', async () => {
+    // In an async function, as a transform is: marked renders synchronously,
+    // so the error leaves ctx.markdown() as a throw, not a rejection.
+    const call = async () => withRenderer('# A').markdown({ renderer: 'breaks' })
+    await expect(call()).rejects.toThrow(/takes markdown\(\) options/)
+  })
+})
