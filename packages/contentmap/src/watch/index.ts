@@ -1,6 +1,9 @@
 import { watch as chokidarWatch, type FSWatcher } from 'chokidar'
 import { dirname, relative, resolve, sep } from 'node:path'
 import type { BuildResult, Logger, ResolvedConfig } from '../types.ts'
+// Shared, not a local copy: the copy tested for a leading separator, so on
+// Windows a path on another drive counted as inside the output directory.
+import { isWithin } from '../utils/paths.ts'
 
 export interface WatchHooks {
   /** Rebuild. `changed` is empty for a full rebuild. */
@@ -247,11 +250,6 @@ function isIgnored(path: string, config: ResolvedConfig): boolean {
   return rel
     .split(sep)
     .some(segment => segment === 'node_modules' || (segment.startsWith('.') && segment !== '.'))
-}
-
-function isWithin(parent: string, child: string): boolean {
-  const rel = relative(parent, child)
-  return rel === '' || (!rel.startsWith('..') && !rel.startsWith(sep))
 }
 
 function describe(changed: ReadonlySet<string>): string {
