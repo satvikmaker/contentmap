@@ -13,6 +13,7 @@ import { resolveParser } from './parsers/index.ts'
 import { validate } from './validate/standard.ts'
 import { createTransformContext, isSkipSignal } from './render/index.ts'
 import {
+  AssetNameCollisionError,
   AssetStore,
   isImageExtension,
   isRelativeUrl,
@@ -604,9 +605,7 @@ export class Builder {
     // never calls ctx.cache(), so without this its entries look unused and get
     // recomputed on the next build.
     for (const entry of entries) {
-      if (entry.assets?.length) {
-        this.#assets.adopt(refKey(collection.name, entry.id), entry.assets)
-      }
+      if (entry.assets?.length) this.#adopt(collection, entry, diagnostics)
       await this.#transformCache?.retain(collection.name, entry.id)
     }
     entries.push(...fresh)
@@ -931,9 +930,7 @@ export class Builder {
         await this.#transformCache?.retain(collection.name, record.id)
         // Reused documents never re-register their assets, so readopt them or
         // the copier removes files the emitted output still points at.
-        if (prior.assets?.length) {
-          this.#assets.adopt(refKey(collection.name, prior.id), prior.assets)
-        }
+        if (prior.assets?.length) this.#adopt(collection, prior, diagnostics)
         return prior
       }
 
@@ -955,6 +952,30 @@ export class Builder {
 
     this.#cache.set(collection.name, entries)
     return { entries, cacheHits }
+  }
+
+  /**
+   * Readopt a reused document's assets.
+   *
+   * A hashless `assetsName` can hand one of its names to another file this
+   * build; reported against the reused document, as a cold build reports it
+   * against whichever document registered second.
+   */
+  #adopt(collection: ResolvedCollection, entry: StoreEntry, diagnostics: DiagnosticBag): void {
+    try {
+      this.#assets.adopt(refKey(collection.name, entry.id), entry.assets ?? [], entry.assetDeps)
+    } catch (error) {
+      if (!(error instanceof AssetNameCollisionError)) throw error
+      diagnostics.add({
+        code: 'CM_TRANSFORM',
+        severity: 'error',
+        message: error.message,
+        file: entry.meta.filePath,
+        collection: collection.name,
+        documentId: entry.id,
+        hint: error.hint
+      })
+    }
   }
 
   /** Validate and transform one loader record. */
