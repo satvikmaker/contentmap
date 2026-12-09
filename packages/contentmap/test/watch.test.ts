@@ -519,6 +519,46 @@ export default defineConfig({ collections: { posts } })
     }
   })
 
+  fixtureTest('rebuilds when an asset outside the content changes', async ({ fixture }) => {
+    // Only collection directories were watched, so an image kept beside them
+    // (`../shared/logo.txt`) could be replaced and the page kept the old
+    // fingerprint until something else happened to rebuild it.
+    await fixture.write('shared/logo.txt', 'one')
+    await fixture.write(
+      'contentmap.config.ts',
+      `import { defineConfig, defineCollection } from ${JSON.stringify(SRC)}
+import { z } from 'zod'
+const posts = defineCollection({
+  name: 'posts', directory: 'content', include: '**/*.md',
+  schema: z.object({ title: z.string() }),
+  transform: async (doc, ctx) => ({ title: doc.title, logo: await ctx.asset('../shared/logo.txt') })
+})
+export default defineConfig({ collections: { posts } })
+`
+    )
+    await fixture.write('content/a.md', '---\ntitle: A\n---\nx')
+
+    const builder = createBuilder({ root: fixture.dir })
+    const activity = record(builder)
+    try {
+      await builder.build()
+      const first = await readFile(join(fixture.dir, '.contentmap/posts/a.js'), 'utf8')
+
+      const handle = await builder.watch({ debounce: 20 })
+      expect(handle.paths.some(p => p.endsWith('logo.txt'))).toBe(true)
+
+      let n = 0
+      const touch = periodically(2_000)
+      await until(async () => {
+        await touch(() => writeFile(join(fixture.dir, 'shared/logo.txt'), `two ${n++}`))
+        const doc = await readFile(join(fixture.dir, '.contentmap/posts/a.js'), 'utf8')
+        expect(doc).not.toBe(first)
+      }, activity)
+    } finally {
+      await builder.close()
+    }
+  })
+
   fixtureTest('rebuilds when a file named by addWatchFile changes', async ({ fixture }) => {
     // The document itself never changes on disk, so nothing else would notice.
     await fixture.write('data/extra.txt', 'one')

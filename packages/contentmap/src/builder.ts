@@ -465,12 +465,25 @@ export class Builder {
     return out
   }
 
-  /** Gather every path a transform asked to watch, and who asked. */
+  /**
+   * Gather every path a transform asked to watch, and who asked.
+   *
+   * Assets count too when they sit outside every collection directory: only
+   * those directories are watched, so replacing `../shared/logo.png` left the
+   * page on the old fingerprint until something else rebuilt it. Assets inside
+   * a collection directory are already seen, and listing them here would turn
+   * each of their edits into a full rediscovery.
+   */
   #collectExtraWatched(): void {
     this.#extraWatched.clear()
+    const directories = Object.values(this.#config?.collections ?? {})
+      .map(c => c.directory)
+      .filter((d): d is string => d !== undefined)
+    const unwatched = (path: string): boolean => !directories.some(d => isWithin(d, path))
     for (const [name, entries] of this.#cache) {
       for (const entry of entries) {
-        for (const { path } of entry.watchDeps ?? []) {
+        const assets = (entry.assetDeps ?? []).filter(dep => unwatched(dep.path))
+        for (const { path } of [...(entry.watchDeps ?? []), ...assets]) {
           const owners = this.#extraWatched.get(path)
           if (owners) owners.add(name)
           else this.#extraWatched.set(path, new Set([name]))
