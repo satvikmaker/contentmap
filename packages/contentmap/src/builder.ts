@@ -144,8 +144,13 @@ export class Builder {
    * collection and keyed by file, so a reused source reports them again.
    */
   #sourceDiagnostics = new Map<string, Map<string, Diagnostic[]>>()
-  /** Loader records screened clean, by collection, credentials and digest. */
-  #cleanRecords = new Set<string>()
+  /**
+   * Loader records screened clean: the record object, with the credentials
+   * and digest it was screened under. By object, because a loader's digest
+   * need not be unique, and a record served from the remote cache is the
+   * same object build after build.
+   */
+  #cleanRecords = new WeakMap<object, string>()
   /** Per-build memo of every validated document in a collection, for siblings(). */
   #validated = new Map<string, Promise<AnyDocument[]>>()
   #remote!: RemoteStore
@@ -540,7 +545,7 @@ export class Builder {
     this.#cache.clear()
     this.#previous.clear()
     this.#sourceDiagnostics.clear()
-    this.#cleanRecords.clear()
+    this.#cleanRecords = new WeakMap()
     this.#emitStats = undefined
     this.#transformCache = undefined
     this.#remote = undefined as unknown as RemoteStore
@@ -1103,8 +1108,9 @@ export class Builder {
    * the output was written, and only under `build`: `check` never screened,
    * and API documentation saying `Bearer YOUR_API_TOKEN` failed every build.
    *
-   * A record found clean is not screened again while its digest and the
-   * loader's credentials stay the same, so a watch rebuild costs nothing here.
+   * A record found clean is not screened again while it is the same object
+   * with the same digest and the loader's credentials are unchanged, so a
+   * watch rebuild served from the remote cache costs nothing here.
    */
   #screenLoaded(
     collection: ResolvedCollection,
@@ -1120,15 +1126,15 @@ export class Builder {
       if (record === null || typeof record !== 'object') continue
       seen.add(record)
       const id = String((record as { id?: unknown }).id)
-      const memo = `${collection.name}\0${known}\0${String(record.digest)}`
-      if (this.#cleanRecords.has(memo)) continue
+      const memo = `${known}\0${String(record.digest)}`
+      if (this.#cleanRecords.get(record) === memo) continue
       let hit: { path: string; reason: string } | undefined
       screenForSecrets(record, `collection "${collection.name}", record "${id}"`, {
         known: sent,
         ...(policy === 'fail' ? {} : { onPattern: (path, reason) => (hit ??= { path, reason }) })
       })
       if (hit === undefined) {
-        this.#cleanRecords.add(memo)
+        this.#cleanRecords.set(record, memo)
         continue
       }
       if (policy === 'ignore') continue
