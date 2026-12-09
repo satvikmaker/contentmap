@@ -1,6 +1,6 @@
 {
   "name": "contentmap",
-  "version": "1.2.1",
+  "version": "1.3.0",
   "description": "The type-safe content layer for every framework.",
   "type": "module",
   "license": "MIT",
