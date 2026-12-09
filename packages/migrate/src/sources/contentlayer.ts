@@ -661,7 +661,10 @@ function buildTransform(
     props.push(`${propertyKey(entry.name)}: ${moved.text}`)
     sink.notes.push({ kind: 'review', collection: sink.key, subject, ...describe(moved) })
   }
-  if (!hasBody && props.length === 0) return undefined
+  // A data type with nothing computed still needs a transform when it carries
+  // contentlayer's `type` field; returning none left the field the report
+  // promised off every document.
+  if (!hasBody && props.length === 0 && !shape.carriesType) return undefined
 
   const { doc, ctx, body } = shape.locals
   const head = `${awaits ? 'async ' : ''}(${doc}, ${ctx}) =>`
