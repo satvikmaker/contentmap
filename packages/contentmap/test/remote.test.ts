@@ -272,6 +272,35 @@ describe('remote collections', () => {
   })
 
   fixtureTest(
+    'a relative asset in a loader transform resolves from the root',
+    async ({ fixture }) => {
+      // A loader document has no file, so `./logo.png` was resolved against
+      // `dirname("cms:home")`, which is the process's cwd: the build found the
+      // image only when it was started from the project directory.
+      await fixture.write('logo.png', 'PNG')
+      await fixture.write(
+        'contentmap.config.ts',
+        `import { defineConfig, defineCollection, defineLoader } from ${JSON.stringify(SRC)}\n` +
+          `import { z } from 'zod'\n` +
+          `const remote = defineCollection({\n` +
+          `  name: 'remote',\n` +
+          `  loader: defineLoader({ name: 'cms', load: () => ({ fromCache: false, records: [{ id: 'home', data: { title: 'Home' }, digest: 'd1' }] }) }),\n` +
+          `  schema: z.object({ title: z.string() }),\n` +
+          `  transform: async (doc, ctx) => ({ ...doc, logo: await ctx.asset('./logo.png') })\n` +
+          `})\n` +
+          `export default defineConfig({ collections: { remote } })\n`
+      )
+      expect(process.cwd()).not.toBe(fixture.dir)
+
+      const result = await createBuilder({ root: fixture.dir }).build()
+
+      expect(result.diagnostics).toEqual([])
+      const doc = await readFile(join(fixture.dir, '.contentmap/remote/home.js'), 'utf8')
+      expect(doc).toMatch(/logo-[0-9a-f]{8}\.png/)
+    }
+  )
+
+  fixtureTest(
     'addWatchFile() in a loader transform invalidates the record',
     async ({ fixture }) => {
       // The loader path dropped the paths a transform declared instead of
