@@ -2,7 +2,7 @@
   "name": "@contentmap-site/website",
   "private": true,
   "type": "module",
-  "description": "contentmap.dev \u2014 documentation, releases and roadmap. Built with Astro Starlight, its data loaded by contentmap itself.",
+  "description": "contentmap.dev — documentation, releases and roadmap. Built with Astro Starlight, its data loaded by contentmap itself.",
   "scripts": {
     "dev": "astro dev",
     "build": "astro build",
@@ -20,6 +20,7 @@
     "@fontsource-variable/jetbrains-mono": "^5.3.1",
     "astro": "^7.4.14",
     "contentmap": "workspace:*",
+    "satteri": "^0.11.7",
     "sharp": "^0.35.6",
     "zod": "^4.4.3"
   }

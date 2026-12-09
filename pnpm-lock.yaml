@@ -4,6 +4,9 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+overrides:
+  '@astrojs/starlight>satteri': ^0.11.6
+
 importers:
 
   .:
@@ -111,7 +114,7 @@ importers:
         version: link:../../packages/contentmap
       nuxt:
         specifier: ^4.2.1
-        version: 4.5.2(@babel/plugin-syntax-jsx@7.29.7(@babel/core@7.29.7))(@babel/plugin-syntax-typescript@7.29.7(@babel/core@7.29.7))(@oxc-project/types@0.161.0)(@types/node@22.20.1)(@vue/compiler-sfc@3.5.41)(commander@14.0.3)(db0@0.3.4)(esbuild@0.28.2)(ioredis@5.11.1)(lightningcss@1.33.0)(magicast@0.5.4)(rolldown@1.4.0)(rollup-plugin-visualizer@7.1.1(rolldown@1.4.0)(rollup@4.62.4))(rollup@4.62.4)(srvx@0.11.22)(terser@5.50.0)(typescript@7.0.2)(vite@8.4.2(@types/node@22.20.1)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.50.0)(yaml@2.9.1))(webpack@5.109.2(esbuild@0.28.2)(lightningcss@1.33.0)(postcss@8.5.26))(yaml@2.9.1)
+        version: 4.5.2(@babel/plugin-syntax-jsx@7.29.7(@babel/core@7.29.7))(@babel/plugin-syntax-typescript@7.29.7(@babel/core@7.29.7))(@oxc-project/types@0.161.0)(@types/node@22.20.1)(@vue/compiler-sfc@3.5.41)(commander@14.0.3)(db0@0.3.4)(esbuild@0.28.2)(ioredis@5.11.1)(lightningcss@1.33.0)(magicast@0.5.5)(rolldown@1.4.0)(rollup-plugin-visualizer@7.1.1(rolldown@1.4.0)(rollup@4.62.4))(rollup@4.62.4)(terser@5.50.0)(typescript@7.0.2)(vite@8.4.2(@types/node@22.20.1)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.50.0)(yaml@2.9.1))(webpack@5.109.2(esbuild@0.28.2)(lightningcss@1.33.0))(yaml@2.9.1)
       vue:
         specifier: ^3.5.22
         version: 3.5.41(typescript@7.0.2)
@@ -231,7 +234,7 @@ importers:
         version: link:../contentmap
       nuxt:
         specifier: ^3 || ^4
-        version: 4.5.2(@babel/plugin-syntax-jsx@7.29.7(@babel/core@7.29.7))(@babel/plugin-syntax-typescript@7.29.7(@babel/core@7.29.7))(@oxc-project/types@0.161.0)(@types/node@22.20.1)(@vue/compiler-sfc@3.5.41)(commander@14.0.3)(db0@0.3.4)(esbuild@0.28.2)(ioredis@5.11.1)(lightningcss@1.33.0)(magicast@0.5.5)(rolldown@1.4.0)(rollup-plugin-visualizer@7.1.1(rolldown@1.4.0)(rollup@4.62.4))(rollup@4.62.4)(terser@5.50.0)(typescript@7.0.2)(vite@8.4.2(@types/node@22.20.1)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.50.0)(yaml@2.9.1))(webpack@5.109.2(esbuild@0.28.2)(lightningcss@1.33.0))(yaml@2.9.1)
+        version: 4.5.2(@babel/plugin-syntax-jsx@7.29.7(@babel/core@7.29.7))(@babel/plugin-syntax-typescript@7.29.7(@babel/core@7.29.7))(@oxc-project/types@0.161.0)(@types/node@22.20.1)(@vue/compiler-sfc@3.5.41)(commander@14.0.3)(db0@0.3.4)(esbuild@0.28.2)(ioredis@5.11.1)(lightningcss@1.33.0)(magicast@0.5.4)(rolldown@1.4.0)(rollup-plugin-visualizer@7.1.1(rolldown@1.4.0)(rollup@4.62.4))(rollup@4.62.4)(srvx@0.11.22)(terser@5.50.0)(typescript@7.0.2)(vite@8.4.2(@types/node@22.20.1)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.50.0)(yaml@2.9.1))(webpack@5.109.2(esbuild@0.28.2)(lightningcss@1.33.0)(postcss@8.5.26))(yaml@2.9.1)
 
   packages/search:
     dependencies:
@@ -342,6 +345,9 @@ importers:
       contentmap:
         specifier: workspace:*
         version: link:../packages/contentmap
+      satteri:
+        specifier: ^0.11.7
+        version: 0.11.7
       sharp:
         specifier: ^0.35.6
         version: 0.35.6(@types/node@22.20.1)
@@ -7733,7 +7739,7 @@ snapshots:
       mdast-util-to-string: 4.0.0
       pagefind: 1.5.2
       remark-directive: 4.0.0
-      satteri: 0.10.5
+      satteri: 0.11.7
       ultrahtml: 1.7.0
       unified: 11.0.5
       unist-util-visit: 5.1.0

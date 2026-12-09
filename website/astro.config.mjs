@@ -15,7 +15,16 @@ export default defineConfig({
   // The site's own data — releases, roadmap, packages, benchmarks — is built
   // by contentmap. The plugin builds before the first module resolves, keeps
   // it fresh in dev, and registers the `contentmap/generated` alias.
-  vite: { plugins: [contentmap()] },
+  vite: {
+    plugins: [contentmap()],
+    // Starlight is bundled into the prerender chunks, and satteri, the HTML
+    // parser its tabs use, loads a native binary. Bundled, satteri looked for
+    // that binary from the chunk, which finds whichever version pnpm hoisted:
+    // after a fresh install, a binary of another satteri version, and every
+    // page with tabs failed with "Invalid typed array length". Loaded from
+    // node_modules, it finds its own.
+    ssr: { external: ['satteri'] }
+  },
   integrations: [
     starlight({
       title: 'contentmap',
