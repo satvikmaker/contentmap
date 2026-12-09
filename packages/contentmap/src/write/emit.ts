@@ -243,7 +243,10 @@ export async function emitCollection({
     indexRows.push(row)
     if (!emitModules) return undefined
     expected.add(file)
-    loaders.push(`  ${JSON.stringify(entry.id)}: () => import('./${file}')`)
+    // A `__proto__` key in an object literal, quoted or not, sets the
+    // prototype instead of adding the document. A computed key defines it.
+    const key = entry.id === '__proto__' ? '["__proto__"]' : JSON.stringify(entry.id)
+    loaders.push(`  ${key}: () => import('./${file}')`)
     return { entry, full, path }
   })
 
