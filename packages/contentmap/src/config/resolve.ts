@@ -189,28 +189,34 @@ export function notOneOf(
 }
 
 /**
- * `notOneOf` for an emit format, where the removed `both` says what replaces it.
- *
- * `both` wrote exactly what `modules` writes, and nothing documented what else
- * it was meant to do. A did-you-mean pointing at "bundle" would send a user
- * whose build worked to a different output shape.
+ * `notOneOf` for an emit format. `both` is accepted while it is deprecated,
+ * and left out of the did-you-mean list so nobody is pointed at it.
  */
 export function notAFormat(
   label: string,
   value: unknown
 ): { message: string; hint: string } | undefined {
-  if (value === 'both') {
-    return {
-      message: `${label} "both" was removed: it wrote exactly what "modules" writes`,
-      hint: 'Use "modules", the default, which keeps the output unchanged.'
-    }
-  }
+  if (value === 'both') return undefined
   return notOneOf(label, value, FORMATS)
 }
 
+/**
+ * Validate an emit format, and turn the deprecated `both` into `modules`.
+ *
+ * `both` wrote exactly what `modules` writes, and nothing documented what else
+ * it was meant to do. 1.x deprecates before it removes, so a config that sets
+ * it keeps building, byte for byte the same, and is told what to write.
+ */
 function formatOf(label: string, value: unknown, configPath?: string): EmitFormat {
   const problem = notAFormat(label, value)
   if (problem) throw new ConfigError(problem.message, problem.hint, configPath)
+  if (value === 'both') {
+    process.emitWarning(
+      `${label} "both" is deprecated and will be removed in 2.0. It writes exactly what "modules" writes: use "modules", the default, and the output stays the same.`,
+      { type: 'DeprecationWarning', code: 'CM_FORMAT_BOTH' }
+    )
+    return 'modules'
+  }
   return value as EmitFormat
 }
 
@@ -378,7 +384,8 @@ function validateCollections(
       )
     }
 
-    if (def.format !== undefined) formatOf(`Collection "${name}" format`, def.format)
+    const format =
+      def.format === undefined ? undefined : formatOf(`Collection "${name}" format`, def.format)
 
     const typeName = def.typeName ?? pascalSingular(name)
     const clash = typeNames.get(typeName)
@@ -407,6 +414,7 @@ function validateCollections(
       name,
       typeName,
       ...(def.directory === undefined ? {} : { directory: resolve(base, def.directory) }),
+      ...(format === undefined ? {} : { format }),
       heavy
     }
   }

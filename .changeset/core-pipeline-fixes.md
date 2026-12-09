@@ -7,7 +7,7 @@ Fixes across the build pipeline, the watcher, the CLI and remote collections.
 **Two changes may make a build that passed before fail.** Each one replaces silently wrong output with an error that says what to change:
 
 - `ctx.image()` without an image processor is now the build error the docs always described. It used to return a 0×0 image, so every `<img>` shipped with `width="0" height="0"`. Add `images: image()` from `@contentmap/image`, or use `ctx.asset()` where you only need the URL.
-- `format: 'both'` is removed. It wrote exactly what `'modules'` writes. Setting it is now a config error that tells you to use `'modules'`, which is the default; the output does not change.
+- `format: 'both'` is deprecated and will be removed in 2.0. It writes exactly what `'modules'` writes, and still builds that way, but now prints a `DeprecationWarning` (`CM_FORMAT_BOTH`) telling you to use `'modules'`, the default. The output does not change.
 
 Configuration and the CLI:
 
