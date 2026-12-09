@@ -283,6 +283,26 @@ describe('runtime Query', () => {
     await expect(withModules().load('nope')).rejects.toThrow(/no document with id "nope"/)
   })
 
+  it('does not take Object.prototype members for document ids', async () => {
+    // `modules` is a plain object, so `modules.constructor` found Object
+    // itself: load('constructor') resolved to undefined, 'hasOwnProperty'
+    // threw a TypeError and '__proto__' said "loader is not a function".
+    // Bundle output has no modules at all and hit the same lookup.
+    const ids = ['constructor', 'toString', 'hasOwnProperty', 'valueOf', '__proto__']
+    for (const q of [withModules(), collection<Record<string, unknown>>(rows, {})]) {
+      for (const id of ids) {
+        await expect(q.load(id)).rejects.toThrow(`no document with id "${id}"`)
+      }
+    }
+  })
+
+  it('still loads a document whose id is an Object.prototype name', async () => {
+    const q = collection<Record<string, unknown>>([{ _meta: { id: 'constructor' }, title: 'C' }], {
+      constructor: async () => ({ default: { title: 'C', body: 'full' } })
+    })
+    expect((await q.load('constructor'))['body']).toBe('full')
+  })
+
   it('survives projection before load', async () => {
     const q = withModules().select('title')
     expect(q.ids()).toEqual(['a', 'b', 'c'])
