@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { spawn } from 'node:child_process'
 import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -86,6 +87,50 @@ describe('contentmap check', () => {
 
     expect(await readFile(join(fixture.dir, '.contentmap/posts/a.js'), 'utf8')).toBe(before)
   })
+})
+
+describe('the installed CLI', () => {
+  // Spawns dist/cli.js, the file `contentmap` runs, so rebuild before
+  // trusting this: Node's warning is printed by a real process, not by `run()`.
+  const CLI = resolve(import.meta.dirname, '../dist/cli.js')
+  const DIST = pathToFileURL(resolve(import.meta.dirname, '../dist/index.js')).href
+
+  fixtureTest(
+    'loads a TypeScript config without "type": "module" quietly',
+    async ({ fixture }) => {
+      // A Next.js app moving from Contentlayer has a package.json with no
+      // "type". Node then reparses the .ts config as ESM and prints a
+      // MODULE_TYPELESS_PACKAGE_JSON warning on every build, telling the
+      // user to change a setting their framework does not want changed.
+      await fixture.write('package.json', '{ "name": "app", "private": true }\n')
+      await fixture.write(
+        'contentmap.config.ts',
+        `import { defineConfig, defineCollection } from ${JSON.stringify(DIST)}
+const schema = { '~standard': { version: 1, vendor: 'test', validate: (value: unknown) => ({ value }) } }
+const posts = defineCollection({ name: 'posts', directory: 'content', include: '**/*.md', schema })
+export default defineConfig({ collections: { posts } })
+`
+      )
+      await fixture.write('content/a.md', '---\ntitle: A\n---\nbody')
+
+      const { code, stderr } = await new Promise<{ code: number | null; stderr: string }>(
+        (done, fail) => {
+          const child = spawn(process.execPath, [CLI, 'build'], { cwd: fixture.dir })
+          let stderr = ''
+          child.stderr.on('data', chunk => (stderr += String(chunk)))
+          child.on('error', fail)
+          child.on('close', code => done({ code, stderr }))
+        }
+      )
+
+      expect(stderr).not.toContain('MODULE_TYPELESS_PACKAGE_JSON')
+      expect(code).toBe(0)
+      await expect(
+        readFile(join(fixture.dir, '.contentmap/posts/a.js'), 'utf8')
+      ).resolves.toContain('"A"')
+    },
+    30_000
+  )
 })
 
 describe('contentmap clean', () => {
