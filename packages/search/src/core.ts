@@ -36,6 +36,11 @@ export interface Row {
   collection: string
   /** Only what was asked for: `fields`, `store`, and the id. */
   data: Record<string, unknown>
+  /**
+   * The whole document, for the options that take one — `url`, `filters`.
+   * Never handed to an engine: `data` is what gets indexed and stored.
+   */
+  document: AnyDocument
 }
 
 /**
@@ -66,7 +71,8 @@ export function collect(ctx: AfterBuildContext, options: IndexOptions): Row[] {
       rows.push({
         id: options.id?.(document, name) ?? `${name}/${document._meta.id}`,
         collection: name,
-        data
+        data,
+        document
       })
     }
   }
@@ -91,7 +97,7 @@ export function warnOnCorpus(ctx: AfterBuildContext, options: IndexOptions, what
 }
 
 /** Dotted, so `_meta.path` works as a field name. */
-function read(document: AnyDocument, path: string): unknown {
+export function read(document: AnyDocument, path: string): unknown {
   if (!path.includes('.')) return (document as Record<string, unknown>)[path]
   let value: unknown = document
   for (const key of path.split('.')) {

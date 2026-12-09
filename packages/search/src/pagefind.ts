@@ -1,13 +1,17 @@
 import { posix } from 'node:path'
 import type { AfterBuildContext, AfterBuildHook, AnyDocument } from 'contentmap'
-import { collect, optional, type IndexOptions, type Row } from './core.ts'
+import { collect, optional, read, type IndexOptions, type Row } from './core.ts'
 
 export interface PagefindOptions extends IndexOptions {
   /** The URL a hit points at. Defaults to `/<_meta.path>`. */
   url?: (document: AnyDocument, collection: string) => string
   /** ISO 639-1. Pagefind requires one and picks its stemmer from it. */
   language?: string
-  /** Facets, as Pagefind filters. Each value becomes an array of strings. */
+  /**
+   * Facets, as Pagefind filters, read from the document. Each value becomes
+   * an array of strings. A field does not have to be in `fields` or `store`
+   * to be a filter.
+   */
   filters?: readonly string[]
 }
 
@@ -50,7 +54,7 @@ export function pagefind(options: PagefindOptions): AfterBuildHook {
     try {
       for (const row of rows) {
         const { errors } = await index.addCustomRecord({
-          url: options.url?.(row.data as AnyDocument, row.collection) ?? urlOf(row),
+          url: options.url?.(row.document, row.collection) ?? `/${row.document._meta.path}`,
           // Pagefind takes one string; the searchable fields are joined in the
           // order they were declared.
           content: options.fields
@@ -80,12 +84,6 @@ export function pagefind(options: PagefindOptions): AfterBuildHook {
   }
 }
 
-function urlOf(row: Row): string {
-  const path = (row.data['_meta.path'] ??
-    (row.data._meta as { path?: string } | undefined)?.path) as string | undefined
-  return `/${path ?? row.id}`
-}
-
 /** Pagefind metadata is strictly flat strings; anything else is dropped loudly. */
 function strings(row: Row, fields: readonly string[]): Record<string, string> {
   const out: Record<string, string> = {}
@@ -101,7 +99,7 @@ function strings(row: Row, fields: readonly string[]): Record<string, string> {
 function facets(row: Row, fields: readonly string[]): Record<string, string[]> {
   const out: Record<string, string[]> = {}
   for (const field of fields) {
-    const value = row.data[field]
+    const value = read(row.document, field)
     if (value === undefined || value === null) continue
     const list = (Array.isArray(value) ? value : [value]).map(text).filter(Boolean)
     if (list.length > 0) out[field] = list

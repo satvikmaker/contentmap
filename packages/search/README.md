@@ -84,6 +84,8 @@ pagefind({
 })
 ```
 
+A hit links to `/<_meta.path>` unless you pass `url: (doc, collection) => string`. `url` and `filters` are given the whole document, so a filter field does not have to be in `fields` or `store`, and `language` (default `'en'`) picks Pagefind's stemmer.
+
 Two things this does that a hand-written hook usually does not.
 
 Pagefind's metadata is strictly flat strings, and frontmatter is full of dates and numbers. Hand it a `Date` and the service throws `invalid type: integer 3, expected a string`, failing the build with a message that names neither the document nor the field. Values are coerced first, dates to ISO.

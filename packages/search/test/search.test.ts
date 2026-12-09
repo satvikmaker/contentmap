@@ -125,6 +125,75 @@ describe('pagefind', () => {
     expect(written.length).toBeGreaterThan(1)
   })
 
+  /** Every record in a bundle: Pagefind's fragments are gzipped JSON. */
+  const fragments = async (dir: string) => {
+    const { readdir } = await import('node:fs/promises')
+    const { gunzipSync } = await import('node:zlib')
+    const names = await readdir(join(dir, 'fragment'))
+    const out: { url: string; meta: Record<string, string>; filters: Record<string, string[]> }[] =
+      []
+    for (const name of names) {
+      const raw = gunzipSync(await readFile(join(dir, 'fragment', name))).toString('utf8')
+      out.push(JSON.parse(raw.replace(/^pagefind_dcd/, '')))
+    }
+    return out.sort((a, b) => a.url.localeCompare(b.url))
+  }
+
+  const tagged = async (fixture: Fixture, options: string): Promise<void> => {
+    await fixture.write(
+      'contentmap.config.ts',
+      `import { defineConfig, defineCollection } from ${JSON.stringify(CORE)}
+import { pagefind } from ${JSON.stringify(SEARCH)}
+import { z } from 'zod'
+const posts = defineCollection({
+  directory: 'content/posts', include: '**/*.md',
+  schema: z.object({ title: z.string(), tags: z.array(z.string()), content: z.string() })
+})
+export default defineConfig({
+  collections: { posts },
+  afterBuild: pagefind({ collections: [posts], fields: ['title', 'content'], store: ['title'], out: 'public/pagefind', ${options} })
+})
+`
+    )
+    await fixture.write(
+      'content/posts/a.md',
+      `---\ntitle: Estuary\ntags: [birds, coast]\n---\n${PROSE}`
+    )
+  }
+
+  fixtureTest('hands url the whole document, not the projected row', async ({ fixture }) => {
+    // `url` is typed as taking the document, and `_meta` is not one of the
+    // indexed fields, so `doc._meta.path` threw on the projection.
+    await tagged(fixture, 'url: doc => `/blog/${doc._meta.path}`')
+    const result = await createBuilder({ root: fixture.dir }).build()
+    expect(result.diagnostics.filter(d => d.severity === 'error')).toEqual([])
+
+    const [record] = await fragments(join(fixture.dir, 'public/pagefind'))
+    expect(record?.url).toBe('/blog/a')
+  })
+
+  fixtureTest('reads filters from the document, as the README shows them', async ({ fixture }) => {
+    // `filters: ['tags']` read the projection too, where `tags` only existed
+    // if it was also searchable or stored; the README's example wrote none.
+    await tagged(fixture, "filters: ['tags']")
+    await createBuilder({ root: fixture.dir }).build()
+
+    const [record] = await fragments(join(fixture.dir, 'public/pagefind'))
+    expect(record?.filters).toEqual({ tags: ['birds', 'coast'] })
+    // ...and a filter is not thereby stored.
+    expect(record?.meta).not.toHaveProperty('tags')
+  })
+
+  fixtureTest('points a hit at /<_meta.path> by default, as documented', async ({ fixture }) => {
+    // It read `_meta.path` off the projection, found nothing, and fell back
+    // to `/<collection>/<id>`.
+    await tagged(fixture, "language: 'en'")
+    await createBuilder({ root: fixture.dir }).build()
+
+    const [record] = await fragments(join(fixture.dir, 'public/pagefind'))
+    expect(record?.url).toBe('/a')
+  })
+
   fixtureTest('coerces metadata Pagefind would otherwise reject', async ({ fixture }) => {
     // meta is strictly flat strings there, and frontmatter is full of numbers
     // and dates. Unguarded, Pagefind does not skip the record: the service
