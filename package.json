@@ -35,6 +35,8 @@
     "verify:migrate": "node --experimental-strip-types scripts/verify-migrate.mjs",
     "verify:examples": "pnpm -r --workspace-concurrency=1 --filter \"./examples/*\" --fail-if-no-match run build",
     "bench:compare": "node scripts/bench-compare.mjs 1000",
+    "bench:suite": "node scripts/bench-suite.mjs",
+    "bench:docker": "bash scripts/bench-docker.sh",
     "verify:footprint": "node scripts/footprint.mjs"
   },
   "devDependencies": {
