@@ -116,6 +116,8 @@ export class Builder {
   #options: BuilderOptions
   #listeners = new Set<Listener>()
   #buffer: BuilderEvent[] = []
+  /** A build has ended, so the next build:start starts a fresh buffer. */
+  #ended = false
   #config: ResolvedConfig | undefined
   #previous = new Map<string, Map<string, PreviousState>>()
   #cache = new Map<string, StoreEntry[]>()
@@ -164,7 +166,11 @@ export class Builder {
     this.#options = options
   }
 
-  /** Late subscribers receive everything emitted so far, in order. */
+  /**
+   * Late subscribers receive everything emitted so far, in order: before the
+   * first build ends, every event; after it, the events since the latest
+   * build began.
+   */
   on(listener: Listener): () => void {
     for (const event of this.#buffer) listener(event)
     this.#listeners.add(listener)
@@ -172,6 +178,13 @@ export class Builder {
   }
 
   #emit(event: BuilderEvent): void {
+    // A finished build's events are dropped when the next begins. Kept for
+    // every build, each `build:end` holding a whole result, the buffer only
+    // grew through a watch session, and a late subscriber was replayed every
+    // build it had missed. What it needs is the latest, which still closes
+    // the subscribe-after-build hole the buffer exists for.
+    if (event.type === 'build:start' && this.#ended) this.#buffer = []
+    if (event.type === 'build:end') this.#ended = true
     this.#buffer.push(event)
     for (const listener of this.#listeners) listener(event)
   }

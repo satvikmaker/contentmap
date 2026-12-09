@@ -298,6 +298,22 @@ describe('correctness guarantees', () => {
     expect(seen).toContain('build:end')
   })
 
+  fixtureTest('replays the latest build, not every build since start', async ({ fixture }) => {
+    // Every event of every build was kept for replay, each `build:end`
+    // holding a whole BuildResult: a long watch session only ever grew, and
+    // a late subscriber was handed every build it missed.
+    await fixture.write('contentmap.config.ts', config(POSTS))
+    await fixture.write('content/a.md', '---\ntitle: A\ndate: 2026-01-01\n---\nx')
+
+    const builder = createBuilder({ root: fixture.dir })
+    for (let i = 0; i < 5; i++) await builder.build()
+
+    const seen: string[] = []
+    builder.on(e => seen.push(e.type))
+    expect(seen.filter(t => t === 'build:start')).toHaveLength(1)
+    expect(seen.filter(t => t === 'build:end')).toHaveLength(1)
+  })
+
   fixtureTest('offers a did-you-mean for a misspelled field', async ({ fixture }) => {
     await fixture.write(
       'contentmap.config.ts',
