@@ -647,7 +647,9 @@ export class Builder {
       if (entry.assets?.length) this.#adopt(collection, entry, diagnostics)
       await this.#transformCache?.retain(collection.name, entry.id)
     }
-    entries.push(...fresh)
+    // One push per entry: spreading passes each as an argument, which
+    // overflows the stack past ~125k documents.
+    for (const entry of fresh) entries.push(entry)
 
     // ── duplicate identity ──────────────────────────────────────────────────
     // `a/index.md` and `a.md` both resolve to the id `a`. Emitting both would
@@ -1844,14 +1846,18 @@ function metaForRecord(record: LoadedRecord, collection: ResolvedCollection): Do
   }
 }
 
-function applySort(
+/** Exported for its test; not part of the package's API. */
+export function applySort(
   entries: StoreEntry[],
   compare: (a: AnyDocument, b: AnyDocument) => number
 ): void {
   const docs = entries.map(e => ({ ...e.data, _meta: e.meta }) as AnyDocument)
   const order = entries.map((_, i) => i)
   order.sort((x, y) => compare(docs[x]!, docs[y]!))
-  entries.splice(0, entries.length, ...order.map(i => entries[i]!))
+  // Written back by index. `splice(0, n, ...sorted)` passed every entry as an
+  // argument and overflowed the stack past ~125k documents.
+  const sorted = order.map(i => entries[i]!)
+  for (let i = 0; i < sorted.length; i++) entries[i] = sorted[i]!
 }
 
 function dedupeRefs(
