@@ -398,6 +398,69 @@ describe('content-collections function schemas', () => {
   })
 })
 
+describe('content-collections transform context', () => {
+  const result = fixture('content-collections-context')
+
+  it('takes a destructured `_meta` from the context, not the document', () => {
+    // contentmap's document is the schema's output, so `_meta` read as
+    // undefined and `_meta.path` threw on the first build.
+    expect(result.config).toContain(
+      'transform: ({ ...author }, { meta: _meta }) => ({ ...author, id: _meta.path })'
+    )
+  })
+
+  it('awaits documents(), which returns a promise here', () => {
+    expect(result.config).toContain(
+      'const author = (await context.documents(authors)).find(a => a.id === document.author)'
+    )
+    // Destructured, in a transform that was not async: it has to become one.
+    expect(result.config).toContain('transform: async (note, { documents }) => ({')
+    expect(result.config).toContain('by: (await documents(authors)).find(a => a.id === note.author)?.name')
+  })
+
+  it("hands cache()'s input to the function, which contentmap calls with nothing", () => {
+    expect(result.config).toContain(
+      'context.cache(document.content, async (content = document.content) => content.split'
+    )
+    expect(result.config).toContain('await cache(note.author, () => shout(note.author))')
+  })
+
+  const single = (transform: string) =>
+    migrate(
+      `import { defineCollection, defineConfig } from '@content-collections/core'
+const authors = defineCollection({ name: 'authors', directory: 'a', include: '*.md', schema: z.object({}) })
+const posts = defineCollection({
+  name: 'posts', directory: 'p', include: '*.md', schema: z.object({}),
+  transform: ${transform}
+})
+export default defineConfig({ collections: [authors, posts] })
+`,
+      'content-collections'
+    )
+
+  it('reads a destructured `_meta` off a context that has a name', () => {
+    const result = single('({ _meta, ...doc }, context) => ({ ...doc, id: _meta.path, _meta })')
+    expect(result.config).toContain(
+      'transform: ({ ...doc }, context) => ({ ...doc, id: context.meta.path, _meta: context.meta })'
+    )
+  })
+
+  it('says so when documents() is called where it cannot be awaited', () => {
+    const result = single('(doc, context) => ({ ...doc, all: [1].map(() => context.documents(authors)) })')
+    expect(result.config).toContain('[1].map(() => context.documents(authors))')
+    expect(note(result, 'posts.transform')?.message).toContain('not async')
+  })
+
+  it('describes the context contentmap really passes', () => {
+    const hint =
+      result.notes.find(n => n.collection === 'posts' && n.message.includes('context object is not the same'))
+        ?.hint ?? ''
+    expect(hint).not.toContain('`cache()` has no equivalent')
+    expect(hint).toContain('`siblings()`')
+    expect(hint).toContain('`cache()`')
+  })
+})
+
 describe('completion callbacks', () => {
   it("turns contentlayer's onSuccess into afterBuild, handed the importData it expects", () => {
     const result = fixture('contentlayer-on-success')
