@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { chmod, readFile, stat, utimes, writeFile } from 'node:fs/promises'
+import { chmod, readFile, stat, symlink, utimes, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { createBuilder } from '../src/builder.ts'
@@ -402,6 +402,36 @@ export default defineConfig({ collections: { posts }, output: { dir: ${JSON.stri
       )
       await expect(stat(join(fixture.dir, 'content/posts/a.md'))).resolves.toBeTruthy()
       await expect(stat(join(fixture.dir, 'contentmap.config.ts'))).resolves.toBeTruthy()
+    }
+  })
+
+  fixtureTest('refuses the content under another spelling', async ({ fixture }) => {
+    // Compared as written, `Content` was not `content`, but on macOS and
+    // Windows it is the same directory, as a symlink is its target: the build
+    // wrote its output into the content and `--clean` deleted the posts.
+    await fixture.write('content/posts/a.md', '---\ntitle: A\n---\n')
+    const spellings: string[] = []
+    if (process.platform !== 'win32') {
+      await symlink(join(fixture.dir, 'content'), join(fixture.dir, 'linked'), 'dir')
+      spellings.push('linked', 'linked/posts')
+    }
+    const caseInsensitive = await stat(join(fixture.dir, 'CONTENT')).then(
+      () => true,
+      () => false
+    )
+    if (caseInsensitive) spellings.push('Content', 'CONTENT/posts')
+    expect(spellings.length).toBeGreaterThan(0)
+    for (const dir of spellings) {
+      await fixture.write(
+        'contentmap.config.ts',
+        config(`
+const posts = defineCollection({ name: 'posts', directory: 'content/posts', include: '*.md', schema: z.object({ title: z.string() }) })
+export default defineConfig({ collections: { posts }, output: { dir: ${JSON.stringify(dir)}, clean: true } })`)
+      )
+      await expect(createBuilder({ root: fixture.dir }).build(), dir).rejects.toThrow(
+        /output\.dir .* contains the directory of collection "posts" \(on disk, /
+      )
+      await expect(stat(join(fixture.dir, 'content/posts/a.md'))).resolves.toBeTruthy()
     }
   })
 
