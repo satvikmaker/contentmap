@@ -473,6 +473,52 @@ export default defineConfig({ collections: { posts, notes } })
     }
   })
 
+  fixtureTest('reloads for an import the config gained while watching', async ({ fixture }) => {
+    // The watcher classified events against the config it started with, so a
+    // file imported only after a reload was watched, but its edits were taken
+    // for content and never reloaded the config.
+    //
+    // No zod here: a reload after a dependency edit goes through jiti, which
+    // resolves packages from the fixture, and a temp directory has none.
+    const schema = `{ '~standard': { version: 1, vendor: 'test', validate: value => ({ value }) } }`
+    await fixture.write('contentmap.config.ts', CONFIG)
+    await fixture.write('content/a.md', '---\ntitle: A\n---\nx')
+
+    const builder = createBuilder({ root: fixture.dir })
+    await builder.build()
+    const activity = record(builder)
+    await builder.watch({ debounce: 20 })
+    try {
+      await fixture.write('extra.ts', "export const label = 'first'\n")
+      await fixture.write(
+        'contentmap.config.ts',
+        `import { defineConfig, defineCollection } from ${JSON.stringify(SRC)}
+import { label } from './extra.ts'
+const posts = defineCollection({ name: 'posts', directory: 'content', include: '**/*.md', schema: ${schema}, transform: doc => ({ ...doc, label }) })
+export default defineConfig({ collections: { posts } })
+`
+      )
+      await until(async () => {
+        expect(await readFile(join(fixture.dir, '.contentmap/posts/a.js'), 'utf8')).toContain(
+          'first'
+        )
+      }, activity)
+
+      let n = 0
+      const rewrite = periodically(2_000)
+      await until(async () => {
+        await rewrite(() =>
+          writeFile(join(fixture.dir, 'extra.ts'), `export const label = 'second-${n++}'\n`)
+        )
+        expect(await readFile(join(fixture.dir, '.contentmap/posts/a.js'), 'utf8')).toContain(
+          'second-'
+        )
+      }, activity)
+    } finally {
+      await builder.close()
+    }
+  })
+
   fixtureTest('rebuilds when a file named by addWatchFile changes', async ({ fixture }) => {
     // The document itself never changes on disk, so nothing else would notice.
     await fixture.write('data/extra.txt', 'one')
