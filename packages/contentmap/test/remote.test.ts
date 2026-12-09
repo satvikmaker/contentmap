@@ -271,6 +271,29 @@ describe('remote collections', () => {
     expect(index).not.toContain('"v1"')
   })
 
+  fixtureTest('a Date in a record survives the snapshot', async ({ fixture }) => {
+    // The snapshot went through plain JSON, so a mapper's Date came back as a
+    // string and the next build failed `z.date()` on content nobody touched.
+    await fixture.write(
+      'contentmap.config.ts',
+      `import { defineConfig, defineCollection, http } from ${JSON.stringify(SRC)}\n` +
+        `import { z } from 'zod'\n` +
+        `const releases = defineCollection({\n` +
+        `  name: 'releases',\n` +
+        `  loader: http({ url: 'https://example.invalid/releases', select: (p) => p.items,\n` +
+        `    id: (r) => r.slug, data: (r) => ({ slug: r.slug, at: new Date('2026-01-02T00:00:00Z') }),\n` +
+        `    fetch: ${OK_FETCH} }),\n` +
+        `  schema: z.object({ slug: z.string(), at: z.date() })\n` +
+        `})\n` +
+        `export default defineConfig({ collections: { releases } })\n`
+    )
+    expect((await createBuilder({ root: fixture.dir }).build()).errors).toBe(0)
+
+    const second = await createBuilder({ root: fixture.dir, frozen: true }).build()
+    expect(second.diagnostics).toEqual([])
+    expect(second.documents).toBe(2)
+  })
+
   fixtureTest('a changed mapper re-maps an unchanged payload', async ({ fixture }) => {
     // The payload digest decided whether anything changed, so editing `data`,
     // `id`, `body` or `select` did nothing until the server's content moved —
