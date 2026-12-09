@@ -394,6 +394,58 @@ const posts = defineCollection({
     expect(a.match(/"A"/g)).toHaveLength(1)
   })
 
+  fixtureTest('embeds siblings without the build-internal digest', async ({ fixture }) => {
+    // A transform that embedded `ctx.siblings()` wrote each sibling's
+    // `_meta.digest` into the generated module, which every other path strips.
+    await fixture.write(
+      'contentmap.config.ts',
+      `${head}
+const posts = defineCollection({
+  name: 'posts', directory: 'content/posts', include: '**/*.md',
+  schema: z.object({ title: z.string() }),
+  transform: async (doc, ctx) => ({ title: doc.title, related: await ctx.siblings() })
+})
+export default defineConfig({ collections: { posts } })`
+    )
+    await fixture.write('content/posts/a.md', '---\ntitle: A\n---\nx')
+    await fixture.write('content/posts/b.md', '---\ntitle: B\n---\nx')
+
+    const result = await createBuilder({ root: fixture.dir }).build()
+    expect(result.errors).toBe(0)
+    const a = await readFile(join(fixture.dir, '.contentmap/posts/a.js'), 'utf8')
+    expect(a).toContain('"b.md"')
+    expect(a).not.toMatch(/\bdigest\b/)
+  })
+
+  fixtureTest('still rebuilds when a sibling changes only in its body', async ({ fixture }) => {
+    // The dependency digest of siblings() no longer includes `_meta.digest`
+    // (the file's hash), so it must still see a body edit the schema keeps.
+    await fixture.write(
+      'contentmap.config.ts',
+      `${head}
+const posts = defineCollection({
+  name: 'posts', directory: 'content/posts', include: '**/*.md',
+  schema: z.object({ title: z.string(), content: z.string() }),
+  transform: async (doc, ctx) => ({ title: doc.title, bodies: (await ctx.siblings()).map(s => s.content) })
+})
+export default defineConfig({ collections: { posts } })`
+    )
+    await fixture.write('content/posts/a.md', '---\ntitle: A\n---\nx')
+    await fixture.write('content/posts/b.md', '---\ntitle: B\n---\nfirst body')
+    const builder = createBuilder({ root: fixture.dir })
+    await builder.build()
+    expect(await readFile(join(fixture.dir, '.contentmap/posts/a.js'), 'utf8')).toContain(
+      'first body'
+    )
+
+    await new Promise(r => setTimeout(r, 10))
+    await fixture.write('content/posts/b.md', '---\ntitle: B\n---\nsecond body')
+    await builder.build()
+    expect(await readFile(join(fixture.dir, '.contentmap/posts/a.js'), 'utf8')).toContain(
+      'second body'
+    )
+  })
+
   fixtureTest('rebuilds siblings when a document is added', async ({ fixture }) => {
     await fixture.write(
       'contentmap.config.ts',

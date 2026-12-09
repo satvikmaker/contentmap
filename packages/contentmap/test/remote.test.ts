@@ -668,6 +668,28 @@ describe("remote collections share the file path's invariants", () => {
     }
   )
 
+  fixtureTest('siblings() of records carries no digest into the output', async ({ fixture }) => {
+    // The record's digest went into `_meta` and from there into the module
+    // of any document that embedded a sibling.
+    await fixture.write(
+      'contentmap.config.ts',
+      `import { defineConfig, defineCollection, http } from ${JSON.stringify(SRC)}\n` +
+        `import { z } from 'zod'\n` +
+        `const releases = defineCollection({\n` +
+        `  name: 'releases',\n` +
+        `  loader: http({ url: 'https://x.invalid/r', select: p => p.items, id: r => r.slug, fetch: async () => new Response(${JSON.stringify(RECORDS)}, { status: 200 }) }),\n` +
+        `  schema: z.object({ slug: z.string(), version: z.string(), notes: z.string() }),\n` +
+        `  transform: async (doc, ctx) => ({ slug: doc.slug, others: await ctx.siblings() })\n` +
+        `})\n` +
+        `export default defineConfig({ collections: { releases } })\n`
+    )
+    const result = await createBuilder({ root: fixture.dir }).build()
+    expect(result.errors).toBe(0)
+    const v1 = await readFile(join(fixture.dir, '.contentmap/releases/v1.js'), 'utf8')
+    expect(v1).toContain('"v2"')
+    expect(v1).not.toMatch(/\bdigest\b/)
+  })
+
   fixtureTest('siblings() sees the other records, not an empty list', async ({ fixture }) => {
     // Reading the built entries would return nothing, because they do not
     // exist yet while this collection's own transforms are running.

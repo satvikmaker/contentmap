@@ -74,6 +74,26 @@ describe('applySort', () => {
     expect(entries[0]!.id).toBe(String(n - 1))
     expect(entries[n - 1]!.id).toBe('0')
   })
+
+  it('hands the comparator documents without the build-internal digest', () => {
+    // Every other API strips `_meta.digest`, and the types say it is absent,
+    // but a `sort` comparator was given the stored meta as it is.
+    const entries = ['b', 'a'].map(id => ({
+      id,
+      data: { title: id },
+      meta: { id, filePath: `${id}.md`, digest: `digest-of-${id}` }
+    })) as unknown as Parameters<typeof applySort>[0]
+    const seen: object[] = []
+    applySort(entries, (a, b) => {
+      seen.push(a._meta, b._meta)
+      return a._meta.id < b._meta.id ? -1 : 1
+    })
+    expect(entries.map(e => e.id)).toEqual(['a', 'b'])
+    expect(seen.length).toBeGreaterThan(0)
+    for (const meta of seen) expect(meta).not.toHaveProperty('digest')
+    // The stored entries keep it: the build still needs it.
+    expect(entries[0]!.meta.digest).toBe('digest-of-a')
+  })
 })
 
 describe('writeFileAtomic', () => {
