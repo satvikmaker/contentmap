@@ -315,6 +315,48 @@ describe('velite spreads', () => {
   })
 })
 
+describe('velite helpers', () => {
+  const result = fixture('velite-helpers')
+  const schema = result.config.slice(0, result.config.indexOf('transform:'))
+  const field = (name: string): string | undefined =>
+    schema.match(new RegExp(`^ {4}${name}: (.+?),?$`, 'm'))?.[1]
+
+  it('replaces helpers nested inside zod, rather than renaming them to zod', () => {
+    // `s.array(s.image())` became `z.array(z.image())`. zod has no `image`,
+    // so the config threw on load, and the report said nothing about it.
+    expect(result.config).not.toMatch(/z\.(?:image|isodate|raw|unique)\(/)
+    expect(field('gallery')).toBe('z.array(z.string()).optional()')
+    expect(field('seo')).toBe('z.object({ og: z.string(), published: z.coerce.date() }).optional()')
+    expect(note(result, 'posts.gallery (s.image)')?.kind).toBe('manual')
+    expect(note(result, 'posts.seo (s.isodate)')?.kind).toBe('review')
+  })
+
+  it('keeps the chain after a helper', () => {
+    // `s.isodate().optional()` became `z.coerce.date()`: required, so every
+    // post without the field failed validation.
+    expect(field('updated')).toBe('z.coerce.date().optional()')
+    expect(field('cover')).toBe('z.string().optional()')
+  })
+
+  it('fills a raw field from the body, in transform', () => {
+    // A `raw: z.string()` field is never handed the body — contentmap puts it
+    // in `content` — so every document failed validation on it.
+    expect(field('raw')).toBeUndefined()
+    expect(result.config).toContain('transform: (doc, ctx) => ({')
+    expect(result.config).toContain('raw: ctx.body')
+    expect(result.config).not.toContain('content: z.string()')
+  })
+
+  it('keeps a unique field, and points at siblings() rather than a cycle', () => {
+    expect(field('code')).toBe('z.string()')
+    const hint = note(result, 'posts.code (s.unique)')?.hint ?? ''
+    // The old hint said to read `ctx.documents(...)`, which for the
+    // collection's own documents is a cycle the build aborts on.
+    expect(hint).toContain('(await ctx.siblings()).some(other => other.code === doc.code)')
+    expect(hint).not.toMatch(/that reads `ctx\.documents/)
+  })
+})
+
 describe('content-collections spreads', () => {
   const result = fixture('content-collections-spreads')
 
