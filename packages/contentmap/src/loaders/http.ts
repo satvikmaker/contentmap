@@ -58,17 +58,25 @@ export function http<T = unknown>(options: HttpLoaderOptions<T>): Loader {
   return defineLoader({
     name: 'http',
     async load(ctx: LoaderContext): Promise<LoadResult> {
-      const cached = ctx.snapshot()
+      const snapshot = ctx.snapshot()
 
       if (ctx.frozen) {
         // --frozen is the lockfile equivalent for content: never reach the
         // network, and fail rather than silently produce a different build.
-        if (cached) return { records: cached, fromCache: true }
+        if (snapshot) return { records: snapshot, fromCache: true }
         throw new RemoteFetchError(
           `Collection "${ctx.collection}" has no cached data and --frozen forbids fetching`,
           'Run once without --frozen to populate the cache, and commit it if you need reproducible builds.'
         )
       }
+
+      // The snapshot holds records AFTER `select`, `id`, `data` and `body`
+      // ran. Under a different config those mappers may have changed, so the
+      // records are stale even though the payload is not: no shortcut below
+      // may answer with them, and no conditional request may invite a 304
+      // that leaves nothing to re-map. A failed request still falls back to
+      // the snapshot, which beats no content at all.
+      const cached = ctx.meta.get('configDigest') === ctx.config.configDigest ? snapshot : undefined
 
       if (typeof revalidate === 'object' && cached && !ctx.forced) {
         const fetchedAt = Number(ctx.meta.get('fetchedAt') ?? 0)
@@ -94,7 +102,7 @@ export function http<T = unknown>(options: HttpLoaderOptions<T>): Loader {
       try {
         response = await doFetch(url, { headers, signal: ctx.signal })
       } catch (error) {
-        return handleFailure(ctx, cached, onError, (error as Error).message)
+        return handleFailure(ctx, snapshot, onError, (error as Error).message)
       }
 
       // 304 costs one round trip and no parsing at all.
@@ -105,7 +113,7 @@ export function http<T = unknown>(options: HttpLoaderOptions<T>): Loader {
       }
 
       if (!response.ok) {
-        return handleFailure(ctx, cached, onError, `${response.status} ${response.statusText}`)
+        return handleFailure(ctx, snapshot, onError, `${response.status} ${response.statusText}`)
       }
 
       const text = await response.text()
@@ -121,14 +129,14 @@ export function http<T = unknown>(options: HttpLoaderOptions<T>): Loader {
       try {
         payload = JSON.parse(text)
       } catch (error) {
-        return handleFailure(ctx, cached, onError, `invalid JSON: ${(error as Error).message}`)
+        return handleFailure(ctx, snapshot, onError, `invalid JSON: ${(error as Error).message}`)
       }
 
       const items = options.select ? options.select(payload) : (payload as readonly T[])
       if (!Array.isArray(items)) {
         return handleFailure(
           ctx,
-          cached,
+          snapshot,
           onError,
           'expected an array of records; use `select` to point at one'
         )
@@ -151,6 +159,7 @@ export function http<T = unknown>(options: HttpLoaderOptions<T>): Loader {
       if (etag) ctx.meta.set('etag', etag)
       if (lastModified) ctx.meta.set('lastModified', lastModified)
       ctx.meta.set('digest', digest)
+      ctx.meta.set('configDigest', ctx.config.configDigest)
       ctx.meta.set('fetchedAt', String(Date.now()))
       ctx.save(records)
 
