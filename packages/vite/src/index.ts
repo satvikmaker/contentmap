@@ -4,6 +4,7 @@ import {
   createBuilder,
   formatDiagnostics,
   type Builder,
+  type BuilderEvent,
   type BuilderOptions,
   type BuildResult
 } from 'contentmap'
@@ -50,6 +51,7 @@ interface HotChannelLike {
 
 interface LoggerLike {
   info(msg: string): void
+  warn?(msg: string): void
   error?(msg: string): void
 }
 
@@ -103,6 +105,9 @@ const sessions = new Map<
   string,
   { builder: Builder; build: Promise<BuildResult>; refs: number; reported: boolean }
 >()
+
+/** Builders already forwarding their warnings, so none is reported twice. */
+const warned = new WeakSet<Builder>()
 
 export function contentmap(options: ContentmapPluginOptions = {}): VitePluginLike {
   const { isEnabled, logging = true, ...builderOptions } = options
@@ -176,11 +181,16 @@ export function contentmap(options: ContentmapPluginOptions = {}): VitePluginLik
 
       // configResolved, not buildStart: buildStart fires once per environment.
       const key = sessionKey
-      const session = sessions.get(key) ?? {
-        builder,
-        build: builder.build(),
-        refs: 0,
-        reported: false
+      let session = sessions.get(key)
+      if (!session) {
+        // Once per builder, whichever instance creates the session. `on`
+        // replays what was already emitted, so the first build's warnings
+        // arrive too.
+        if (!warned.has(builder)) {
+          warned.add(builder)
+          builder.on(warnings(config.logger))
+        }
+        session = { builder, build: builder.build(), refs: 0, reported: false }
       }
       sessions.set(key, session)
       if (!held) {
@@ -250,6 +260,25 @@ export function contentmap(options: ContentmapPluginOptions = {}): VitePluginLik
     }
   }
   return plugin
+}
+
+/**
+ * Forward the builder's warnings to where the host prints its own.
+ *
+ * They are what the builder says when it carries on in a degraded state: a
+ * config edit that failed to load and was ignored, a rebuild that threw, a
+ * remote collection served from its last successful fetch. Reading only
+ * `build:end` left all three silent, so a broken config was saved, nothing
+ * changed, and nothing said why. Deliberately not tied to `logging`, which
+ * quiets the per-rebuild summary, not problems.
+ */
+function warnings(logger: LoggerLike | undefined) {
+  return (event: BuilderEvent): void => {
+    if (event.type !== 'log' || event.level !== 'warn') return
+    const text = `contentmap: ${event.message}`
+    if (logger?.warn) logger.warn(text)
+    else process.stderr.write(`${text}\n`)
+  }
 }
 
 /** Print a failed build where the host prints its own errors. */
