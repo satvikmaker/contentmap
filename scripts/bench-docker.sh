@@ -8,7 +8,10 @@
 # ranking.
 #
 #   scripts/bench-docker.sh                 # writes website/content/benchmarks/<date>-docker.json
-#   BENCH_LABEL=server BENCH_HOST_LABEL="…" scripts/bench-docker.sh
+#   BENCH_LABEL=server BENCH_HOST_LABEL="…" BENCH_DEDICATED=1 scripts/bench-docker.sh
+#
+# BENCH_DEDICATED=1 says nothing else ran on the machine. Without it the
+# timings are recorded but published as orientation only.
 #   BENCH_ARGS="--rounds 3 --corpus 200" scripts/bench-docker.sh
 #
 # Needs Docker and nothing else: the repository is copied into the container,
@@ -73,7 +76,7 @@ COPYFILE_DISABLE=1 tar -c \
     -e BENCH_CPUSET="0-$last_cpu" -e BENCH_MEMORY="$MEMORY" -e BENCH_COMMIT="$commit" \
     -e BENCH_HOST_CPU="$host_cpu" -e BENCH_HOST_OS="$host_os" -e BENCH_HOST_KERNEL="$(uname -r)" \
     -e BENCH_HOST_CPUS="$host_cpus" -e BENCH_HOST_MEMORY_GB="$host_mem_gb" \
-    -e BENCH_HOST_LABEL="${BENCH_HOST_LABEL:-}" \
+    -e BENCH_HOST_LABEL="${BENCH_HOST_LABEL:-}" -e BENCH_DEDICATED="${BENCH_DEDICATED:-0}" \
     -e COREPACK_ENABLE_DOWNLOAD_PROMPT=0 -e CI=1 \
     -v "$OUT_DIR:/out" \
     "$IMAGE" bash -euo pipefail -c "
