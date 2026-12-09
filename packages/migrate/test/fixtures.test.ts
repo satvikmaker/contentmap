@@ -144,6 +144,17 @@ describe('mdx', () => {
     expect(result.config).toContain('compiled: body.code.length > 0')
   })
 
+  it('says what replaces useMDXComponent, which the Remove step uninstalls', () => {
+    // The note said `useMDXComponent(post.body.code)` "keeps working". It comes
+    // from next-contentlayer2, and the same run tells the user to `npm rm` it:
+    // following both instructions broke every MDX page.
+    const hint = note(result, 'posts.body')?.hint ?? ''
+    expect(hint).not.toContain('keeps working')
+    expect(hint).toContain('next-contentlayer2')
+    expect(hint).toContain("getMDXComponent` from `mdx-bundler/client`")
+    expect(hint).toContain('`run()` from @mdx-js/mdx')
+  })
+
   it('says what it dropped', () => {
     expect(note(result, 'mdx.cwd')?.message).toBe('dropped')
     expect(result.config).not.toContain('process.cwd')
