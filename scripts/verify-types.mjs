@@ -177,7 +177,9 @@ try {
   )
   await writeFile(
     join(options, 'consumer.ts'),
-    `import { articles, bare, cards, inlined, notes } from './.contentmap/index.js'\n` +
+    `import { defineCollection, type AnyDocument, type DocumentOf } from 'contentmap'\n` +
+      `import { z } from 'zod'\n` +
+      `import { articles, bare, cards, inlined, notes } from './.contentmap/index.js'\n` +
       `import type { Article, InlinedIndex, NoteIndex } from './.contentmap/index.js'\n\n` +
       `type IsNever<T> = [T] extends [never] ? true : false\n\n` +
       `// A name that differs from the config key: the types were all \`never\`.\n` +
@@ -209,7 +211,16 @@ try {
       `export const inlinedContent: string = inlined.where({ tag: 'news' }).first()!.content\n` +
       `export const inlinedRow: InlinedIndex = inlined.all()[0]!\n` +
       `// @ts-expect-error digest is build-internal and never emitted\n` +
-      `inlined.all()[0]!._meta.digest\n`
+      `inlined.all()[0]!._meta.digest\n\n` +
+      `// What afterBuild's documents() and a transform's resolve() hand over:\n` +
+      `// \`digest\` is stripped from those too.\n` +
+      `const people = defineCollection({ ${files}, schema: z.object({ name: z.string() }) })\n` +
+      `export const personPath = (p: DocumentOf<typeof people>): string => p._meta.fileName\n` +
+      `// @ts-expect-error digest is stripped before a document is handed over\n` +
+      `export const personDigest = (p: DocumentOf<typeof people>): string => p._meta.digest\n` +
+      `export const anyPath = (d: AnyDocument): string => d._meta.path\n` +
+      `// @ts-expect-error digest is stripped before a document is handed over\n` +
+      `export const anyDigest = (d: AnyDocument): string => d._meta.digest\n`
   )
   const optionsBuilt = spawnSync(process.execPath, [cli, 'build'], {
     cwd: options,
@@ -231,7 +242,7 @@ try {
     process.exitCode = 1
   } else if (optionsTsc.status === 0) {
     console.log(
-      'PASS  generated types follow the config key, `index`, `heavy`, `format` and what `_meta` holds'
+      'PASS  generated and exported types follow the config key, `index`, `heavy`, `format` and what `_meta` holds'
     )
   } else {
     console.log('FAIL  generated types do not match the collection options')

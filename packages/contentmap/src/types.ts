@@ -303,7 +303,7 @@ export type DocumentOf<C> =
   C extends CollectionDefinition<infer S, infer O>
     ? (unknown extends O ? InferOutput<S> : O) extends infer Data
       ? Data extends Record<string, unknown>
-        ? Data & { _meta: DocumentMeta }
+        ? Data & { _meta: Omit<DocumentMeta, 'digest'> }
         : AnyDocument
       : AnyDocument
     : AnyDocument
@@ -379,8 +379,12 @@ export interface CollectionDefinition<
   format?: EmitFormat
 }
 
-/** A document as a `sort` comparator sees it: schema output plus `_meta`. */
-export type AnyDocument = Record<string, unknown> & { _meta: DocumentMeta }
+/**
+ * A document as a `sort` comparator, a transform's `ctx.resolve()` and an
+ * `afterBuild` hook see it: schema output plus `_meta`. The build-internal
+ * `digest` is stripped before documents are handed over, so it is not offered.
+ */
+export type AnyDocument = Record<string, unknown> & { _meta: Omit<DocumentMeta, 'digest'> }
 
 /**
  * Compile-time rejection carrying a human-readable sentence.
