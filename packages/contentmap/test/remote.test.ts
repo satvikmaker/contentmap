@@ -270,6 +270,51 @@ describe('remote collections', () => {
     expect(index).toContain('"v3"')
     expect(index).not.toContain('"v1"')
   })
+
+  fixtureTest('a changed mapper re-maps an unchanged payload', async ({ fixture }) => {
+    // The payload digest decided whether anything changed, so editing `data`,
+    // `id`, `body` or `select` did nothing until the server's content moved —
+    // not even with --clean, which keeps the remote cache.
+    const loader = (notes: string) => `http({
+      url: 'https://example.invalid/releases',
+      select: (p) => p.items,
+      id: (r) => r.slug,
+      data: (r) => ({ ...r, notes: ${notes} }),
+      fetch: async () => new Response(${JSON.stringify(RECORDS)}, { status: 200, headers: { etag: 'W/"abc"' } })
+    })`
+    await fixture.write('contentmap.config.ts', config(loader('r.notes')))
+    await createBuilder({ root: fixture.dir }).build()
+
+    await fixture.write('contentmap.config.ts', config(loader('r.notes.toUpperCase()')))
+    const second = await createBuilder({ root: fixture.dir, clean: true }).build()
+
+    expect(second.errors).toBe(0)
+    const index = await readFile(join(fixture.dir, '.contentmap/releases/index.js'), 'utf8')
+    expect(index).toContain('"SECOND"')
+  })
+
+  fixtureTest('a changed mapper does not send a conditional request', async ({ fixture }) => {
+    // A 304 carries no body, so there would be nothing to re-map.
+    const script = `async (_u, init) => {
+      if (init?.headers?.['If-None-Match']) return new Response('', { status: 304 })
+      return new Response(${JSON.stringify(RECORDS)}, { status: 200, headers: { etag: 'W/"abc"' } })
+    }`
+    const loader = (notes: string) => `http({
+      url: 'https://example.invalid/releases',
+      select: (p) => p.items,
+      id: (r) => r.slug,
+      data: (r) => ({ ...r, notes: ${notes} }),
+      fetch: ${script}
+    })`
+    await fixture.write('contentmap.config.ts', config(loader('r.notes')))
+    await createBuilder({ root: fixture.dir }).build()
+
+    await fixture.write('contentmap.config.ts', config(loader("'changed'")))
+    await createBuilder({ root: fixture.dir }).build()
+
+    const index = await readFile(join(fixture.dir, '.contentmap/releases/index.js'), 'utf8')
+    expect(index).toContain('"changed"')
+  })
 })
 
 describe("remote collections share the file path's invariants", () => {
