@@ -163,6 +163,10 @@ describe('mdx', () => {
     expect(hint).toContain('next-contentlayer2')
     expect(hint).toContain("getMDXComponent` from `mdx-bundler/client`")
     expect(hint).toContain('`run()` from @mdx-js/mdx')
+    // Neither is a dependency of a contentlayer project; mdx-bundler came
+    // with contentlayer2 and goes when it is uninstalled.
+    expect(hint).toContain('`npm i mdx-bundler`')
+    expect(hint).toContain('`npm i @mdx-js/mdx`')
   })
 
   it('says what it dropped', () => {
