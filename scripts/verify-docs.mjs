@@ -69,13 +69,35 @@ try {
     })
   )
 
-  // Doc examples import plugins from the wider ecosystem. Whether those are
-  // installed here is not the question; whether OUR options are spelled right
-  // is. Declared as `any` so a missing third-party package cannot mask, or
-  // manufacture, a failure.
+  // Doc examples import plugins from the wider ecosystem. Whether a given one
+  // is installed here is not the question; whether OUR options accept it is.
+  //
+  // So a rehype or remark plugin is typed as a real one, not as `any`: the
+  // `any` shim let `UnifiedPlugin` reject every typed rehype plugin, the
+  // README's own example included, while this check passed. rehype-slug and
+  // remark-gfm are @contentmap/unified's own dependencies, with the published
+  // types, and stand in for any `rehype-*` or `remark-*` that does not
+  // resolve; ones that do resolve keep their own types.
+  for (const plugin of ['rehype-slug', 'remark-gfm']) {
+    await symlink(
+      join(repo, 'packages/unified/node_modules', plugin),
+      join(root, 'node_modules', plugin),
+      'dir'
+    )
+  }
+  // The rest are typed loosely, as `any`: docs import them for context, and
+  // their own types are not what an example is checking.
   await writeFile(
     join(root, 'shims.d.ts'),
-    "declare module 'rehype-*'\ndeclare module 'remark-*'\ndeclare module 'astro:content'\ndeclare module 'velite'\n"
+    [
+      "declare module 'rehype-*' { const plugin: typeof import('rehype-slug').default; export default plugin }",
+      "declare module 'remark-*' { const plugin: typeof import('remark-gfm').default; export default plugin }",
+      "declare module 'astro:content'",
+      "declare module 'velite'",
+      "declare module 'fumadocs-core/*'",
+      "declare module '@markdoc/markdoc'",
+      ''
+    ].join('\n')
   )
 
   let n = 0
