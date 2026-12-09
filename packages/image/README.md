@@ -58,7 +58,7 @@ Placeholders need pixels, so they use [sharp](https://sharp.pixelplumbing.com), 
 
 A thumbhash placeholder is a 21-byte hash, expanded at build time into a PNG data URL of a few kilobytes, so the client needs no decoder. `sampleSize` (a whole number from 1 to 100, default 100) is the longest edge of the copy the hash is taken from.
 
-A field that holds an image is carried in the collection's index like any other field, data URL included. For a list of many documents with covers, list the field in the collection's `heavy` option to keep it in the per-document module (`heavy` replaces the default list, so keep `content` and the rest: `heavy: ['content', 'html', 'cover']`), or turn placeholders off.
+A field that holds an image is carried in the collection's index like any other field, data URL included. For a list of many documents with covers, list the field in the collection's `heavy` option to keep it in the per-document module (`heavy` replaces the default list, so repeat it: `heavy: ['content', 'html', 'mdx', 'body', 'raw', 'cover']`), or turn placeholders off.
 
 ## Links
 
