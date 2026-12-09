@@ -1,5 +1,5 @@
 {
-  "posts": { "hello": { "title": "Hello", "tags": ["a", "b"] } },
+  "posts": { "hello": { "title": "Hello", "tags": ["a", "b"], "content": { "$contains": "Body." } } },
   "notes": { "one": { "text": "A note" } },
   "pages": { "about": { "heading": "About" } }
 }

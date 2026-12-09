@@ -406,18 +406,42 @@ describe('content-collections function schemas', () => {
   it('turns `(z) => ({ … })` into the z.object it describes', () => {
     // Copied unchanged, the schema was a function: contentmap cannot validate
     // with one, the build failed, and the report said nothing needed attention.
+    // With `content`, which content-collections before 0.12, the versions
+    // that took a function, added to every frontmatter document unasked.
+    // contentmap passes only what the schema declares, so `doc.content` was
+    // undefined.
     expect(result.config).toContain(
-      'schema: z.object({\n    title: z.string(),\n    tags: z.array(z.string()).optional()\n  })'
+      'schema: z.object({\n    content: z.string(),\n    title: z.string(),\n    tags: z.array(z.string()).optional()\n  })'
     )
+    expect(note(result, 'posts.schema')?.message).toContain('with the `content` field')
   })
 
   it('renames the parameter when it is not called z', () => {
-    expect(result.config).toContain('schema: z.object({ text: z.string().min(1) })')
+    expect(result.config).toContain('schema: z.object({ content: z.string(), text: z.string().min(1) })')
     expect(result.config).not.toContain('zod.')
   })
 
   it('calls a block body with zod rather than guessing at it', () => {
-    expect(result.config).toMatch(/schema: z\.object\(\(z => \{[\s\S]*return \{ heading \}\n {2}\}\)\(z\)\)/)
+    expect(result.config).toMatch(
+      /schema: z\.object\(\{ content: z\.string\(\), \.\.\.\(z => \{[\s\S]*return \{ heading \}\n {2}\}\)\(z\) \}\)/
+    )
+  })
+
+  it('adds no `content` where the parser gives none, or the shape has one', () => {
+    const lift = (props: string) =>
+      migrate(
+        `import { defineCollection, defineConfig } from '@content-collections/core'
+const posts = defineCollection({ name: 'posts', directory: 'p', include: '*.yaml', ${props} })
+export default defineConfig({ collections: [posts] })
+`,
+        'content-collections'
+      ).config
+    expect(lift("parser: 'yaml', schema: z => ({ title: z.string() })")).toContain(
+      'schema: z.object({ title: z.string() })'
+    )
+    expect(lift('schema: z => ({ title: z.string(), content: z.string().min(1) })')).toContain(
+      'schema: z.object({ title: z.string(), content: z.string().min(1) })'
+    )
   })
 
   it('says so in the report', () => {

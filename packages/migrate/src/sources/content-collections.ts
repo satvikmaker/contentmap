@@ -94,16 +94,29 @@ export function migrateContentCollections(file: ts.SourceFile): EmitPlan {
       // Older content-collections took a function handed zod, returning the
       // shape. Copied as written it was a function where contentmap needs a
       // schema: the build failed, and the report said nothing was wrong.
-      const lifted = functionSchema(schema)
-      plan.schema = lifted ?? text(schema)
+      //
+      // That form is from before 0.12, where the frontmatter parser (the
+      // default) also put the body in `content` whether the schema named it
+      // or not. contentmap passes only what the schema declares, so
+      // without `content` a transform reading `doc.content` threw.
+      const implicitContent = parser === undefined || parser === 'frontmatter'
+      const lifted = functionSchema(schema, implicitContent)
+      plan.schema = lifted?.code ?? text(schema)
       carry.push(schema)
       if (lifted !== undefined) {
         notes.push({
           kind: 'review',
           collection: key,
           subject: 'schema',
-          message: 'was a function returning the shape; contentmap takes the schema itself, so it became a `z.object()`',
-          hint: 'The `z` in it is now the zod this config imports.'
+          message:
+            'was a function returning the shape; contentmap takes the schema itself, so it became a `z.object()`' +
+            (lifted.addedContent ? ', with the `content` field content-collections added to it' : ''),
+          hint:
+            'The `z` in it is now the zod this config imports.' +
+            (lifted.addedContent
+              ? ' content-collections before 0.12 gave every document its body as `content` without the ' +
+                'schema naming it; contentmap needs it declared, so `content: z.string()` was added.'
+              : '')
         })
       }
     }
@@ -643,7 +656,10 @@ function contextFor(node: ts.Expression): ContextUse {
  * something else. Anything else, a block body or a named function, is called
  * as written with zod, which is exactly what content-collections did with it.
  */
-function functionSchema(node: ts.Expression): string | undefined {
+function functionSchema(
+  node: ts.Expression,
+  implicitContent: boolean
+): { code: string; addedContent: boolean } | undefined {
   const fn = functionLike(node)
   if (!fn) return undefined
   const first = fn.parameters[0]
@@ -653,10 +669,34 @@ function functionSchema(node: ts.Expression): string | undefined {
     while (ts.isParenthesizedExpression(body)) body = body.expression
     if (ts.isObjectLiteralExpression(body)) {
       const shape = renamed(body, param, 'z')
-      if (shape !== undefined) return `z.object(${shape})`
+      if (shape !== undefined) {
+        const add = implicitContent && !declaresContent(body)
+        return { code: `z.object(${add ? withContent(shape, body) : shape})`, addedContent: add }
+      }
     }
   }
-  return `z.object((${methodAsFunction(node, text(node))})(z))`
+  const called = `(${methodAsFunction(node, text(node))})(z)`
+  // First, so a `content` the function returns still wins.
+  return implicitContent
+    ? { code: `z.object({ content: z.string(), ...${called} })`, addedContent: true }
+    : { code: `z.object(${called})`, addedContent: false }
+}
+
+function declaresContent(shape: ts.ObjectLiteralExpression): boolean {
+  return shape.properties.some(
+    property =>
+      property.name !== undefined &&
+      (ts.isIdentifier(property.name) || ts.isStringLiteral(property.name)) &&
+      property.name.text === 'content'
+  )
+}
+
+/** `{ title: … }` as `{ content: z.string(), title: … }`, laid out as written. */
+function withContent(shape: string, body: ts.ObjectLiteralExpression): string {
+  if (body.properties.length === 0) return '{ content: z.string() }'
+  const indent = /^\{\n([ \t]*)/.exec(shape)?.[1]
+  if (indent !== undefined) return `{\n${indent}content: z.string(),${shape.slice(1)}`
+  return `{ content: z.string(), ${shape.slice(1).trimStart()}`
 }
 
 /**
