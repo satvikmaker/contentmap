@@ -170,14 +170,20 @@ function collectImports(into: Import[]) {
       }
       if (node.type !== 'mdxjsEsm') continue
       for (const statement of node.data?.estree?.body ?? []) {
-        const { type, source } = statement as { type: string; source?: { value?: unknown } | null }
+        const { type, source, loc } = statement as {
+          type: string
+          source?: { value?: unknown } | null
+          loc?: { start: { line: number } }
+        }
         if (
           (type === 'ImportDeclaration' ||
             type === 'ExportAllDeclaration' ||
             type === 'ExportNamedDeclaration') &&
           typeof source?.value === 'string'
         ) {
-          into.push({ source: source.value, line: node.position?.start.line })
+          // The statement's own line. Consecutive import lines are one ESM
+          // node, so the node's line is the first import's, whichever this is.
+          into.push({ source: source.value, line: loc?.start.line ?? node.position?.start.line })
         }
       }
     }
