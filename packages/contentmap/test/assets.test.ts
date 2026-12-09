@@ -389,6 +389,86 @@ describe('asset safety', () => {
     expect(result.documents).toBe(1)
   })
 
+  fixtureTest('refuses two different files under one hashless name', async ({ fixture }) => {
+    // With `[name].[ext]`, a/cover.png and b/cover.png both became cover.png:
+    // one silently replaced the other and both documents showed it.
+    const COVER =
+      'async (doc, ctx) => ({ title: doc.title, cover: await ctx.asset("./cover.png") })'
+    await fixture.write(
+      'contentmap.config.ts',
+      cfg(COVER, `, output: { assetsName: '[name].[ext]' }`)
+    )
+    await fixture.writeBytes('content/a/cover.png', PNG)
+    await fixture.writeBytes('content/b/cover.png', GIF)
+    await fixture.write('content/a/index.md', '---\ntitle: A\n---\nx')
+    await fixture.write('content/b/index.md', '---\ntitle: B\n---\nx')
+
+    const result = await createBuilder({ root: fixture.dir }).build()
+
+    expect(result.errors).toBe(1)
+    const d = result.diagnostics.find(x => x.code === 'CM_TRANSFORM')
+    expect(d?.message).toMatch(/both emit "cover\.png"/)
+    expect(d?.hint).toMatch(/\[hash\]/)
+  })
+
+  fixtureTest('refuses the same collision when one document is cached', async ({ fixture }) => {
+    // In a long-lived builder the first document is reused and never
+    // registers again, so only the readoption can see the clash.
+    const COVER =
+      'async (doc, ctx) => ({ title: doc.title, cover: await ctx.asset("./cover.png") })'
+    await fixture.write(
+      'contentmap.config.ts',
+      cfg(COVER, `, output: { assetsName: '[name].[ext]' }`)
+    )
+    await fixture.writeBytes('content/a/cover.png', PNG)
+    await fixture.write('content/a/index.md', '---\ntitle: A\n---\nx')
+    const builder = createBuilder({ root: fixture.dir })
+    expect((await builder.build()).errors).toBe(0)
+
+    await fixture.writeBytes('content/b/cover.png', GIF)
+    await fixture.write('content/b/index.md', '---\ntitle: B\n---\nx')
+    const second = await builder.build()
+
+    expect(second.errors).toBe(1)
+    expect(second.diagnostics[0]?.message).toMatch(/both emit "cover\.png"/)
+  })
+
+  fixtureTest('accepts one file referenced twice under a hashless name', async ({ fixture }) => {
+    const COVER =
+      'async (doc, ctx) => ({ title: doc.title, cover: await ctx.asset("../cover.png") })'
+    await fixture.write(
+      'contentmap.config.ts',
+      cfg(COVER, `, output: { assetsName: '[name].[ext]' }`)
+    )
+    await fixture.writeBytes('content/cover.png', PNG)
+    await fixture.write('content/a/index.md', '---\ntitle: A\n---\nx')
+    await fixture.write('content/b/index.md', '---\ntitle: B\n---\nx')
+
+    expect((await createBuilder({ root: fixture.dir }).build()).errors).toBe(0)
+  })
+
+  fixtureTest('recopies a same-size replacement under a hashless name', async ({ fixture }) => {
+    // The copier skipped a target of the right size, trusting the hash in the
+    // filename. Without `[hash]` there is none, so a replacement of the same
+    // size never reached the public directory.
+    const COVER =
+      'async (doc, ctx) => ({ title: doc.title, cover: await ctx.asset("./cover.txt") })'
+    await fixture.write(
+      'contentmap.config.ts',
+      cfg(COVER, `, output: { assetsName: '[name].[ext]' }`)
+    )
+    await fixture.write('content/cover.txt', 'first')
+    await fixture.write('content/a.md', '---\ntitle: A\n---\nx')
+    await createBuilder({ root: fixture.dir }).build()
+
+    await fixture.write('content/cover.txt', 'other')
+    await createBuilder({ root: fixture.dir }).build()
+
+    await expect(readFile(join(fixture.dir, 'public/_content/cover.txt'), 'utf8')).resolves.toBe(
+      'other'
+    )
+  })
+
   fixtureTest('derivations alone do not copy assets', async ({ fixture }) => {
     // plain()/toc()/readingTime() contain no URLs, so rewriting during them
     // would copy files for a document that never emits their links.

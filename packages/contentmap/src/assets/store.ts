@@ -1,11 +1,21 @@
 import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { digest as hashOf } from '../utils/digest.ts'
 import { withFdRetry } from '../utils/fd.ts'
 import { mapLimit } from '../utils/limit.ts'
 import { expandTemplate, joinUrl } from './naming.ts'
 
 const COPY_CONCURRENCY = 32
+
+/** Two different files expanded to one emitted name. */
+export class AssetNameCollisionError extends Error {
+  override readonly name = 'AssetNameCollisionError'
+  readonly hint =
+    'Put `[hash]` in `output.assetsName` (the default is `[name]-[hash:8].[ext]`), or rename one of the files.'
+  constructor(emitted: string, first: string, second: string) {
+    super(`"${first}" and "${second}" both emit "${emitted}"`)
+  }
+}
 
 export interface RegisteredAsset {
   /** Public URL, suffix included. */
@@ -79,6 +89,13 @@ export class AssetStore {
     const { buffer, digest, mtimeMs } = await read
     const name = expandTemplate(template, sourcePath, digest)
 
+    // Without `[hash]` in the template, two different files can expand to one
+    // name. Taking the second meant both documents showed it.
+    const claimed = this.#entries.get(name)
+    if (claimed && claimed.digest !== digest) {
+      throw new AssetNameCollisionError(name, claimed.sourcePath, sourcePath)
+    }
+
     const entry: Entry = { sourcePath, digest, size: buffer.byteLength, mtimeMs }
     this.#entries.set(name, entry)
     this.#known.set(name, entry)
@@ -121,8 +138,21 @@ export class AssetStore {
     return out.sort((a, b) => a.path.localeCompare(b.path))
   }
 
-  /** Carry a cached document's assets forward so they are not treated as orphans. */
-  adopt(documentId: string, names: readonly string[]): void {
+  /**
+   * Carry a cached document's assets forward so they are not treated as orphans.
+   *
+   * `deps` are the files the document was built from. A name this build has
+   * already given to a file outside them is the hashless collision `register`
+   * refuses, met from the other side: the cached document would silently show
+   * the other file.
+   */
+  adopt(documentId: string, names: readonly string[], deps: readonly AssetDependency[] = []): void {
+    for (const name of names) {
+      const claimed = this.#entries.get(name)
+      if (!claimed || deps.length === 0 || deps.some(d => d.digest === claimed.digest)) continue
+      const own = deps.find(d => basename(d.path) === basename(claimed.sourcePath)) ?? deps[0]!
+      throw new AssetNameCollisionError(name, claimed.sourcePath, own.path)
+    }
     this.#owners.set(documentId, new Set(names))
     for (const name of names) {
       const entry = this.#known.get(name)
@@ -180,8 +210,8 @@ export class AssetStore {
 
     const previous = await readManifest(manifestPath)
     if (this.#entries.size === 0) {
-      const removed = await this.#removeUnreferenced(outDir, previous)
-      await writeManifest(manifestPath, [])
+      const removed = await this.#removeUnreferenced(outDir, [...previous.keys()])
+      await writeManifest(manifestPath, this.#entries)
       return { written: 0, removed }
     }
     await mkdir(outDir, { recursive: true })
@@ -190,11 +220,20 @@ export class AssetStore {
     let written = 0
     await mapLimit(names, COPY_CONCURRENCY, async name => {
       const target = join(outDir, name)
-      // The filename contains the content hash, so a file already there with
-      // the right size is already the right bytes.
+      // A file already there with the right size is the right bytes only if
+      // the name says which bytes. The default template embeds the hash; one
+      // without `[hash]` does not, so the digest we last wrote under the name
+      // has to match as well, or a same-size replacement is never copied.
       const entry = this.#entries.get(name)!
       const existing = await stat(target).catch(() => undefined)
-      if (existing && existing.size === entry.size) return
+      const addressed = name.includes(entry.digest.slice(0, 8))
+      if (
+        existing &&
+        existing.size === entry.size &&
+        (addressed || previous.get(name) === entry.digest)
+      ) {
+        return
+      }
       await mkdir(dirname(target), { recursive: true })
       const buffer =
         this.#buffers.get(name) ?? (await withFdRetry(() => readFile(entry.sourcePath)))
@@ -203,8 +242,8 @@ export class AssetStore {
     })
 
     this.#buffers.clear()
-    const removed = await this.#removeUnreferenced(outDir, previous)
-    await writeManifest(manifestPath, names)
+    const removed = await this.#removeUnreferenced(outDir, [...previous.keys()])
+    await writeManifest(manifestPath, this.#entries)
     return { written, removed }
   }
 
@@ -219,18 +258,29 @@ export class AssetStore {
   }
 }
 
-async function readManifest(path: string): Promise<string[]> {
+/** Emitted name -> digest of the bytes written under it. */
+async function readManifest(path: string): Promise<Map<string, string | undefined>> {
   try {
     const parsed: unknown = JSON.parse(await readFile(path, 'utf8'))
-    return Array.isArray(parsed) ? parsed.filter(n => typeof n === 'string') : []
+    // Older manifests were a bare list of names, with no digests.
+    if (Array.isArray(parsed)) {
+      return new Map(parsed.filter(n => typeof n === 'string').map(n => [n, undefined]))
+    }
+    if (parsed && typeof parsed === 'object') {
+      return new Map(
+        Object.entries(parsed).filter((e): e is [string, string] => typeof e[1] === 'string')
+      )
+    }
   } catch {
-    return []
+    // absent or unreadable — nothing recorded
   }
+  return new Map()
 }
 
-async function writeManifest(path: string, names: readonly string[]): Promise<void> {
+async function writeManifest(path: string, entries: ReadonlyMap<string, Entry>): Promise<void> {
   await mkdir(dirname(path), { recursive: true })
-  await writeFile(path, JSON.stringify([...names].sort(), null, 0), 'utf8')
+  const sorted = [...entries.keys()].sort().map(name => [name, entries.get(name)!.digest])
+  await writeFile(path, JSON.stringify(Object.fromEntries(sorted)), 'utf8')
 }
 
 export interface AssetDependency {
