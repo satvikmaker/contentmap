@@ -1,3 +1,6 @@
+import { basename, dirname } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { isMainThread } from 'node:worker_threads'
 import {
   BuildFailedError,
   createBuilder,
@@ -26,6 +29,19 @@ export type NextConfigLike = Record<string, unknown>
 const started = new Map<string, Promise<BuildResult>>()
 
 /**
+ * `<pid>:<key>` of the process that built, in the environment Next hands its
+ * workers.
+ *
+ * `next build` evaluates next.config again in every worker it starts: child
+ * processes under webpack, a worker thread under Turbopack. A module-scoped
+ * guard spans neither, so each one built the content again and ran
+ * `afterBuild` again. Next copies whatever next.config set in `process.env`
+ * into the environment of those workers, so a worker can tell the process
+ * that started it already did the work.
+ */
+const MARKER = 'CONTENTMAP_NEXT_BUILD'
+
+/**
  * Run contentmap alongside Next.
  *
  * A config wrapper rather than a bundler plugin, and that is the whole design.
@@ -40,16 +56,38 @@ const started = new Map<string, Promise<BuildResult>>()
  * Returns a thenable: `await`ing it blocks until the first build has been
  * written, while spreading or enumerating it sees a plain config.
  */
-export function withContentmap(
-  nextConfig: NextConfigLike = {},
-  options: NextPluginOptions = {}
-): NextConfigLike & PromiseLike<NextConfigLike> {
-  const { watch = true, logging = true, ...builderOptions } = options
+export function withContentmap<C extends (...args: never[]) => unknown>(
+  nextConfig: C,
+  options?: NextPluginOptions
+): (...args: Parameters<C>) => Promise<Awaited<ReturnType<C>>>
+export function withContentmap<C extends object = {}>(
+  nextConfig?: C,
+  options?: NextPluginOptions
+): C & PromiseLike<C>
+/**
+ * Generic over the config, so it accepts what the project already has. The
+ * parameter was `Record<string, unknown>`, which an interface is not
+ * assignable to, so create-next-app's `const nextConfig: NextConfig` failed
+ * `next build`'s type check the moment it was wrapped.
+ *
+ * A function config — `(phase, { defaultConfig }) => config` — is wrapped
+ * rather than spread: spreading a function copies nothing, so the whole
+ * config was silently dropped.
+ */
+export function withContentmap(nextConfig: object = {}, options: NextPluginOptions = {}): unknown {
+  const { watch = true, logging = true, ...given } = options
+  // Next does not change directory: `next build apps/web` from the repository
+  // root runs here with the root as cwd, where there is no contentmap config.
+  const builderOptions: BuilderOptions =
+    given.root === undefined && given.config === undefined ? { ...given, root: projectDirectory() } : given
   const key = builderOptions.config ?? builderOptions.root ?? process.cwd()
 
-  const ready = shouldRun()
+  const ready = shouldRun(key)
     ? (started.get(key) ??
       (() => {
+        // Before anything is awaited: Next takes what next.config set in the
+        // environment once the module has evaluated, and passes it on.
+        process.env[MARKER] = `${process.pid}:${key}`
         const promise = run(builderOptions, { watch, logging })
         // Marked handled so a config nobody awaits cannot crash the process
         // with an unhandled rejection. Next awaits it, and sees the failure.
@@ -58,6 +96,15 @@ export function withContentmap(
         return promise
       })())
     : Promise.resolve(undefined)
+
+  if (typeof nextConfig === 'function') {
+    const config = nextConfig as (...args: unknown[]) => unknown
+    // Next calls it with (phase, { defaultConfig }) and awaits the result.
+    return async (...args: unknown[]) => {
+      await ready
+      return await config(...args)
+    }
+  }
 
   // Non-enumerable: `Object.keys`, spreads and JSON see an ordinary config,
   // while Next — which awaits the config — waits for generation to finish.
@@ -78,7 +125,43 @@ export function withContentmap(
         })
         .then(onFulfilled, onRejected)
     }
-  }) as NextConfigLike & PromiseLike<NextConfigLike>
+  })
+}
+
+/** Next's config file names, and the name it gives a transpiled next.config.ts. */
+const CONFIG_FILE = /^next\.config\.(?:[cm]?[jt]s|compiled\.js)$/
+
+/**
+ * The directory of the next.config that called `withContentmap`, which is the
+ * project Next is building. `process.cwd()` when it cannot be told.
+ *
+ * Next never says which directory it is building, not even to a function
+ * config, so it is read off the call: the caller's frame names the file Next
+ * loaded — next.config.mjs as a file URL, next.config.ts under the name Next
+ * compiles it to, or the source itself when Node strips the types.
+ */
+function projectDirectory(): string {
+  const prepare = Error.prepareStackTrace
+  const limit = Error.stackTraceLimit
+  let frames: NodeJS.CallSite[] = []
+  try {
+    Error.prepareStackTrace = (_error, stack) => stack
+    Error.stackTraceLimit = 50
+    const holder: { stack?: unknown } = {}
+    Error.captureStackTrace(holder, withContentmap)
+    // Read inside the try: V8 formats the stack when it is first read.
+    frames = Array.isArray(holder.stack) ? (holder.stack as NodeJS.CallSite[]) : []
+  } finally {
+    Error.prepareStackTrace = prepare
+    Error.stackTraceLimit = limit
+  }
+  for (const frame of frames) {
+    const name = frame.getFileName()
+    if (!name) continue
+    const file = name.startsWith('file:') ? fileURLToPath(name) : name
+    if (CONFIG_FILE.test(basename(file))) return dirname(file)
+  }
+  return process.cwd()
 }
 
 /**
@@ -92,11 +175,20 @@ export function withContentmap(
  * parent has already exited (ppid 1) is the orphan Next leaves behind, and
  * would otherwise build a second time.
  */
-function shouldRun(): boolean {
+function shouldRun(key: string): boolean {
   const command = process.argv.slice(2).find(arg => !arg.startsWith('-'))
   if (command === 'start') return false
   const isDev = process.env['NODE_ENV'] === 'development'
   if (isDev && process.ppid === 1) return false
+  // A worker of a process that built this project already: a child process
+  // of it, or a thread in it. Only the direct parent counts, since a marker
+  // left by anything further up is not this build's.
+  const marker = process.env[MARKER]
+  if (marker === `${process.ppid}:${key}` || (!isMainThread && marker === `${process.pid}:${key}`)) {
+    // Anything this worker starts in turn is covered too.
+    process.env[MARKER] = `${process.pid}:${key}`
+    return false
+  }
   return true
 }
 
