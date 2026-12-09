@@ -2,13 +2,14 @@
 //
 // A cold `build()` must re-glob and re-stat the corpus because it cannot know
 // what changed. Watch mode does know, which removes the stat pass entirely.
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { tempDir } from './temp-dir.mjs'
 import { loadavg, availableParallelism } from 'node:os'
 import { createBuilder } from '../packages/contentmap/dist/index.js'
 
 const N = Number(process.argv[2] ?? 10_000)
-const root = await mkdtemp(join(process.cwd(), '.wb-'))
+const root = tempDir('.wb-')
 try {
   await mkdir(join(root, 'content'), { recursive: true })
   await Promise.all(

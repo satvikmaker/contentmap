@@ -4,16 +4,17 @@
 // with file reads at ~82%. If that holds, a 100x faster renderer buys a few
 // percent overall — which is the difference between "worth a native binary that
 // ships daily breaking releases" and "not".
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { loadavg, availableParallelism } from 'node:os'
 import { join } from 'node:path'
+import { tempDir } from './temp-dir.mjs'
 import { createBuilder } from '../packages/contentmap/dist/index.js'
 import { markdown } from '../packages/markdown/dist/index.js'
 import { unifiedRenderer } from '../packages/unified/dist/index.js'
 
 const N = Number(process.argv[2] ?? 2000)
 const RUNS = 3
-const root = await mkdtemp(join(process.cwd(), '.bench-'))
+const root = tempDir('.bench-')
 
 try {
   await mkdir(join(root, 'content'), { recursive: true })
