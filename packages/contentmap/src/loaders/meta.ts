@@ -1,7 +1,8 @@
-import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { readdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { decode, encode } from '../cache/codec.ts'
 import { screenForSecrets } from '../security/secrets.ts'
+import { readCacheFile, writeFileAtomic } from '../utils/fd.ts'
 import type { LoadedRecord, MetaStore } from './types.ts'
 
 interface Persisted {
@@ -26,24 +27,31 @@ interface Persisted {
  */
 export class RemoteStore {
   #dir: string
+  #warn: ((message: string) => void) | undefined
   #loaded = new Map<string, Persisted>()
   #dirty = new Set<string>()
 
-  constructor(dir: string) {
+  constructor(dir: string, warn?: (message: string) => void) {
     this.#dir = dir
+    this.#warn = warn
   }
 
   async load(collection: string): Promise<Persisted> {
     const existing = this.#loaded.get(collection)
     if (existing) return existing
     let parsed: Persisted = { meta: {}, records: [] }
-    try {
-      // Through the codec, not plain JSON: a mapper returning a Date must get a
-      // Date back, or the next build fails validation on unchanged content.
-      const raw: unknown = decode(JSON.parse(await readFile(this.#file(collection), 'utf8')))
-      if (raw && typeof raw === 'object') parsed = { ...parsed, ...(raw as Persisted) }
-    } catch {
-      // absent or unreadable — a cold cache is not an error
+    // Absent is a cold cache; corrupt is the same, but said out loud.
+    const file = this.#file(collection)
+    const json = await readCacheFile(file, this.#warn)
+    if (json !== undefined) {
+      try {
+        // Through the codec, not plain JSON: a mapper returning a Date must get a
+        // Date back, or the next build fails validation on unchanged content.
+        const raw: unknown = decode(json)
+        if (raw && typeof raw === 'object') parsed = { ...parsed, ...(raw as Persisted) }
+      } catch (error) {
+        this.#warn?.(`Ignoring corrupt cache file ${file}: ${(error as Error).message}`)
+      }
     }
     this.#loaded.set(collection, parsed)
     return parsed
@@ -79,7 +87,6 @@ export class RemoteStore {
 
   async flush(dryRun = false): Promise<void> {
     if (dryRun || this.#dirty.size === 0) return
-    await mkdir(this.#dir, { recursive: true })
     for (const collection of this.#dirty) {
       const state = this.#loaded.get(collection)
       if (!state) continue
@@ -87,7 +94,7 @@ export class RemoteStore {
       // silently would leave the user believing a value round-trips when it
       // does not, so this is a build error.
       screenForSecrets(state, `remote cache for collection "${collection}"`)
-      await writeFile(this.#file(collection), JSON.stringify(encode(state)), 'utf8')
+      await writeFileAtomic(this.#file(collection), JSON.stringify(encode(state)))
     }
     this.#dirty.clear()
   }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { readdir, readFile, rm } from 'node:fs/promises'
+import { readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { createBuilder } from '../src/builder.ts'
@@ -250,6 +250,25 @@ describe('remote collections', () => {
     expect(frozen.diagnostics).toEqual([])
     expect(frozen.documents).toBe(0)
   })
+
+  fixtureTest(
+    'a corrupt snapshot warns instead of passing for a cold cache',
+    async ({ fixture }) => {
+      await fixture.write('contentmap.config.ts', config(scriptedLoader(OK_FETCH)))
+      await createBuilder({ root: fixture.dir }).build()
+      await writeFile(join(fixture.dir, '.contentmap/.cache/remote/releases.json'), '{"meta":')
+
+      const builder = createBuilder({ root: fixture.dir })
+      const warnings: string[] = []
+      builder.on(e => {
+        if (e.type === 'log' && e.level === 'warn') warnings.push(e.message)
+      })
+      const result = await builder.build()
+
+      expect(result.errors).toBe(0)
+      expect(warnings.some(w => w.includes('releases.json'))).toBe(true)
+    }
+  )
 
   fixtureTest('--frozen with a cold cache fails rather than fetching', async ({ fixture }) => {
     await fixture.write('contentmap.config.ts', config(scriptedLoader(OK_FETCH)))

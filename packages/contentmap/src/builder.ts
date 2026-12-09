@@ -119,7 +119,7 @@ export class Builder {
   #previous = new Map<string, Map<string, PreviousState>>()
   #cache = new Map<string, StoreEntry[]>()
   #emitStats: EmitStats | undefined
-  #assets = new AssetStore()
+  #assets = new AssetStore(message => this.#logger.warn(message))
   #transformCache: TransformCache | undefined
   /** Collections finished this build. */
   #built = new Map<string, CollectionResult>()
@@ -227,12 +227,14 @@ export class Builder {
     const config = this.#config ?? (await this.#time('config', () => this.resolve()))
     const diagnostics = new DiagnosticBag()
 
+    const warn = (message: string): void => this.#logger.warn(message)
     this.#transformCache ??= new TransformCache(
       join(config.output.cacheDir, 'transforms'),
-      config.configDigest
+      config.configDigest,
+      warn
     )
     this.#transformCache.reset()
-    this.#remote ??= new RemoteStore(join(config.output.cacheDir, 'remote'))
+    this.#remote ??= new RemoteStore(join(config.output.cacheDir, 'remote'), warn)
 
     // Once per builder, and never under `check`. `check` writes nothing, so
     // cleaning first only deleted the output a previous build left. A watch

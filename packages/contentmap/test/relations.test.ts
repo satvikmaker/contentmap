@@ -295,6 +295,30 @@ const posts = defineCollection({
     expect(after).not.toBe(before)
     expect(await readFile(join(fixture.dir, '.contentmap/posts/a.js'), 'utf8')).toContain('n: 99')
   })
+
+  fixtureTest('a corrupt cache file warns and is rebuilt', async ({ fixture }) => {
+    // A build killed mid-write left half a JSON file, which was read as an
+    // empty cache with no word to anyone: every value was silently recomputed.
+    await fixture.write(
+      'contentmap.config.ts',
+      `${head}${CACHED}\nexport default defineConfig({ collections: { posts } })`
+    )
+    await fixture.write('content/posts/a.md', '---\ntitle: A\n---\nx')
+    await createBuilder({ root: fixture.dir }).build()
+    const file = join(fixture.dir, '.contentmap/.cache/transforms/posts.json')
+    await writeFile(file, '{"a":{"k":')
+
+    const builder = createBuilder({ root: fixture.dir })
+    const warnings: string[] = []
+    builder.on(e => {
+      if (e.type === 'log' && e.level === 'warn') warnings.push(e.message)
+    })
+    const result = await builder.build()
+
+    expect(result.errors).toBe(0)
+    expect(warnings.some(w => w.includes('posts.json'))).toBe(true)
+    expect(JSON.parse(await readFile(file, 'utf8'))).toHaveProperty('a')
+  })
 })
 
 describe('cache codec', () => {
