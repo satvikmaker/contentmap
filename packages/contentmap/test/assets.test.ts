@@ -192,6 +192,29 @@ describe('asset pipeline', () => {
     expect(doc).toMatch(/placeholder: "data:image\/png;base64,|aspectRatio/)
   })
 
+  fixtureTest('ctx.image() without an image processor is an error', async ({ fixture }) => {
+    // The documented contract is a build error. It returned a 0x0 image, so a
+    // site shipped every <img> with width 0 and height 0 and the build passed.
+    await fixture.write(
+      'contentmap.config.ts',
+      config(
+        COLLECTION(
+          'async (doc, ctx) => ({ title: doc.title, cover: await ctx.image("hero.png") })'
+        ) + `\nexport default defineConfig({ collections: { posts }, renderer: markdown() })`
+      )
+    )
+    await fixture.writeBytes('content/hero.png', PNG)
+    await fixture.write('content/a.md', '---\ntitle: A\n---\nx')
+
+    const result = await createBuilder({ root: fixture.dir }).build()
+
+    expect(result.errors).toBe(1)
+    const d = result.diagnostics.find(x => x.code === 'CM_TRANSFORM')
+    expect(d?.file).toBe('a.md')
+    expect(d?.message).toMatch(/No image processor configured/)
+    expect(d?.hint).toMatch(/@contentmap\/image/)
+  })
+
   fixtureTest('deleting content removes its assets', async ({ fixture }) => {
     await fixture.write(
       'contentmap.config.ts',

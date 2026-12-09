@@ -1367,7 +1367,7 @@ export class Builder {
     resolveAsset: (
       url: string
     ) => Promise<{ src: string; sourcePath: string; size: number } | undefined>
-    resolveImage: (url: string) => Promise<Image | undefined>
+    resolveImage?: (url: string) => Promise<Image | undefined>
     compileMdx?: (input: RenderInput, options?: unknown) => Promisable<string>
     rewrite: (html: string) => Promise<string>
   } {
@@ -1445,7 +1445,10 @@ export class Builder {
           ? { src: registered.src, sourcePath: registered.sourcePath, size: registered.size }
           : undefined
       },
-      resolveImage: measure,
+      // Absent without an image processor, so ctx.image() raises the
+      // documented MissingImageProcessorError instead of returning a 0x0
+      // image that ships as `width="0" height="0"`.
+      ...(config.images === undefined ? {} : { resolveImage: measure }),
       // Undefined when no compiler is configured, which is what makes ctx.mdx()
       // reject with a hint rather than silently return nothing.
       // Captured, so the callback needs no non-null assertion to restate what
