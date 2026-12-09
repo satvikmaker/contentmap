@@ -146,28 +146,28 @@ The index carries a trimmed `_meta`: `id`, `path`, `slug` and `filePath`. `fileN
 
 `name` defaults to the collection's key in `collections`. It becomes the export name in `contentmap/generated` and the output directory under `.contentmap/`, so it must be a valid JavaScript identifier, must not be a reserved word such as `default`, `import` or `collection`, and must be unique. Each of those is a config error before anything is read.
 
-<Aside type="caution">
-Leave `name` out, or set it to the same string as its key. In 1.2.1 the generated declarations look the collection up by `name` among your config's keys, so `collections: { people }` with `name: 'authors'` builds correctly but types `Author` as `never`. Rename the key instead.
-</Aside>
+A `name` that differs from the key works: `collections: { people }` with `name: 'authors'` exports `authors`, typed `Author`. Before 1.3.0 every generated type for such a collection was `never`, so on older versions rename the key instead.
 
 ### `typeName`
 
 The generated types are named after the collection: `posts` exports `Post` for a document and `PostIndex` for an index row. The default is the collection name in PascalCase with its last word made singular, so `blogPosts` becomes `BlogPost` and `caseStudies` becomes `CaseStudy`. Two collections that would produce the same type name are a config error.
 
-Set `typeName` when the guess is wrong for your word. In 1.2.1 it gets some wrong: `releases` becomes `Releas`, `series` becomes `Sery`, and `news` becomes `New`.
+Irregular plurals such as `people`, `children` and `analyses` are known, as are `series` and `news`, which stay as they are. Set `typeName` when the guess is still wrong for your word: `heroes` becomes `Heroe` and `leaves` becomes `Leave`.
 
 ```ts
-const releases = defineCollection({
-  directory: 'content/releases',
+const heroes = defineCollection({
+  directory: 'content/heroes',
   include: '*.md',
-  typeName: 'Release',
-  schema: z.object({ version: z.string(), content: z.string() })
+  typeName: 'Hero',
+  schema: z.object({ name: z.string(), content: z.string() })
 })
 ```
 
 ```ts
-import type { Release, ReleaseIndex } from 'contentmap/generated'
+import type { Hero, HeroIndex } from 'contentmap/generated'
 ```
+
+Before 1.3.0 the rule got more words wrong: `releases` was `Releas`, `courses` was `Cours` and `series` was `Sery`. Those names are still exported as deprecated aliases of the new ones, so code written against them keeps compiling and your editor points at the replacement.
 
 ## `single`: one document, not a list
 
@@ -235,8 +235,10 @@ const posts = defineCollection({
 })
 ```
 
-<Aside type="caution">
-In 1.2.1 the generated index type does not follow a custom `index` or `heavy`. `PostIndex` is always the document minus the default heavy fields. With the `index` above, `posts.where({ summary: '…' })` type-checks but sees `undefined` for every row, because `summary` is not in the index. With a custom `heavy`, the type still treats `content` as heavy and your extra fields as present. Query only on fields that are really in the index.
+The generated `PostIndex` follows `index` and `heavy`, and so do the rows `all()`, `first()`, `where()` and `groupBy()` return. With the `index` above, `posts.where({ summary: '…' })` is a type error, because `summary` is not in the index; `load(id)` returns the whole document. `index: []` types a row as `_meta` only.
+
+<Aside type="note" title="Upgrading from before 1.3.0">
+Earlier versions ignored both lists in the types, so a query on a field the index leaves out type-checked and read `undefined` on every row. Those queries are now compile errors, which point at the code that was already broken.
 </Aside>
 
 ## `sort`

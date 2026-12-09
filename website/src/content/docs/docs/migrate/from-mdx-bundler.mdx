@@ -5,7 +5,7 @@ sidebar:
   order: 9
 ---
 
-import { Steps } from '@astrojs/starlight/components'
+import { Aside, Steps } from '@astrojs/starlight/components'
 import Install from '~/components/Install.astro'
 
 With mdx-bundler, your app reads each MDX file, calls `bundleMDX()` on it, and hands the resulting `code` to a component that calls `getMDXComponent(code)`. After the migration, contentmap reads and validates the files and compiles them during the build with [`@contentmap/mdx`](/contentmap/docs/packages/mdx/), and the component that renders them does not change: with `compat: 'mdx-bundler'`, the compiled code runs under mdx-bundler's own `getMDXComponent` and `getMDXExport`. What you do change is the loading code that called `bundleMDX()`, any MDX file that imports something, and any MDX file that reads `frontmatter` in its body.
@@ -20,11 +20,11 @@ There is no codemod for this. `npx @contentmap/migrate` converts Contentlayer, V
 
    <Install pkg="contentmap zod @contentmap/mdx @contentmap/next" />
 
-   Keep `esbuild`, which mdx-bundler already required: `minify: true` uses it. Set up the integration as its [framework page](/contentmap/docs/frameworks/) describes, including the `contentmap/generated` path in `tsconfig.json`.
+   Keep `esbuild`, which mdx-bundler already required: compat mode bundles a document's imports with it, and `minify: true` uses it. Set up the integration as its [framework page](/contentmap/docs/frameworks/) describes, including the `contentmap/generated` path in `tsconfig.json`.
 
 2. Write `contentmap.config.ts` with `mdx({ compat: 'mdx-bundler', minify: true })` and the remark and rehype plugins from your `mdxOptions`. The [config below](#after) is the usual shape.
 
-3. Remove every `import` from your MDX files, and register those components in the `components` you pass when rendering. This is the one change to content most projects need; see [imports inside MDX](#imports-inside-mdx).
+3. Leave the `import`s in your MDX files: compat mode bundles them at build time, as mdx-bundler did. Passing shared components in when rendering instead is optional; see [imports inside MDX](#imports-inside-mdx).
 
 4. Replace `{frontmatter.…}` in MDX bodies with props; see [frontmatter in the body](#frontmatter-in-the-body).
 
@@ -49,7 +49,8 @@ There is no codemod for this. `npx @contentmap/migrate` converts Contentlayer, V
 | `mdxOptions(options)` adding plugins | `mdx({ remarkPlugins, rehypePlugins, recmaPlugins })` on the config |
 | `mdxOptions(options, frontmatter)` choosing plugins per file | `ctx.mdx(options)` in the transform, with the validated document in hand |
 | `esbuildOptions` setting `minify` | `mdx({ minify: true })`; other esbuild options have no equivalent |
-| `files`, `cwd`, `globals` | no equivalent: nothing is bundled. Pass components through `components` |
+| `cwd` | imports resolve from the document's own folder, with `compat: 'mdx-bundler'` |
+| `files`, `globals` | no equivalent. React, `react-dom` and the JSX runtime always stay outside the bundle; pass other shared components through `components` |
 | `grayMatterOptions` with `excerpt: true` | `ctx.excerpt()` ([rendering](/contentmap/docs/guides/rendering/)) |
 | `bundleDirectory`, `bundlePath` and esbuild file loaders | `ctx.image()` or `ctx.asset()` for files named in frontmatter ([images and assets](/contentmap/docs/guides/images-and-assets/)) |
 | `jsxConfig` for another JSX library | `run()` from `@mdx-js/mdx` with that library's automatic runtime |
@@ -208,9 +209,9 @@ const list = posts.select('title', 'slug', 'date').where(post => !post.draft).so
 
 ## Imports inside MDX
 
-mdx-bundler bundles what an MDX file imports: a component beside it, a TypeScript module, a package from `node_modules`. `@contentmap/mdx` compiles each file on its own and bundles nothing. Move each imported component into the `components` you render with:
+mdx-bundler bundles what an MDX file imports: a component beside it, a TypeScript module, a package from `node_modules`. With `compat: 'mdx-bundler'`, `@contentmap/mdx` does the same. A document that imports is bundled with esbuild at build time, resolving from the document's own folder, and React and its JSX runtime stay outside the bundle so the page's copy is the one used. A document like this needs no change:
 
-```mdx title="content/posts/charts.mdx" del={5}
+```mdx title="content/posts/charts.mdx"
 ---
 title: Charts
 ---
@@ -219,6 +220,10 @@ import { Chart } from '../../components/chart'
 
 <Chart data={[1, 2, 3]} />
 ```
+
+It does not bundle `.mdx`, image or CSS imports. An import that cannot be resolved fails the build at its line in the file, as `Could not resolve "./gone.jsx" (line 6)`, and an error inside an imported file is reported in that file.
+
+As with mdx-bundler, each document carries its own copy of what it imports. For a component many documents use, you can drop the import and pass the component in when rendering instead:
 
 ```tsx title="components/mdx-content.tsx" ins={5,9}
 'use client'
@@ -233,18 +238,13 @@ export function MDXContent({ code }: { code: string }) {
 }
 ```
 
-`<Chart />` in the document now resolves to the component you passed. A component the document uses but you did not pass fails at render time, naming it.
+`<Chart />` in the document then resolves to the component you passed. A component the document uses but you did not pass fails at render time, naming it.
 
-In compat mode, an `import` left in a file fails in 1.2.1, so remove them all before you build. With `minify: true` the build stops on that document:
+Without compat mode, `@contentmap/mdx` bundles nothing. An import from a package becomes a dynamic `import()` that runs when the page renders, and a relative import fails the build, naming the import and its line. Pass those components in before you drop `compat: 'mdx-bundler'`.
 
-```txt
-  Transform (1)
-  └─ charts.mdx
-                  Transform failed with 1 error:
-<stdin>:4:15: ERROR: "await" can only be used inside an "async" function
-```
-
-Without `minify`, the build passes and the page throws `SyntaxError: await is only valid in async functions and the top level bodies of modules` when it renders. `grep -rln "^import " content` lists the files to fix.
+<Aside type="note" title="Before 1.3.0">
+Compat mode did not bundle. A document with an `import` failed to build with `minify: true`, and without it threw `SyntaxError: await is only valid in async functions` when the page rendered, so every import had to be removed first. `grep -rln "^import " content` lists the files that affected.
+</Aside>
 
 `export` is unaffected: `export const year = 2026` still works, and `getMDXExport(code).year` reads it.
 
@@ -285,13 +285,13 @@ export async function MDXContent({ code }: { code: string }) {
 }
 ```
 
-Then uninstall it, keeping `esbuild` while `minify: true` is on:
+If a document imports a component that imports React itself, pass React too: `run(code, { ...runtime, React, baseUrl: import.meta.url })`. Then uninstall mdx-bundler, keeping `esbuild` while `minify: true` is on or a document imports something:
 
 ```sh
 npm rm mdx-bundler
 ```
 
-Once nothing uses `getMDXComponent`, `compat: 'mdx-bundler'` can go as well.
+Once nothing uses `getMDXComponent` and no document imports a file of its own, `compat: 'mdx-bundler'` can go as well. Without it, a relative import fails the build.
 
 ## Differences to know about
 
@@ -300,7 +300,7 @@ Once nothing uses `getMDXComponent`, `compat: 'mdx-bundler'` can go as well.
 - **YAML is 1.2, not 1.1.** gray-matter's js-yaml 3 read `time: 12:30` as 750 and `zip: 01234` as 668; contentmap reads them as `"12:30"` and 1234.
 - **Per-document options replace, not extend.** `ctx.mdx({ rehypePlugins: [...] })` replaces the configured `rehypePlugins` for that document. Repeat the plugins you still want.
 - **Images in bodies are not copied.** mdx-bundler could bundle images through esbuild loaders. `ctx.mdx()` leaves image paths as written; put body images under `public/` and use rooted paths, and use `ctx.image()` for images named in frontmatter ([MDX limits](/contentmap/docs/packages/mdx/#limits-worth-knowing)).
-- **No esbuild options.** `target`, `define`, loaders and plugins applied to mdx-bundler's bundle have no equivalent, because there is no bundle.
+- **No esbuild options.** `target`, `define`, loaders and plugins applied to mdx-bundler's bundle have no equivalent. The bundle compat mode builds for a document that imports uses fixed options: `.js` files may contain JSX, and `process.env.NODE_ENV` is the build's.
 - **`development`** is `false` unless you set it. If you turn it on, render with `react/jsx-dev-runtime` ([details](/contentmap/docs/packages/mdx/#development)).
 - **MDX at request time.** If some MDX arrives from a database or another repository while the app runs, keep `bundleMDX()` for that part. contentmap compiles what it can read during the build.
 

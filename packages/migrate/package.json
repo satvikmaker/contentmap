@@ -1,6 +1,6 @@
 {
   "name": "@contentmap/migrate",
-  "version": "1.2.1",
+  "version": "1.3.0",
   "description": "Migrate a contentlayer2, velite or content-collections config to contentmap.",
   "type": "module",
   "license": "MIT",
