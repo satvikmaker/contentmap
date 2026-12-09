@@ -88,6 +88,13 @@
   area: Ecosystem
   summary: Both runtimes verified in the CI matrix with the same gates as Node, instead of assumed to work.
 
+- key: stable-ids-and-paths
+  title: Stable ids and paths
+  status: next
+  area: Content
+  summary: Three behaviours that are wrong but that existing projects may rely on, changed together in one release with upgrade notes.
+  detail: A data file holding a one-item array gives that document the file's own id, so adding a second item renames it from "authors" to "authors[0]" and breaks every reference to it. "-c" resolves against the working directory while "-o" and "--cache-dir" resolve against the config's directory. And ctx.emitFile() returns an absolute path on the build machine, which can end up in output. Each fix changes ids or paths a project may already depend on, so they ship together in one release, with notes on how to move.
+
 - key: perf-history
   title: Published performance history
   status: next

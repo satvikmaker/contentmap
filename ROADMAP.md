@@ -29,6 +29,7 @@ Committed, and starts once Now ships.
 - [ ] **Codemods for more tools** — `@contentmap/migrate` extended to Fumadocs MDX, Nuxt Content and Astro's content collections, whose configs declare collections and schemas the codemod can convert. Each converter with fixtures built in CI and a report of what needs a human.
 - [ ] **Responsive images** — AVIF and WebP variants and `srcset` generation in `@contentmap/image`, optional and sharp-backed, so a project that only wants dimensions keeps today's footprint.
 - [ ] **Bun and Deno in CI** — both runtimes verified in the CI matrix with the same gates as Node, instead of assumed to work.
+- [ ] **Stable ids and paths** — three behaviours that are wrong but that projects may rely on, changed together with upgrade notes: a data file holding a one-item array gives that document the file's own id, so adding a second item renames it from `authors` to `authors[0]`; `-c` resolves against the working directory while `-o` and `--cache-dir` resolve against the config's directory; and `ctx.emitFile()` returns an absolute machine path that can end up in output.
 - [ ] **Performance history for every release** — the pinned benchmark container already runs on a dedicated server and the website keeps every dated run; next is running it automatically for each release and failing on a regression.
 
 ## Later
