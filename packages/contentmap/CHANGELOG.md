@@ -1,5 +1,11 @@
 # contentmap
 
+## 1.2.1
+
+### Patch Changes
+
+- a65f7b6: Ignore shared-watcher events outside the current collection and dependency paths, so unrelated application edits do not rebuild content.
+
 ## 1.2.0
 
 ### Minor Changes
