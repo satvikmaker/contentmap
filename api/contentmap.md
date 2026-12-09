@@ -4,9 +4,9 @@
 
 - AfterBuildContext  interface AfterBuildContext { documents<C extends CollectionRef>(collection: C): DocumentOf<C>[]; readonly collections: readonly string[]; writeFile(path: string, content: string | Uint8Array): Promise<string>; readonly root: string; logger: Logger; }
 - AfterBuildHook  type AfterBuildHook = (context: AfterBuildContext) => unknown;
-- AnyDocument  type AnyDocument = Record<string, unknown> & { _meta: DocumentMeta; };
+- AnyDocument  type AnyDocument = Record<string, unknown> & { _meta: Omit<DocumentMeta, "digest">; };
 - Asset  interface Asset { src: string; size: number; }
-- AssetStore  declare class AssetStore { #private; register(options: { sourcePath: string; template: string; base: string; suffix: string; ownerId: string; }): Promise<RegisteredAsset>; ownedBy(documentId: string): string[]; dependencies(documentId: string): AssetDependency[]; adopt(documentId: string, names: readonly string[]): void; changed(deps: readonly AssetDependency[]): Promise<boolean>; reset(): void; flush(outDir: string, manifestPath: string, dryRun?: boolean): Promise<{ written: number; removed: number; }>; }
+- AssetStore  declare class AssetStore { #private; register(options: { sourcePath: string; template: string; base: string; suffix: string; ownerId: string; }): Promise<RegisteredAsset>; ownedBy(documentId: string): string[]; dependencies(documentId: string): AssetDependency[]; adopt(documentId: string, names: readonly string[], deps?: readonly AssetDependency[]): void; changed(deps: readonly AssetDependency[]): Promise<boolean>; reset(): void; flush(outDir: string, manifestPath: string, dryRun?: boolean): Promise<{ written: number; removed: number; }>; }
 - BuildFailedError  declare class BuildFailedError extends Error { override readonly name = "BuildFailedError"; readonly result: BuildResult; constructor(result: BuildResult); }
 - BuildOptions  interface BuildOptions { changed?: ReadonlySet<string>; forceLoaders?: ReadonlySet<string>; refreshContext?: Record<string, unknown>; }
 - BuildResult  interface BuildResult { collections: number; documents: number; scanned: number; errors: number; warnings: number; durationMs: number; cacheHits: number; diagnostics: readonly Diagnostic[]; phases: Readonly<Record<string, number>>; }
@@ -21,7 +21,7 @@
 - DiagnosticBag  declare class DiagnosticBag { #private; add(diagnostic: Diagnostic): void; get items(): readonly Diagnostic[]; get errors(): number; get warnings(): number; get size(): number; clear(): void; sorted(): Diagnostic[]; }
 - DiagnosticSeverity  type DiagnosticSeverity = "error" | "warning" | "info";
 - DocumentMeta  interface DocumentMeta { id: string; filePath: string; fileName: string; directory: string; extension: string; path: string; slug: string; digest: string; }
-- DocumentOf  type DocumentOf<C> = C extends CollectionDefinition<infer S, infer O> ? (unknown extends O ? InferOutput<S> : O) extends (infer Data) ? Data extends Record<string, unknown> ? Data & { _meta: DocumentMeta; } : AnyDocument : AnyDocument : AnyDocument;
+- DocumentOf  type DocumentOf<C> = C extends CollectionDefinition<infer S, infer O> ? (unknown extends O ? InferOutput<S> : O) extends (infer Data) ? Data extends Record<string, unknown> ? Data & { _meta: Omit<DocumentMeta, "digest">; } : AnyDocument : AnyDocument : AnyDocument;
 - EmitFormat  type EmitFormat = "modules" | "bundle" | "both";
 - ExcerptOptions  interface ExcerptOptions { length?: number; separator?: string | false; }
 - HasUnserializable  type HasUnserializable<T, Depth extends readonly unknown[] = []> = Depth["length"] extends 6 ? false : IsAny<T> extends true ? false : T extends ((...args: never[]) => unknown) ? true : T extends symbol ? true : T extends Date | RegExp | URL | string | number | boolean | bigint | null | undefined ? false : T extends readonly (infer U)[] ? HasUnserializable<U, [...Depth, 0]> : T extends Map<infer K, infer V> ? HasUnserializable<K | V, [...Depth, 0]> : T extends Set<infer U> ? HasUnserializable<U, [...Depth, 0]> : T extends object ? true extends { [K in keyof T]-?: HasUnserializable<T[K], [...Depth, 0]>; }[keyof T] ? true : false : false;
