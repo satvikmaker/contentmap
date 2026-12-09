@@ -118,7 +118,11 @@ export async function run(argv: readonly string[] = process.argv.slice(2)): Prom
   if (project.remove.length > 0) {
     process.stdout.write(`  Remove:  npm rm ${project.remove.join(' ')}\n`)
   }
-  process.stdout.write('  Then:    npx contentmap build\n')
+  // contentmap looks for its config beside where it runs, by its usual name.
+  const elsewhere = outPath !== resolve(root, 'contentmap.config.ts')
+  process.stdout.write(
+    `  Then:    npx contentmap build${elsewhere ? ` --config ${relative(root, outPath)}` : ''}\n`
+  )
   // The original config is deliberately left alone, and a project that
   // type-checks its own files — `next build` does — fails on it until it goes.
   process.stdout.write(

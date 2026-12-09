@@ -5,6 +5,7 @@
 Fixes for configs the codemod migrated or reported wrongly:
 
 - `--out` and `--report` with an absolute path now write to that path. They were joined onto `--root`, so the files landed in a nested directory or the write failed.
+- A config written with `--out` into another directory gets `root` pointing back at the project, and the CLI says to build it with `--config`. Collection directories are read relative to the config file, so a config in `config/` looked for `config/content`, and the build found no documents without an error.
 - A config written for the original `contentlayer` package (imports from `contentlayer/source-files`) is now reported as contentlayer. The CLI said "Found a contentlayer2 config" and titled the report "Migrating from contentlayer2".
 - contentlayer's `onMissingOrIncompatibleData: 'skip-ignore'` now becomes `onValidationError: 'ignore'`. It was reported as having no equivalent, so the migrated build failed on the documents it was asked to skip.
 - The report no longer says `useMDXComponent(post.body.code)` keeps working. It comes from `next-contentlayer2`, which the same run tells you to uninstall; the note now says to use `getMDXComponent` from `mdx-bundler/client` or `run()` from `@mdx-js/mdx` instead.
