@@ -1,9 +1,13 @@
+import { relative, resolve, sep } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import {
   BuildFailedError,
   createBuilder,
   formatDiagnostics,
   type AnyDocument,
-  type BuilderOptions
+  type BuildResult,
+  type BuilderOptions,
+  type ResolvedConfig
 } from 'contentmap'
 
 /** The slice of Astro's loader context this loader uses. */
@@ -18,7 +22,14 @@ export interface AstroLoaderContext {
   logger: { info(msg: string): void; warn(msg: string): void; error?(msg: string): void }
   parseData(input: { id: string; data: Record<string, unknown> }): Promise<Record<string, unknown>>
   generateDigest(data: Record<string, unknown> | string): string
-  watcher?: { on(event: string, cb: (path: string) => void): void }
+  /** Astro's config. `root` is the project directory, as a file URL. */
+  config?: { root?: URL | string }
+  /** Vite's watcher, handed to loaders in dev only. */
+  watcher?: {
+    on(event: string, cb: (path: string) => void): void
+    off?(event: string, cb: (path: string) => void): void
+    add?(paths: string | readonly string[]): void
+  }
 }
 
 export interface AstroLoaderOptions extends BuilderOptions {
@@ -28,8 +39,24 @@ export interface AstroLoaderOptions extends BuilderOptions {
 
 interface Session {
   builder: ReturnType<typeof createBuilder>
-  build: Promise<void>
+  options: BuilderOptions
+  config: ResolvedConfig
+  /** The current build: in flight, or the last one. */
+  build: Promise<BuildResult>
+  running: boolean
   builds: number
+  /** Dev only: each collection's way to take a rebuild into its store. */
+  collections: Map<string, Subscription>
+  timer?: ReturnType<typeof setTimeout> | undefined
+  /** A config file changed: the next rebuild reads the config again. */
+  reload?: boolean
+}
+
+interface Subscription {
+  /** Store what a rebuild produced. */
+  refresh(result: BuildResult): Promise<void>
+  /** Stop listening to the watcher. */
+  off(): void
 }
 
 /**
@@ -71,81 +98,210 @@ export function contentmapLoader(options: AstroLoaderOptions = {}): ContentmapAs
     },
     async load(context: AstroLoaderContext): Promise<void> {
       const name = collectionName ?? context.collection
-      const session = await acquire(builderOptions, Boolean(context.refreshContextData))
+      const dev = context.watcher !== undefined
+      // Astro's root, not the current directory: `astro build --root site`
+      // runs from elsewhere, and contentmap looked for its config there.
+      const root = context.config?.root
+      const options: BuilderOptions =
+        builderOptions.root === undefined && builderOptions.config === undefined && root !== undefined
+          ? { ...builderOptions, root: typeof root === 'string' ? root : fileURLToPath(root) }
+          : builderOptions
+      // In dev every load() is a sync Astro asked for — a re-sync after the
+      // content config changed, or a refresh — so it gets a build of its own.
+      // Reusing the first one stored the same documents again, whatever had
+      // changed on disk.
+      const session = await acquire(options, dev || Boolean(context.refreshContextData))
 
-      const result = await session.build.then(() => session.last!)
-      if (result.errors > 0) {
-        // `astro build` fails on exactly what makes `contentmap build` exit 1;
-        // this used to warn and carry on, so an invalid document vanished from
-        // the site. Astro hands a loader a watcher only in dev, which reports
-        // and carries on, as `contentmap dev` does.
-        if (context.watcher === undefined) throw new BuildFailedError(result)
-        const report = formatDiagnostics(result)
-        if (context.logger.error) context.logger.error(report)
-        else context.logger.warn(report)
-      }
+      const result = await session.build
+      report(context, result)
+      await store(context, session, name)
 
-      const documents = session.builder.documentsOf(name)
-      if (documents.length === 0 && !session.builder.collectionNames().includes(name)) {
-        throw new Error(
-          `contentmap: no collection named "${name}". Known: ${session.builder.collectionNames().join(', ') || '(none)'}`
-        )
-      }
-      context.store.clear()
-      for (const doc of documents as AnyDocument[]) {
-        const meta = doc['_meta'] as { id: string } | undefined
-        const id = meta?.id ?? String(doc['id'] ?? '')
-        const data = await context.parseData({ id, data: doc })
-        context.store.set({ id, data, digest: context.generateDigest(doc) })
-      }
-      context.logger.info(`contentmap: ${documents.length} document(s) in "${name}"`)
+      if (context.watcher) subscribe(context, session, name)
     }
   }
 
   let key: string | undefined
 
+  /** Errors fail a production build; in dev they are reported and the sync goes on. */
+  function report(context: AstroLoaderContext, result: BuildResult): void {
+    if (result.errors === 0) return
+    // `astro build` fails on exactly what makes `contentmap build` exit 1;
+    // this used to warn and carry on, so an invalid document vanished from
+    // the site. Astro hands a loader a watcher only in dev, which reports and
+    // carries on, as `contentmap dev` does.
+    if (context.watcher === undefined) throw new BuildFailedError(result)
+    const text = formatDiagnostics(result)
+    if (context.logger.error) context.logger.error(text)
+    else context.logger.warn(text)
+  }
+
+  async function store(context: AstroLoaderContext, session: Session, name: string): Promise<void> {
+    const documents = session.builder.documentsOf(name)
+    if (documents.length === 0 && !session.builder.collectionNames().includes(name)) {
+      throw new Error(
+        `contentmap: no collection named "${name}". Known: ${session.builder.collectionNames().join(', ') || '(none)'}`
+      )
+    }
+    context.store.clear()
+    for (const doc of documents as AnyDocument[]) {
+      const meta = doc['_meta'] as { id: string } | undefined
+      const id = meta?.id ?? String(doc['id'] ?? '')
+      const data = await context.parseData({ id, data: doc })
+      context.store.set({ id, data, digest: context.generateDigest(doc) })
+    }
+    context.logger.info(`contentmap: ${documents.length} document(s) in "${name}"`)
+  }
+
+  /**
+   * Rebuild when content changes, as Astro's own `glob()` loader does.
+   *
+   * The loader never listened, so `astro dev` showed the content it started
+   * with until the server restarted. It listens on Astro's watcher, which is
+   * Vite's, rather than starting a second one. Astro drops every listener a
+   * loader added before a full re-sync and calls load() again, which adds it
+   * back; a refresh calls load() without dropping them, so the previous one
+   * is removed first.
+   */
+  function subscribe(context: AstroLoaderContext, session: Session, name: string): void {
+    const watcher = context.watcher!
+    session.collections.get(name)?.off()
+    const onEvent = (path: string): void => {
+      const kind = classify(session.config, path)
+      if (kind === undefined) return
+      if (kind === 'config') session.reload = true
+      schedule(session, context)
+    }
+    const events = ['add', 'change', 'unlink'] as const
+    for (const event of events) watcher.on(event, onEvent)
+    session.collections.set(name, {
+      refresh: async result => {
+        report(context, result)
+        await store(context, session, name)
+      },
+      off: () => {
+        for (const event of events) watcher.off?.(event, onEvent)
+      }
+    })
+    // Content can live outside the directory Vite watches.
+    watcher.add?.(watchedPaths(session.config))
+  }
+
+  /** One rebuild for a burst of events, taken into every collection's store. */
+  function schedule(session: Session, context: AstroLoaderContext): void {
+    if (session.timer) clearTimeout(session.timer)
+    session.timer = setTimeout(() => {
+      session.timer = undefined
+      void (async () => {
+        try {
+          // One build at a time on a builder.
+          await session.build.catch(() => undefined)
+          if (session.reload) {
+            session.reload = false
+            await renew(session)
+          }
+          start(session)
+          const result = await session.build
+          for (const subscription of session.collections.values()) await subscription.refresh(result)
+        } catch (error) {
+          // A failed rebuild must not stop the next one; the next save is
+          // usually the fix.
+          context.logger.warn(`contentmap: rebuild failed: ${(error as Error).message}`)
+        }
+      })()
+    }, 50)
+  }
+
   /**
    * One build per sync, shared by every collection.
    *
-   * An explicit refresh — Astro passing `refreshContextData` — starts a new
-   * one, because that is the caller saying the content has moved.
+   * A fresh one — every dev sync, or Astro passing `refreshContextData` —
+   * starts a new build, because that is the caller saying the content has
+   * moved. Collections loading while one is running join it: Astro loads
+   * them all at once.
    */
-  async function acquire(
-    builderOptions: BuilderOptions,
-    refresh: boolean
-  ): Promise<Session & { last?: Awaited<ReturnType<ReturnType<typeof createBuilder>['build']>> }> {
+  async function acquire(builderOptions: BuilderOptions, fresh: boolean): Promise<Session> {
     const probe = createBuilder(builderOptions)
-    const configPath = (await probe.resolve()).configPath
-    key = configPath
+    const config = await probe.resolve()
+    key = config.configPath
 
-    const existing = sessions.get(configPath) as
-      | (Session & { last?: Awaited<ReturnType<ReturnType<typeof createBuilder>['build']>> })
-      | undefined
-
-    if (existing && !refresh) {
+    const existing = sessions.get(config.configPath)
+    if (existing) {
       await probe.close()
+      if (fresh && !existing.running) start(existing)
+      await existing.build.catch(() => undefined)
       return existing
     }
 
-    const builder = existing?.builder ?? probe
-    if (existing) await probe.close()
-
-    const session = {
-      builder,
-      builds: (existing?.builds ?? 0) + 1,
-      last: undefined as never,
-      build: Promise.resolve()
-    } as Session & { last?: Awaited<ReturnType<ReturnType<typeof createBuilder>['build']>> }
-
-    session.build = builder.build().then(result => {
-      session.last = result
-    })
-    sessions.set(configPath, session)
-    await session.build
+    const session: Session = {
+      builder: probe,
+      options: builderOptions,
+      config,
+      build: Promise.resolve(undefined as never),
+      running: false,
+      builds: 0,
+      collections: new Map()
+    }
+    sessions.set(config.configPath, session)
+    start(session)
+    await session.build.catch(() => undefined)
     return session
   }
 
   return loader
+}
+
+function start(session: Session): void {
+  session.builds++
+  session.running = true
+  session.build = session.builder.build().finally(() => {
+    session.running = false
+  })
+  // Handled here so a rebuild nobody awaits cannot crash the dev server.
+  session.build.catch(() => undefined)
+}
+
+/**
+ * A fresh builder for a changed config.
+ *
+ * A builder keeps the config it resolved, so an edit to contentmap.config.ts
+ * would otherwise go unseen until the dev server restarted.
+ */
+async function renew(session: Session): Promise<void> {
+  const builder = createBuilder(session.options)
+  const config = await builder.resolve()
+  await session.builder.close()
+  session.builder = builder
+  session.config = config
+}
+
+/** The content, config and config dependencies a rebuild depends on. */
+function watchedPaths(config: ResolvedConfig): string[] {
+  const paths = new Set<string>([config.configPath, ...config.configDeps])
+  for (const collection of Object.values(config.collections)) {
+    if (collection.directory) paths.add(collection.directory)
+  }
+  return [...paths]
+}
+
+/**
+ * Whether a changed path matters, and how.
+ *
+ * Vite's watcher reports the whole project, and the output directory is in
+ * it: rebuilding on our own writes would rebuild on every build, forever.
+ */
+function classify(config: ResolvedConfig, path: string): 'config' | 'content' | undefined {
+  const absolute = resolve(path)
+  if (within(config.output.dir, absolute) || within(config.output.assets, absolute)) return undefined
+  if (absolute === config.configPath || config.configDeps.includes(absolute)) return 'config'
+  for (const collection of Object.values(config.collections)) {
+    if (collection.directory && within(collection.directory, absolute)) return 'content'
+  }
+  return undefined
+}
+
+function within(parent: string, child: string): boolean {
+  const rel = relative(parent, child)
+  return rel === '' || (!rel.startsWith('..') && !rel.startsWith(sep) && !rel.includes(':'))
 }
 
 export default contentmapLoader

@@ -1,0 +1,185 @@
+import { EventEmitter } from 'node:events'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { afterEach, beforeEach, describe, expect } from 'vitest'
+import { fixtureTest, type Fixture } from '../../contentmap/test/helpers.ts'
+import { contentmapLoader } from '../src/index.ts'
+
+/*
+ * Astro's dev server is not started here. The loader is driven the way
+ * Astro's content layer drives it — `load()` once per collection on every
+ * sync, with a watcher only in dev — and the watcher is a stand-in shaped
+ * like the one Astro hands loaders: Vite's chokidar instance behind a proxy
+ * that tracks `on`/`off`, and drops every tracked listener on a full re-sync
+ * (`createWatcherWrapper` in astro/dist/content/watcher.js).
+ */
+
+const SRC = pathToFileURL(join(import.meta.dirname, '../../contentmap/src/index.ts')).href
+
+const config = (transform = '') => `import { defineConfig, defineCollection } from ${JSON.stringify(SRC)}
+import { z } from 'zod'
+const posts = defineCollection({
+  name: 'posts', directory: 'content', include: '**/*.md',
+  schema: z.object({ title: z.string() })${transform}
+})
+export default defineConfig({ collections: { posts } })
+`
+
+async function seed(fixture: Fixture) {
+  await fixture.write('contentmap.config.ts', config())
+  await fixture.write('content/a.md', '---\ntitle: A\n---\nbody')
+}
+
+class FakeWatcher extends EventEmitter {
+  added: string[] = []
+  add(paths: string | string[]) {
+    this.added.push(...(Array.isArray(paths) ? paths : [paths]))
+    return this
+  }
+  /** What Astro does before a full sync. */
+  removeAllTrackedListeners() {
+    this.removeAllListeners()
+  }
+}
+
+/** A loader context for one collection, recording what reaches its store. */
+function contextFor(collection: string, options: { watcher?: FakeWatcher; root?: string } = {}) {
+  const store = new Map<string, Record<string, unknown>>()
+  const logged: string[] = []
+  return {
+    store,
+    logged,
+    context: {
+      collection,
+      store: {
+        clear: () => store.clear(),
+        set: (entry: { id: string; data: Record<string, unknown> }) => void store.set(entry.id, entry.data)
+      },
+      logger: {
+        info: (message: string) => void logged.push(message),
+        warn: (message: string) => void logged.push(message),
+        error: (message: string) => void logged.push(message)
+      },
+      parseData: async ({ data }: { data: Record<string, unknown> }) => data,
+      generateDigest: () => 'digest',
+      ...(options.root ? { config: { root: pathToFileURL(`${options.root}/`) } } : {}),
+      ...(options.watcher ? { watcher: options.watcher } : {})
+    }
+  }
+}
+
+async function until(check: () => boolean, ms = 10_000): Promise<boolean> {
+  const end = Date.now() + ms
+  while (Date.now() < end) {
+    if (check()) return true
+    await new Promise(resolve => setTimeout(resolve, 50))
+  }
+  return false
+}
+
+describe('the project directory', () => {
+  let cwd: string
+  beforeEach(() => {
+    cwd = process.cwd()
+  })
+  afterEach(() => process.chdir(cwd))
+
+  fixtureTest("is Astro's root, not the current directory", async ({ fixture }) => {
+    // `astro build --root site` runs with cwd elsewhere; contentmap looked for
+    // its config in cwd.
+    await seed(fixture)
+    await fixture.write('elsewhere/.keep', '')
+    process.chdir(join(fixture.dir, 'elsewhere'))
+    const { context, store } = contextFor('posts', { root: fixture.dir })
+    await contentmapLoader().load(context as never)
+    expect([...store.keys()]).toEqual(['a'])
+  })
+})
+
+describe('dev', () => {
+  fixtureTest('a re-sync rebuilds rather than storing the first build again', async ({ fixture }) => {
+    // Every load() reused the first build, so even a full re-sync — Astro
+    // clearing the store and loading again — put back the old documents.
+    await seed(fixture)
+    const watcher = new FakeWatcher()
+    const loader = contentmapLoader({ root: fixture.dir })
+    const first = contextFor('posts', { watcher })
+    await loader.load(first.context as never)
+    expect([...first.store.keys()]).toEqual(['a'])
+
+    await fixture.write('content/b.md', '---\ntitle: B\n---\nbody')
+    watcher.removeAllTrackedListeners()
+    const second = contextFor('posts', { watcher })
+    await loader.load(second.context as never)
+    expect([...second.store.keys()].sort()).toEqual(['a', 'b'])
+  })
+
+  fixtureTest('a content change rebuilds and updates the store, with no re-sync', async ({ fixture }) => {
+    await seed(fixture)
+    const watcher = new FakeWatcher()
+    const { context, store } = contextFor('posts', { watcher })
+    await contentmapLoader({ root: fixture.dir }).load(context as never)
+    expect(watcher.added).toContain(join(fixture.dir, 'content'))
+
+    const path = await fixture.write('content/b.md', '---\ntitle: B\n---\nbody')
+    watcher.emit('add', path)
+    expect(await until(() => store.has('b'))).toBe(true)
+
+    await fixture.write('content/b.md', '---\ntitle: B, edited\n---\nbody')
+    watcher.emit('change', path)
+    expect(await until(() => store.get('b')?.['title'] === 'B, edited')).toBe(true)
+  })
+
+  fixtureTest('a config change is picked up', async ({ fixture }) => {
+    await seed(fixture)
+    const watcher = new FakeWatcher()
+    const { context, store } = contextFor('posts', { watcher })
+    await contentmapLoader({ root: fixture.dir }).load(context as never)
+
+    const path = await fixture.write(
+      'contentmap.config.ts',
+      config(",\n  transform: doc => ({ ...doc, shout: doc.title.toUpperCase() })")
+    )
+    watcher.emit('change', path)
+    expect(await until(() => store.get('a')?.['shout'] === 'A')).toBe(true)
+  })
+
+  fixtureTest('ignores what it writes itself, and files that are not content', async ({ fixture }) => {
+    // The output directory is inside the project Astro watches. Reacting to
+    // it would rebuild on every build, forever.
+    await seed(fixture)
+    const watcher = new FakeWatcher()
+    const loader = contentmapLoader({ root: fixture.dir })
+    const { context } = contextFor('posts', { watcher })
+    await loader.load(context as never)
+    const builds = loader.buildCount
+
+    watcher.emit('change', join(fixture.dir, '.contentmap/posts/index.js'))
+    watcher.emit('change', join(fixture.dir, 'src/pages/index.astro'))
+    await new Promise(resolve => setTimeout(resolve, 400))
+    expect(loader.buildCount).toBe(builds)
+  })
+
+  fixtureTest('loading again replaces its listener rather than adding one', async ({ fixture }) => {
+    // A refresh that names this loader re-runs load() without Astro removing
+    // the listeners first.
+    await seed(fixture)
+    const watcher = new FakeWatcher()
+    const loader = contentmapLoader({ root: fixture.dir })
+    await loader.load(contextFor('posts', { watcher }).context as never)
+    await loader.load(contextFor('posts', { watcher }).context as never)
+    expect(watcher.listenerCount('change')).toBe(1)
+  })
+})
+
+describe('production', () => {
+  fixtureTest('collections loaded together share one build', async ({ fixture }) => {
+    await seed(fixture)
+    const loader = contentmapLoader({ root: fixture.dir })
+    await Promise.all([
+      loader.load(contextFor('posts').context as never),
+      loader.load(contextFor('posts').context as never)
+    ])
+    expect(loader.buildCount).toBe(1)
+  })
+})
