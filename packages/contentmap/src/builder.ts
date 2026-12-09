@@ -967,6 +967,27 @@ export class Builder {
       return { entries: [], cacheHits: 0 }
     }
 
+    // Ids key everything downstream as strings. CMS ids are often numbers, and
+    // `id: r => r.id` passed one straight through: the build died on
+    // `record.id.split is not a function`, naming no collection. A number is
+    // used as its string; anything else is the loader's error, per record.
+    const records: LoadedRecord[] = []
+    loaded.records.forEach((record, index) => {
+      const id: unknown = record.id
+      if (typeof id === 'string' && id !== '') records.push(record)
+      else if (typeof id === 'number' && Number.isFinite(id))
+        records.push({ ...record, id: String(id) })
+      else {
+        diagnostics.add({
+          code: 'CM_LOADER',
+          severity: 'error',
+          message: `Record ${index} from loader "${loader.name}" has id ${typeof id === 'string' ? '""' : describeValue(id)}; an id must be a non-empty string or a number`,
+          collection: collection.name,
+          hint: "Check the loader's `id` function: it must return a value every record has."
+        })
+      }
+    })
+    loaded = { ...loaded, records }
     this.#loaded.set(collection.name, loaded.records)
 
     const cached = this.#cache.get(collection.name) ?? []
