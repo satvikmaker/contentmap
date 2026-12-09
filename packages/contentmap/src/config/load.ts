@@ -117,14 +117,15 @@ export async function loadModule(path: string): Promise<LoadedModule> {
 
   if (!stale) {
     try {
-      return native(await import(url))
+      return native(await withoutTypelessWarning(() => import(url)))
     } catch (error) {
       // Retry outside the bundler's graph before deciding anything is wrong
       // with the config. Only for a runner that has already shut down: any
       // other failure is the real answer and retrying it just produces a
       // second, more confusing error.
       if (isDeadModuleRunner(error) && compiledImport !== undefined) {
-        return native(await compiledImport(url))
+        const load = compiledImport
+        return native(await withoutTypelessWarning(() => load(url)))
       }
       if (!isRecoverable(error)) throw error
     }
@@ -139,6 +140,48 @@ export async function loadModule(path: string): Promise<LoadedModule> {
   })
   const mod: unknown = await jiti.import(abs, {})
   return { value: unwrap(mod), deps, digest, loader: 'jiti' }
+}
+
+const TYPELESS = 'MODULE_TYPELESS_PACKAGE_JSON'
+let quieted = 0
+let emitWarning: typeof process.emitWarning | undefined
+
+/**
+ * Run a config import without Node's MODULE_TYPELESS_PACKAGE_JSON warning.
+ *
+ * With no `"type"` in the nearest package.json, as in most Next.js apps and
+ * every project migrating from Contentlayer, Node parses the `.ts` config as
+ * CommonJS, fails, reparses it as ESM and warns on every build, telling the
+ * user to change a field their framework may depend on. The reparse is the
+ * only way Node loads that file, so the warning is filtered here, by its code
+ * alone and only while a config is imported; every other warning passes
+ * through untouched. Counted, so overlapping loads restore the original once.
+ */
+async function withoutTypelessWarning<T>(load: () => Promise<T>): Promise<T> {
+  if (quieted++ === 0) {
+    const original = process.emitWarning
+    emitWarning = original
+    process.emitWarning = function (this: unknown, warning: string | Error, ...rest: unknown[]) {
+      if (warningCode(warning, rest) === TYPELESS) return
+      return (original as (...args: unknown[]) => void).call(process, warning, ...rest)
+    } as typeof process.emitWarning
+  }
+  try {
+    return await load()
+  } finally {
+    if (--quieted === 0 && emitWarning !== undefined) {
+      process.emitWarning = emitWarning
+      emitWarning = undefined
+    }
+  }
+}
+
+/** The code of a warning, from any of `emitWarning`'s call shapes. */
+function warningCode(warning: string | Error, rest: readonly unknown[]): unknown {
+  const [second, third] = rest
+  if (second && typeof second === 'object') return (second as { code?: unknown }).code
+  if (typeof third === 'string') return third
+  return (warning as { code?: unknown }).code
 }
 
 function unwrap(mod: unknown): unknown {
