@@ -41,7 +41,7 @@ It is a marked extension, so it goes through the renderer's existing `extensions
 await shiki({ theme: { light: 'github-light', dark: 'github-dark' } })
 ```
 
-Emits CSS variables instead of inline colours, so the page can switch themes without re-highlighting — something a build-time highlighter otherwise cannot do, having already committed to one palette. Add the matching CSS:
+Colours each token for both themes: the light colour inline, the dark one as a CSS variable beside it (`style="color:#D73A49;--shiki-dark:#F97583"`, and `--shiki-dark-bg` on the block). The page can then switch themes without re-highlighting — something a build-time highlighter otherwise cannot do, having already committed to one palette. Without CSS the light theme shows; add this to switch to the dark one:
 
 ```css
 @media (prefers-color-scheme: dark) {
@@ -61,29 +61,26 @@ await shiki({ langs: ['typescript', 'rust', 'go'] })
 
 Every language is a grammar that has to be parsed and held in memory, so this is a list rather than _all of them_. The default covers bash, css, html, javascript, json, jsx, markdown, python, sh, tsx, typescript and yaml.
 
-**A fence in a language you did not load renders as plain text.** It does not fail the build — ` ```mermaid ` in a corpus of a thousand documents is content, not a configuration error.
+**A fence in a language you did not load renders as plain text**, whatever `defaultLanguage` is. It does not fail the build — ` ```mermaid ` in a corpus of a thousand documents is content, not a configuration error.
 
 ## Options
 
-|                   |                                                                                          |
-| ----------------- | ---------------------------------------------------------------------------------------- |
-| `theme`           | A [bundled theme](https://shiki.style/themes), or `{ light, dark }`                      |
-| `langs`           | [Languages](https://shiki.style/languages) to load                                       |
-| `transformers`    | Shiki transformers, e.g. from `@shikijs/transformers`                                    |
-| `defaultLanguage` | Language for a fence that declares none. Default `'text'`, and it must be one you loaded |
+|                   |                                                                                                                             |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `theme`           | A [bundled theme](https://shiki.style/themes), or `{ light, dark }`                                                         |
+| `langs`           | [Languages](https://shiki.style/languages) to load                                                                          |
+| `transformers`    | Shiki transformers, e.g. from `@shikijs/transformers`                                                                       |
+| `defaultLanguage` | Language for a fence that names none (not for one naming an unloaded language). Default `'text'`; it must be one you loaded |
 
 ## Fence metadata
 
 Anything after the language reaches your transformers, so line highlighting and the rest work as they do elsewhere:
 
-`````md
-````ts {1,3}
+````md
+```ts {1,3}
 ```ts{1,3}
 ```ts twoslash
 ````
-`````
-
-```
 
 All three forms are read — the brace-attached one because VitePress and others write it that way.
 
@@ -95,7 +92,7 @@ Pass [`@shikijs/rehype`](https://shiki.style/packages/rehype) in `rehypePlugins`
 
 |                     | packages | install size |
 | ------------------- | -------- | ------------ |
-| `contentmap` + zod  | 10       | 7.0 MB       |
+| `contentmap` + zod  | 10       | 8.6 MB       |
 | `@contentmap/shiki` | 46       | 25 MB        |
 
 Where it goes, measured:
@@ -121,4 +118,3 @@ That is also why it is a separate package: a project that does not highlight cod
 - [Report an issue](https://github.com/satvikmaker/contentmap/issues)
 
 MIT
-```

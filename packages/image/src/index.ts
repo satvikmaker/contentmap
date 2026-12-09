@@ -9,7 +9,10 @@ export interface ImageOptions {
    * Default true.
    */
   placeholder?: boolean
-  /** Longest edge of the image decoded for the hash. Default 100. */
+  /**
+   * Longest edge of the image decoded for the hash: a whole number from 1 to
+   * 100, the most thumbhash takes. Default 100.
+   */
   sampleSize?: number
 }
 
@@ -28,6 +31,14 @@ export interface ImageOptions {
 export function image(options: ImageOptions = {}): ImageProcessor {
   const wantPlaceholder = options.placeholder ?? true
   const sampleSize = options.sampleSize ?? 100
+  // thumbhash throws above 100x100, and the throw lands in the catch below:
+  // every image silently lost its placeholder. Said once, here, instead.
+  if (!Number.isInteger(sampleSize) || sampleSize < 1 || sampleSize > 100) {
+    throw new RangeError(
+      `image(): sampleSize must be a whole number from 1 to 100 (got ${sampleSize}). ` +
+        'thumbhash encodes at most 100x100.'
+    )
+  }
   let decoder: Decoder | null | undefined
 
   return {

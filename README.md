@@ -78,7 +78,7 @@ Rendering **10 cards from a 5,000-document collection** — a 7.5 MB corpus:
 
 Tools that emit one big array can't avoid this: importing a single field imports everything. contentmap emits a module per document plus a lazy index, so reading titles never touches bodies.
 
-The client runtime that makes it work is **684 bytes** minified and gzipped — no dependencies, no `eval`, no `Proxy`. It runs under a strict CSP and on React Native.
+The client runtime that makes it work is **795 bytes** minified and gzipped — no dependencies, no `eval`, no `Proxy`. It runs under a strict CSP and on React Native.
 
 ### Your build fails when it should
 
@@ -240,7 +240,7 @@ Yes, and that's the point. `contentmap build` is the product; plugins are a conv
 <details>
 <summary><strong>How much JavaScript reaches my users?</strong></summary>
 
-684 bytes, minified and gzipped. Zero dependencies, no `eval`, no `Proxy`.
+795 bytes, minified and gzipped. Zero dependencies, no `eval`, no `Proxy`.
 </details>
 
 <details>

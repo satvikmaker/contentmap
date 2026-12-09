@@ -1,6 +1,8 @@
 import { describe, expectTypeOf, it } from 'vitest'
 import { z } from 'zod'
 import { defineCollection, defineConfig } from '../src/config/define.ts'
+import type { InferDoc, InferIndex } from '../src/infer.ts'
+import type { Query } from '../src/runtime/index.ts'
 import type { AnyDocument, DocumentMeta, DocumentOf } from '../src/types.ts'
 import type { HasUnserializable, InvalidType, NotSerializable } from '../src/types.ts'
 
@@ -161,6 +163,133 @@ describe('a user-shaped config compiles', () => {
     // The config keeps the collection exactly as defined, transform included,
     // rather than widening it to the erased CollectionDefinition.
     expectTypeOf(config.collections.posts).toEqualTypeOf(posts)
+  })
+})
+
+describe('the index type follows `index` and `heavy`', () => {
+  // defineCollection returned the erased CollectionDefinition, so a literal
+  // `index: ['title']` reached InferIndex as an optional `string[]`. InferIndex
+  // only matched a required list, so every custom `index` and `heavy` was
+  // ignored and the index was typed as the default. That type offered fields
+  // the runtime had dropped, and hid ones it kept.
+  const schema = z.object({ title: z.string(), tag: z.string(), content: z.string() })
+  const files = { directory: 'content', include: '**/*.md' } as const
+  const config = defineConfig({
+    collections: {
+      plain: defineCollection({ ...files, schema }),
+      indexed: defineCollection({ ...files, schema, index: ['title'] }),
+      bare: defineCollection({ ...files, schema, index: [] }),
+      heavy: defineCollection({ ...files, schema, heavy: ['tag'] }),
+      light: defineCollection({ ...files, schema, heavy: [] }),
+      transformed: defineCollection({
+        ...files,
+        schema,
+        index: ['title', 'slug'],
+        transform: doc => ({ ...doc, slug: doc.title })
+      }),
+      inline: { ...files, schema, index: ['tag'] }
+    }
+  })
+  type C = typeof config
+
+  it('defaults to every field except content, html, mdx, body and raw', () => {
+    expectTypeOf<keyof InferIndex<C, 'plain'>>().toEqualTypeOf<'_meta' | 'title' | 'tag'>()
+  })
+
+  it('narrows to a custom index list', () => {
+    expectTypeOf<keyof InferIndex<C, 'indexed'>>().toEqualTypeOf<'_meta' | 'title'>()
+    // An empty list is a list: the rows carry identity and nothing else.
+    expectTypeOf<keyof InferIndex<C, 'bare'>>().toEqualTypeOf<'_meta'>()
+    // Fields a transform adds can be indexed too.
+    expectTypeOf<keyof InferIndex<C, 'transformed'>>().toEqualTypeOf<'_meta' | 'title' | 'slug'>()
+    // A definition written inline in defineConfig already worked; keep it so.
+    expectTypeOf<keyof InferIndex<C, 'inline'>>().toEqualTypeOf<'_meta' | 'tag'>()
+  })
+
+  it('replaces the default heavy list with a custom one', () => {
+    expectTypeOf<keyof InferIndex<C, 'heavy'>>().toEqualTypeOf<'_meta' | 'title' | 'content'>()
+    expectTypeOf<keyof InferIndex<C, 'light'>>().toEqualTypeOf<
+      '_meta' | 'title' | 'tag' | 'content'
+    >()
+  })
+
+  it('still places a definition in the config unchanged', () => {
+    const posts = defineCollection({ ...files, schema, index: ['title'] })
+    expectTypeOf(defineConfig({ collections: { posts } }).collections.posts).toEqualTypeOf(posts)
+  })
+})
+
+describe('`_meta` is typed as what is emitted', () => {
+  // Every document type claimed the full DocumentMeta. A document module never
+  // carries `digest` (build-internal), and an index row carries only id, path,
+  // slug and filePath. So `row._meta.fileName` and `doc._meta.digest`
+  // compiled and read undefined.
+  const config = defineConfig({
+    collections: {
+      posts: defineCollection({
+        directory: 'content',
+        include: '**/*.md',
+        schema: z.object({ title: z.string(), summary: z.string().optional() })
+      })
+    }
+  })
+  type Post = InferDoc<typeof config, 'posts'>
+  type PostIndex = InferIndex<typeof config, 'posts'>
+  const posts = {} as Query<Post, keyof PostIndex>
+  type Identity = 'id' | 'path' | 'slug' | 'filePath'
+
+  it('gives a document everything but the digest', () => {
+    expectTypeOf<keyof Post['_meta']>().toEqualTypeOf<Exclude<keyof DocumentMeta, 'digest'>>()
+  })
+
+  it('gives an index row identity only, however it is reached', () => {
+    expectTypeOf<keyof PostIndex['_meta']>().toEqualTypeOf<Identity>()
+    expectTypeOf<
+      keyof (typeof posts.all extends () => (infer R)[] ? R : never)['_meta']
+    >().toEqualTypeOf<Identity>()
+    expectTypeOf(posts.first()).toEqualTypeOf<PostIndex | undefined>()
+    posts.where(row => expectTypeOf<keyof typeof row._meta>().toEqualTypeOf<Identity>() || true)
+    // groupBy keys are the index row's values. They were typed from the
+    // document, so a `_meta` key offered fileName and read undefined.
+    expectTypeOf<
+      keyof (ReturnType<typeof posts.groupBy<'_meta'>> extends Map<infer G, unknown> ? G : never)
+    >().toEqualTypeOf<Identity>()
+    expectTypeOf(posts.groupBy('summary')).toEqualTypeOf<Map<string | undefined, PostIndex[]>>()
+    // The full document is one load() away.
+    expectTypeOf(posts.load('x')).resolves.toEqualTypeOf<Post>()
+  })
+
+  it('still hands a row to anything typed with the generated index type', () => {
+    expectTypeOf(posts.all()).toEqualTypeOf<PostIndex[]>()
+    // Optional fields stay optional through both mapped types.
+    expectTypeOf<PostIndex['summary']>().toEqualTypeOf<string | undefined>()
+    expectTypeOf<{ summary?: string }>().toExtend<Pick<PostIndex, 'summary'>>()
+  })
+
+  it('gives a bundle row the whole document, as its declaration is emitted', () => {
+    // `bundle` writes whole documents into the index. emitTypes declares such
+    // a collection exactly like this, so a row reads like the document.
+    const inlined = {} as Query<Post, keyof Post, keyof Post, Post['_meta']>
+    expectTypeOf(inlined.all()[0]!._meta).toEqualTypeOf<Post['_meta']>()
+    expectTypeOf(inlined.all()[0]!._meta.fileName).toEqualTypeOf<string>()
+    expectTypeOf<
+      keyof (typeof inlined.first extends () => infer R ? NonNullable<R> : never)
+    >().toEqualTypeOf<keyof Post>()
+    inlined.where(row => expectTypeOf(row._meta).toEqualTypeOf<Post['_meta']>() || true)
+    // A projection keeps the document's `_meta` too.
+    expectTypeOf(inlined.select('_meta', 'title').all()[0]!._meta).toEqualTypeOf<Post['_meta']>()
+    expectTypeOf(inlined.all()).toExtend<Post[]>()
+    expectTypeOf(inlined.all()[0]!._meta).not.toHaveProperty('digest')
+  })
+
+  it('still fits the two-argument Query type a 1.2 project wrote for it', () => {
+    // 1.2 declared a bundle collection `Query<Post, keyof PostIndex>`, and a
+    // helper taking one was typed the same way. Its PostIndex is now Post. The
+    // wider `_meta` must not make the generated query unassignable to that.
+    const inlined = {} as Query<Post, keyof Post, keyof Post, Post['_meta']>
+    expectTypeOf(inlined).toExtend<Query<Post, keyof Post>>()
+    // The other way would promise `_meta` fields a `modules` row lacks.
+    expectTypeOf({} as Query<Post, keyof Post>).not.toExtend<typeof inlined>()
   })
 })
 
