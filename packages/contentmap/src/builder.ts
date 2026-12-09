@@ -1122,6 +1122,9 @@ export class Builder {
     const owned = this.#assets.ownedBy(ownerId)
     const assetDeps = owned.length === 0 ? undefined : this.#assets.dependencies(ownerId)
     const refDeps = dedupeRefs(this.#refsFor.get(ownerId))
+    // Recorded exactly as the file path records them. Dropping them meant an
+    // unchanged record was reused however its declared file changed.
+    const watchDeps = await this.#digestWatched(this.#watchFor.get(ownerId))
     this.#refsFor.delete(ownerId)
     this.#watchFor.delete(ownerId)
 
@@ -1132,7 +1135,8 @@ export class Builder {
       emitKey: cacheKey(
         record.digest,
         ...(assetDeps ?? []).map(d => d.digest),
-        ...(refDeps ?? []).map(r => `${r.collection}/${r.id}@${r.digest}`)
+        ...(refDeps ?? []).map(r => `${r.collection}/${r.id}@${r.digest}`),
+        ...(watchDeps ?? []).map(w => `${w.path}@${w.digest}`)
       ),
       data,
       meta,
@@ -1141,7 +1145,8 @@ export class Builder {
       // applies. Freshness comes from the loader's own digest.
       size: 0,
       ...(assetDeps === undefined ? {} : { assets: owned, assetDeps }),
-      ...(refDeps === undefined ? {} : { refDeps })
+      ...(refDeps === undefined ? {} : { refDeps }),
+      ...(watchDeps === undefined ? {} : { watchDeps })
     }
   }
 

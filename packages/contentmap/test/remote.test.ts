@@ -271,6 +271,38 @@ describe('remote collections', () => {
     expect(index).not.toContain('"v1"')
   })
 
+  fixtureTest(
+    'addWatchFile() in a loader transform invalidates the record',
+    async ({ fixture }) => {
+      // The loader path dropped the paths a transform declared instead of
+      // recording them, so an unchanged record was reused forever and the file
+      // was never watched.
+      await fixture.write('data/extra.txt', 'one')
+      await fixture.write(
+        'contentmap.config.ts',
+        `import { defineConfig, defineCollection, defineLoader } from ${JSON.stringify(SRC)}\n` +
+          `import { readFileSync } from 'node:fs'\n` +
+          `import { z } from 'zod'\n` +
+          `const extra = ${JSON.stringify(join(fixture.dir, 'data/extra.txt'))}\n` +
+          `const releases = defineCollection({\n` +
+          `  name: 'releases',\n` +
+          `  loader: defineLoader({ name: 'static', load: () => ({ fromCache: false, records: [{ id: 'a', data: { slug: 'a' }, digest: '1' }] }) }),\n` +
+          `  schema: z.object({ slug: z.string() }),\n` +
+          `  transform: (doc, ctx) => (ctx.addWatchFile(extra), { ...doc, extra: readFileSync(extra, 'utf8') })\n` +
+          `})\n` +
+          `export default defineConfig({ collections: { releases } })\n`
+      )
+      const builder = createBuilder({ root: fixture.dir })
+      await builder.build()
+
+      await fixture.write('data/extra.txt', 'two')
+      await builder.build()
+
+      const doc = await readFile(join(fixture.dir, '.contentmap/releases/a.js'), 'utf8')
+      expect(doc).toContain('"two"')
+    }
+  )
+
   fixtureTest('a Date in a record survives the snapshot', async ({ fixture }) => {
     // The snapshot went through plain JSON, so a mapper's Date came back as a
     // string and the next build failed `z.date()` on content nobody touched.
