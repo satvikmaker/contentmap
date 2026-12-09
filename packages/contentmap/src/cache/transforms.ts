@@ -1,6 +1,7 @@
-import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { readdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { cacheKey, stableStringify } from '../utils/digest.ts'
+import { readCacheFile, writeFileAtomic } from '../utils/fd.ts'
 import { decode, encode } from './codec.ts'
 
 type DocumentCache = Record<string, unknown>
@@ -23,10 +24,12 @@ export class TransformCache {
   #loaded = new Map<string, CollectionCache>()
   #next = new Map<string, CollectionCache>()
   #dirty = new Set<string>()
+  #warn: ((message: string) => void) | undefined
 
-  constructor(dir: string, configDigest: string) {
+  constructor(dir: string, configDigest: string, warn?: (message: string) => void) {
     this.#dir = dir
     this.#configDigest = configDigest
+    this.#warn = warn
   }
 
   keyFor(input: unknown, userKey: string | undefined): string {
@@ -37,12 +40,9 @@ export class TransformCache {
     const existing = this.#loaded.get(collection)
     if (existing) return existing
     let parsed: CollectionCache = {}
-    try {
-      const raw: unknown = JSON.parse(await readFile(this.#file(collection), 'utf8'))
-      if (raw && typeof raw === 'object') parsed = raw as CollectionCache
-    } catch {
-      // absent or unreadable — a cold cache is not an error
-    }
+    // Absent is a cold cache; corrupt is the same, but said out loud.
+    const raw = await readCacheFile(this.#file(collection), this.#warn)
+    if (raw && typeof raw === 'object') parsed = raw as CollectionCache
     this.#loaded.set(collection, parsed)
     return parsed
   }
@@ -105,8 +105,7 @@ export class TransformCache {
         before === undefined ||
         stableStringify(before) !== stableStringify(data)
       if (!changed) continue
-      await mkdir(this.#dir, { recursive: true })
-      await writeFile(this.#file(collection), JSON.stringify(data), 'utf8')
+      await writeFileAtomic(this.#file(collection), JSON.stringify(data))
       this.#loaded.set(collection, data)
     }
     this.#dirty.clear()

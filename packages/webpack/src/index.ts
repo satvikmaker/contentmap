@@ -3,6 +3,7 @@ import {
   createBuilder,
   formatDiagnostics,
   type Builder,
+  type BuilderEvent,
   type BuilderOptions
 } from 'contentmap'
 
@@ -63,6 +64,10 @@ export class ContentmapWebpackPlugin {
       let session = ContentmapWebpackPlugin.#sessions.get(key)
       if (!session) {
         const builder = createBuilder(builderOptions)
+        // Before the first build, so its warnings are reported too: a remote
+        // collection served from its last fetch, and in watch mode a config
+        // edit that failed to load or a rebuild that threw.
+        builder.on(warnOnStderr)
         const created: Session = {
           builder,
           started: Promise.resolve()
@@ -119,6 +124,18 @@ export class ContentmapWebpackPlugin {
       ContentmapWebpackPlugin.#sessions.delete(key)
       await session?.builder.close()
     })
+  }
+}
+
+/**
+ * Report the builder's warnings on stderr, where this adapter reports
+ * diagnostics. They are what the builder says when it carries on degraded, and
+ * were dropped: only `build:end` was read, so a broken config edit changed
+ * nothing and said nothing.
+ */
+function warnOnStderr(event: BuilderEvent): void {
+  if (event.type === 'log' && event.level === 'warn') {
+    process.stderr.write(`contentmap: warning: ${event.message}\n`)
   }
 }
 

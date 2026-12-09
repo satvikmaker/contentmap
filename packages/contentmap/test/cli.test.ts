@@ -96,6 +96,160 @@ describe('cli', () => {
     }
   )
 
+  fixtureTest('rejects a misspelled policy or format, with a did-you-mean', async ({ fixture }) => {
+    // Any string was accepted. `--on-validation-error wran` matched none of
+    // the policy checks and behaved like `skip`: invalid documents vanished.
+    await fixture.write('contentmap.config.ts', config(POSTS))
+    await fixture.write('content/a.md', '---\ntitle: A\n---\nBody')
+    const path = `${fixture.dir}/contentmap.config.ts`
+
+    const policy = await capture(() =>
+      run(['build', '--on-validation-error', 'wran', '--config', path])
+    )
+    expect(policy.code).toBe(1)
+    expect(policy.err).toContain('--on-validation-error')
+    expect(policy.err).toContain('Did you mean "warn"?')
+
+    const format = await capture(() => run(['build', '--format', 'bundel', '--config', path]))
+    expect(format.code).toBe(1)
+    expect(format.err).toContain('Did you mean "bundle"?')
+  })
+
+  fixtureTest('build and check print what ctx.logger says', async ({ fixture }) => {
+    // Only `dev` subscribed to log events, so a transform's warning — and the
+    // builder's own, such as an asset outside the root — vanished from every
+    // `build` and every CI run of `check`.
+    await fixture.write(
+      'contentmap.config.ts',
+      config(
+        POSTS.replace(
+          'transform: doc => ({',
+          "transform: (doc, ctx) => (ctx.logger.warn('heads up from ' + doc.title), ctx.logger.debug('quiet detail'), {"
+        )
+      )
+    )
+    await fixture.write('content/a.md', '---\ntitle: A\n---\nBody')
+    const path = `${fixture.dir}/contentmap.config.ts`
+
+    for (const command of ['build', 'check']) {
+      const { code, err } = await capture(() => run([command, '--config', path]))
+      expect(code).toBe(0)
+      expect(err, command).toContain('heads up from A')
+      expect(err, command).not.toContain('quiet detail')
+    }
+    const verbose = await capture(() => run(['build', '--verbose', '--config', path]))
+    expect(verbose.err).toContain('quiet detail')
+    const silent = await capture(() => run(['build', '--silent', '--config', path]))
+    expect(silent.err).not.toContain('heads up')
+  })
+
+  fixtureTest('suggests a validation policy only for validation errors', async ({ fixture }) => {
+    // Every failed build ended with "Run with --on-validation-error=warn",
+    // even when nothing failed validation, and `warn` keeps documents that
+    // break their own types. `skip` builds the rest, as Contentlayer did.
+    const path = `${fixture.dir}/contentmap.config.ts`
+    await fixture.write('contentmap.config.ts', config(POSTS))
+    await fixture.write('content/a.md', '---\ntitle: 1\n---\nBody')
+
+    const invalid = await capture(() => run(['build', '--config', path]))
+    expect(invalid.code).toBe(1)
+    expect(invalid.err).toContain('--on-validation-error=skip')
+    expect(invalid.err).not.toContain('--on-validation-error=warn')
+
+    await fixture.write(
+      'contentmap.config.ts',
+      config(
+        POSTS.replace(
+          'transform: doc => ({ ...doc, upper: doc.title.toUpperCase() })',
+          "transform: () => { throw new Error('boom') }"
+        )
+      )
+    )
+    await fixture.write('content/a.md', '---\ntitle: A\n---\nBody')
+    const broken = await capture(() => run(['build', '--config', path]))
+    expect(broken.code).toBe(1)
+    expect(broken.err).toContain('boom')
+    expect(broken.err).not.toContain('--on-validation-error')
+  })
+
+  fixtureTest('--silent prints errors and nothing else', async ({ fixture }) => {
+    // "Errors only", says --help; the unknown-field warning printed anyway.
+    const path = `${fixture.dir}/contentmap.config.ts`
+    await fixture.write('contentmap.config.ts', config(POSTS))
+    await fixture.write('content/a.md', '---\ntitle: A\ncatgeory: x\n---\nBody')
+    const warned = await capture(() => run(['build', '--silent', '--config', path]))
+    expect(warned.code).toBe(0)
+    expect(warned.err).toBe('')
+
+    await fixture.write('content/b.md', '---\ntitle: 2\n---\nBody')
+    const failed = await capture(() => run(['build', '--silent', '--config', path]))
+    expect(failed.code).toBe(1)
+    expect(failed.err).toContain('b.md')
+    expect(failed.err).not.toContain('catgeory')
+  })
+
+  fixtureTest(
+    'format "both" still builds, as "modules", with a deprecation warning',
+    async ({ fixture }) => {
+      // `both` wrote exactly what `modules` writes, and nothing documented what
+      // else it should have done. 1.x deprecates before it removes: it keeps
+      // building, the output is the same, and the warning says what to write.
+      const path = `${fixture.dir}/contentmap.config.ts`
+      await fixture.write('content/a.md', '---\ntitle: A\n---\nBody')
+      await fixture.write('contentmap.config.ts', config(POSTS))
+      const modules = await capture(() => run(['build', '--format', 'modules', '--config', path]))
+      expect(modules.code).toBe(0)
+      const expected = await fixture.read('.contentmap/posts/index.js')
+
+      const warnings: Error[] = []
+      const onWarning = (w: Error) => warnings.push(w)
+      process.on('warning', onWarning)
+      try {
+        const flag = await capture(() => run(['build', '--format', 'both', '--config', path]))
+        expect(flag.code).toBe(0)
+        expect(await fixture.read('.contentmap/posts/index.js')).toBe(expected)
+
+        for (const edit of [
+          "collections: { posts }, output: { format: 'both' }",
+          "collections: { posts: { ...posts, format: 'both' } }"
+        ]) {
+          await fixture.write(
+            'contentmap.config.ts',
+            config(POSTS.replace('collections: { posts }', edit))
+          )
+          await createBuilder({ root: fixture.dir }).build()
+          expect(await fixture.read('.contentmap/posts/index.js')).toBe(expected)
+        }
+        // Warnings are delivered on the next tick.
+        await new Promise(r => setImmediate(r))
+      } finally {
+        process.off('warning', onWarning)
+      }
+      const ours = warnings.filter(w => (w as { code?: string }).code === 'CM_FORMAT_BOTH')
+      expect(ours).toHaveLength(3)
+      expect(ours[0]!.name).toBe('DeprecationWarning')
+      expect(ours[0]!.message).toContain('use "modules"')
+    }
+  )
+
+  fixtureTest('rejects a misspelled policy in the config', async ({ fixture }) => {
+    for (const [key, value] of [
+      ['onValidationError', "'wran'"],
+      ['onUnknownField', "'fial'"],
+      ['output', "{ format: 'module' }"],
+      ['output', "{ types: 'trampolin' }"]
+    ] as const) {
+      await fixture.write(
+        'contentmap.config.ts',
+        config(POSTS.replace('collections: { posts }', `collections: { posts }, ${key}: ${value}`))
+      )
+      await expect(
+        createBuilder({ root: fixture.dir }).build(),
+        `${key}: ${value}`
+      ).rejects.toThrow(/must be one of/)
+    }
+  })
+
   fixtureTest('--verbose prints the phase table it promises', async ({ fixture }) => {
     await fixture.write('contentmap.config.ts', config(POSTS))
     await fixture.write('content/a.md', '---\ntitle: A\n---\nBody')

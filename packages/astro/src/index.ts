@@ -71,7 +71,11 @@ export function contentmapLoader(options: AstroLoaderOptions = {}): ContentmapAs
     },
     async load(context: AstroLoaderContext): Promise<void> {
       const name = collectionName ?? context.collection
-      const session = await acquire(builderOptions, Boolean(context.refreshContextData))
+      const session = await acquire(
+        builderOptions,
+        Boolean(context.refreshContextData),
+        context.logger
+      )
 
       const result = await session.build.then(() => session.last!)
       if (result.errors > 0) {
@@ -112,7 +116,8 @@ export function contentmapLoader(options: AstroLoaderOptions = {}): ContentmapAs
    */
   async function acquire(
     builderOptions: BuilderOptions,
-    refresh: boolean
+    refresh: boolean,
+    logger: AstroLoaderContext['logger']
   ): Promise<Session & { last?: Awaited<ReturnType<ReturnType<typeof createBuilder>['build']>> }> {
     const probe = createBuilder(builderOptions)
     const configPath = (await probe.resolve()).configPath
@@ -128,7 +133,18 @@ export function contentmapLoader(options: AstroLoaderOptions = {}): ContentmapAs
     }
 
     const builder = existing?.builder ?? probe
-    if (existing) await probe.close()
+    if (existing) {
+      await probe.close()
+    } else {
+      // Once per builder, before its first build. Its warnings are what it
+      // says when it carries on degraded — a remote collection served from its
+      // last successful fetch, say — and they were dropped: only the result
+      // was read.
+      builder.on(event => {
+        if (event.type === 'log' && event.level === 'warn')
+          logger.warn(`contentmap: ${event.message}`)
+      })
+    }
 
     const session = {
       builder,

@@ -52,6 +52,14 @@ describe('init', () => {
     const second = await init({ root: fixture.dir })
     expect(second.updated).not.toContain('tsconfig.json')
     expect(await readFile(join(fixture.dir, 'tsconfig.json'), 'utf8')).toBe(before)
+    // The alias is already there, so asking for it again reads as a failure.
+    expect(second.notes.join('\n')).not.toContain('compilerOptions.paths')
+  })
+
+  fixtureTest('still asks for the alias when there is no tsconfig', async ({ fixture }) => {
+    await fixture.write('package.json', '{"name":"x"}')
+    const result = await init({ root: fixture.dir })
+    expect(result.notes.join('\n')).toContain('compilerOptions.paths')
   })
 
   fixtureTest('the scaffolded project builds', async ({ fixture }) => {

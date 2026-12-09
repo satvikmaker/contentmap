@@ -10,6 +10,7 @@ import type {
 import { digest } from '../utils/digest.ts'
 import { withFdRetry } from '../utils/fd.ts'
 import { mapLimit } from '../utils/limit.ts'
+import { setOwn } from '../utils/own.ts'
 import { toPosix } from '../utils/paths.ts'
 import { legacyPascalSingular, pascalSingular } from '../config/type-name.ts'
 import type { DiagnosticBag } from '../diagnostics/index.ts'
@@ -119,7 +120,7 @@ function splitFields(
   for (const [k, v] of Object.entries(entry.data)) {
     if (heavy.has(k)) continue
     if (allow && !allow.has(k)) continue
-    index[k] = v
+    setOwn(index, k, v)
   }
   index['_meta'] = {
     id: meta.id,
@@ -157,7 +158,7 @@ export async function emitCollection({
     : new Set<string>(await withFdRetry(() => readdir(dir)).catch(() => []))
 
   const format = collection.format ?? config.output.format
-  const emitModules = format === 'modules' || format === 'both'
+  const emitModules = format === 'modules'
 
   // Scoped to this call. A module-level map would leak across builds and
   // across collections, reporting collisions that are not there — and this
@@ -179,15 +180,17 @@ export async function emitCollection({
   const indexRows: string[] = []
   const loaders: string[] = []
   const expected = new Set<string>(['index.js'])
+  const names = caseSafeModuleNames(entries.map(entry => entry.id))
 
   const work = entries.map(entry => {
-    const mod = moduleNameFor(entry.id)
+    const mod = names.get(entry.id)!
     // Belt and braces. The naming above is collision-free for every case seen
     // so far, but a residual one — a file literally named `a__b` beside a
     // directory `a/` holding `b` — would otherwise have two documents race for
     // one path and fail on a rename with an ENOENT naming a temp file. Say what
-    // actually happened instead.
-    const clash = moduleNames.get(mod)
+    // actually happened instead. Keyed without case, because that is how
+    // macOS and Windows compare the paths.
+    const clash = moduleNames.get(mod.toLowerCase())
     if (clash !== undefined && clash.id !== entry.id) {
       diagnostics.add({
         code: 'CM_MODULE_COLLISION',
@@ -202,7 +205,7 @@ export async function emitCollection({
       })
       return undefined
     }
-    moduleNames.set(mod, { id: entry.id, filePath: entry.meta.filePath })
+    moduleNames.set(mod.toLowerCase(), { id: entry.id, filePath: entry.meta.filePath })
     const file = `${mod}.js`
     const path = join(dir, file)
     // emitKey, not digest: output depends on referenced assets too.
@@ -242,7 +245,10 @@ export async function emitCollection({
     indexRows.push(row)
     if (!emitModules) return undefined
     expected.add(file)
-    loaders.push(`  ${JSON.stringify(entry.id)}: () => import('./${file}')`)
+    // A `__proto__` key in an object literal, quoted or not, sets the
+    // prototype instead of adding the document. A computed key defines it.
+    const key = entry.id === '__proto__' ? '["__proto__"]' : JSON.stringify(entry.id)
+    loaders.push(`  ${key}: () => import('./${file}')`)
     return { entry, full, path }
   })
 
@@ -278,6 +284,30 @@ export async function emitCollection({
   ]
   await emit(join(dir, 'index.js'), parts.join(''), stats)
   await removeOrphans(dir, present, expected, stats)
+}
+
+/**
+ * Module names for a collection, distinct on a case-insensitive filesystem.
+ *
+ * `About` and `about` are two documents and, on macOS and Windows, one file:
+ * the second write replaced the first while the build reported both. Only the
+ * names that differ in case alone are touched. Ids are taken in code-unit
+ * order, so which one keeps the readable name does not depend on the
+ * collection's `sort`; each later one gains a digest of its id, as an id
+ * that sanitising changed already does. A name that is identical, not merely
+ * equal without case, is left for the collision check to report.
+ */
+function caseSafeModuleNames(ids: readonly string[]): Map<string, string> {
+  const out = new Map<string, string>()
+  const claimed = new Map<string, string>()
+  for (const id of [...ids].sort()) {
+    let mod = moduleNameFor(id)
+    const owner = claimed.get(mod.toLowerCase())
+    if (owner !== undefined && owner !== mod) mod = `${mod}-${digest(id).slice(0, 8)}`
+    if (!claimed.has(mod.toLowerCase())) claimed.set(mod.toLowerCase(), mod)
+    out.set(id, mod)
+  }
+  return out
 }
 
 /**
@@ -342,19 +372,37 @@ export async function emitTypes(config: ResolvedConfig, stats: EmitStats): Promi
   const declared = new Set(Object.values(config.collections).map(def => def.typeName ?? ''))
   for (const [name, def] of Object.entries(config.collections)) {
     const type = def.typeName ?? name
-    lines.push(`export type ${type} = InferDoc<typeof __config, ${JSON.stringify(name)}>\n`)
+    // The config key, not the name: the type is read out of the config, where
+    // `collections: { blog: defineCollection({ name: 'articles' }) }` has no
+    // "articles". Looking that up typed the whole collection `never`.
+    const key = JSON.stringify(def.key)
+    lines.push(`export type ${type} = InferDoc<typeof __config, ${key}>\n`)
     // Before 1.3.0 some names were singularised wrongly — `releases` became
     // `Releas`. Code written against the old name keeps compiling.
     const legacy = legacyPascalSingular(name)
     const renamed = type === pascalSingular(name) && legacy !== type && !declared.has(legacy)
     if (renamed) lines.push(deprecatedAlias(legacy, type, name))
+    const legacyIndex = renamed && !declared.has(`${legacy}Index`)
     if (def.single) {
       // A singleton is one document, not a queryable collection.
       lines.push(`export declare const ${name}: ${type}\n\n`)
       continue
     }
-    lines.push(`export type ${type}Index = InferIndex<typeof __config, ${JSON.stringify(name)}>\n`)
-    if (renamed && !declared.has(`${legacy}Index`)) lines.push(deprecatedAlias(`${legacy}Index`, `${type}Index`, name))
+    if ((def.format ?? config.output.format) === 'bundle') {
+      // `bundle` writes every document whole into the index (emitCollection),
+      // so a row is the document: every field, heavy or not listed in `index`,
+      // and the document's `_meta`. Typed as a `modules` row, reading
+      // `row._meta.fileName` or a field outside `index` stopped compiling
+      // though the value is there.
+      lines.push(`export type ${type}Index = ${type}\n`)
+      if (legacyIndex) lines.push(deprecatedAlias(`${legacy}Index`, `${type}Index`, name))
+      lines.push(
+        `export declare const ${name}: Query<${type}, keyof ${type}, keyof ${type}, ${type}['_meta']>\n\n`
+      )
+      continue
+    }
+    lines.push(`export type ${type}Index = InferIndex<typeof __config, ${key}>\n`)
+    if (legacyIndex) lines.push(deprecatedAlias(`${legacy}Index`, `${type}Index`, name))
     lines.push(`export declare const ${name}: Query<${type}, keyof ${type}Index>\n\n`)
   }
   lines.push('export {}\n')
@@ -378,12 +426,14 @@ function deprecatedAlias(alias: string, type: string, collection: string): strin
  * guaranteed by content digests rather than by freshness of the directory, so
  * keeping it across a clean is safe as well as faster.
  */
-export async function cleanOutput(config: ResolvedConfig): Promise<void> {
+/** Remove generated output, keeping the cache. Resolves to whether anything was removed. */
+export async function cleanOutput(config: ResolvedConfig): Promise<boolean> {
   const { dir, cacheDir } = config.output
   const nested = cacheDir === dir || cacheDir.startsWith(dir + sep)
   if (!nested) {
+    const had = await exists(dir)
     await rm(dir, { recursive: true, force: true })
-    return
+    return had
   }
 
   // The cache is inside the output directory: remove the siblings around it.
@@ -392,11 +442,9 @@ export async function cleanOutput(config: ResolvedConfig): Promise<void> {
   try {
     entries = await readdir(dir)
   } catch {
-    return // nothing to clean
+    return false // nothing to clean
   }
-  await Promise.all(
-    entries
-      .filter(entry => entry !== keep)
-      .map(entry => rm(join(dir, entry), { recursive: true, force: true }))
-  )
+  const doomed = entries.filter(entry => entry !== keep)
+  await Promise.all(doomed.map(entry => rm(join(dir, entry), { recursive: true, force: true })))
+  return doomed.length > 0
 }
