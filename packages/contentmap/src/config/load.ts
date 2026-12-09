@@ -135,15 +135,38 @@ const DYNAMIC_IMPORT_RE = /\bimport\s*\(\s*['"](\.[^'"]+)['"]\s*\)/g
 
 const EXTENSIONS = ['', '.ts', '.mts', '.js', '.mjs', '/index.ts', '/index.js']
 
+/** Files worth scanning for imports of their own; a JSON import has none. */
+const SCRIPT_RE = /\.(?:[cm]?[jt]s|[jt]sx)$/
+
 /**
- * Collect local (relative) imports one level deep, so the watcher knows which
+ * Collect local (relative) imports, transitively, so the watcher knows which
  * files should trigger a config reload. Regex rather than a real parser: this
  * is exactly what Tailwind v4 does, and it avoids an esbuild dependency whose
  * only purpose would be `metafile.inputs`.
+ *
+ * Transitively, because these files also make up the config digest that keys
+ * `ctx.cache()`. Scanning one level deep left a helper imported by the
+ * config's own imports out of it, so editing that helper kept every cached
+ * result, and the watcher never saw the edit.
  */
 async function scanDeps(entry: string, source: string): Promise<string[]> {
+  const seen = new Set<string>([entry])
+  const queue: { file: string; source: string }[] = [{ file: entry, source }]
+  for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
+    for (const dep of await directDeps(next.file, next.source)) {
+      if (seen.has(dep)) continue
+      seen.add(dep)
+      if (SCRIPT_RE.test(dep)) queue.push({ file: dep, source: await readOrEmpty(dep) })
+    }
+  }
+  seen.delete(entry)
+  return [...seen].sort()
+}
+
+/** The relative imports of one file, resolved to paths that exist. */
+async function directDeps(file: string, source: string): Promise<string[]> {
   const found = new Set<string>()
-  const base = dirname(entry)
+  const base = dirname(file)
   for (const re of [IMPORT_RE, BARE_IMPORT_RE, REQUIRE_RE, DYNAMIC_IMPORT_RE]) {
     re.lastIndex = 0
     let m: RegExpExecArray | null
@@ -168,5 +191,5 @@ async function scanDeps(entry: string, source: string): Promise<string[]> {
       }
     }
   }
-  return resolved.sort()
+  return resolved
 }
