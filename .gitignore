@@ -59,3 +59,7 @@ website/.astro/
 
 # contentmap generated output
 .contentmap
+
+# Claude Code: agent worktrees and the local preview config
+.claude/worktrees/
+.claude/launch.json
