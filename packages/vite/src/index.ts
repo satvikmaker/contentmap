@@ -7,6 +7,7 @@ import {
   type BuilderOptions,
   type BuildResult
 } from 'contentmap'
+import { slashed, within } from './paths.ts'
 
 /**
  * Minimal structural types for the Vite objects we touch.
@@ -16,14 +17,35 @@ import {
  */
 interface ViteServerLike {
   watcher: { on(event: string, cb: (path: string) => void): void }
-  environments?: Record<string, unknown>
-  moduleGraph?: {
-    getModuleById(id: string): unknown
-    invalidateModule(mod: unknown, seen?: unknown, timestamp?: number, isHmr?: boolean): void
-  }
-  ws?: { send(payload: { type: string; path?: string }): void }
-  hot?: { send(payload: { type: string; path?: string }): void }
+  /** Vite 6+. Absent on Vite 5, which has one graph and one channel. */
+  environments?: Record<string, EnvironmentLike>
+  moduleGraph?: ModuleGraphLike
+  ws?: HotChannelLike
+  hot?: HotChannelLike
   config?: { logger?: LoggerLike }
+}
+
+/** One environment's slice of the dev server: its graph, its runner, its channel. */
+interface EnvironmentLike {
+  moduleGraph?: ModuleGraphLike
+  runner?: { evaluatedModules?: EvaluatedModulesLike }
+  hot?: HotChannelLike
+}
+
+interface ModuleGraphLike {
+  fileToModulesMap?: Map<string, Set<unknown>>
+  getModuleById?(id: string): unknown
+  invalidateModule(mod: unknown, seen?: Set<unknown>, timestamp?: number, isHmr?: boolean): void
+}
+
+interface EvaluatedModulesLike {
+  fileToModulesMap?: Map<string, Set<unknown>>
+  getModuleById?(id: string): unknown
+  invalidateModule(mod: unknown): void
+}
+
+interface HotChannelLike {
+  send(payload: { type: string; path?: string }): void
 }
 
 interface LoggerLike {
@@ -202,7 +224,9 @@ export function contentmap(options: ContentmapPluginOptions = {}): VitePluginLik
             `contentmap: ${event.result.documents} document(s) in ${Math.round(event.result.durationMs)}ms`
           )
         }
-        invalidate(server, generatedDir)
+        // Not the replayed first build: nothing has been loaded yet, and the
+        // environments' channels may not be listening.
+        if (live) invalidate(server, generatedDir)
       })
       live = true
 
@@ -251,38 +275,86 @@ function resolveRuntime(): string | undefined {
 }
 
 /**
- * Invalidate the generated module.
+ * Invalidate everything contentmap generated, and tell every runtime.
  *
- * Both graphs, deliberately. From Vite 6 the module runner keeps its own
- * evaluated-module cache, so clearing `moduleGraph` alone leaves the server
- * executing the previous version — Astro invalidates both for the same reason.
+ * Three things were wrong with the version this replaces, and a fake server
+ * shaped by the same assumptions could not catch any of them (#2):
+ *
+ * - It invalidated `index.js` and nothing else. contentmap writes one module
+ *   per document, and `load()`/`loadAll()` import those, so they stayed cached.
+ * - It sent `full-reload` on `server.hot`, which is the client's channel. A
+ *   module runner only re-executes on a reload sent down its own environment's
+ *   channel, so SSR kept running the previous content until something else —
+ *   usually Vite's own watcher seeing the output change — happened to clear it.
+ *   Exclude the output from Vite's watcher and nothing ever did.
+ * - It looked the barrel up as `${generatedDir}/index.js`. Vite's ids always use
+ *   forward slashes; on Windows the output directory does not, so even the
+ *   barrel never matched.
+ *
+ * Every module under the output directory is invalidated in every environment's
+ * graph and runner, and every environment's own channel gets one reload — the
+ * browser through the client's, each SSR runner through its own.
  */
 function invalidate(server: ViteServerLike, generatedDir: string | undefined): void {
   if (!generatedDir) return
-  const id = `${generatedDir}/index.js`
-  const mod = server.moduleGraph?.getModuleById(id)
-  if (mod) {
-    server.moduleGraph?.invalidateModule(mod, undefined, Date.now(), true)
-  }
+  const inside = within(generatedDir)
+  const barrel = `${slashed(generatedDir)}/index.js`
+  const timestamp = Date.now()
+  const channels = new Set<HotChannelLike>()
 
-  for (const environment of Object.values(server.environments ?? {})) {
-    const runner = (
-      environment as {
-        runner?: {
-          evaluatedModules?: {
-            getModuleById(id: string): unknown
-            invalidateModule(mod: unknown): void
-          }
-        }
+  const environments = Object.values(server.environments ?? {})
+  for (const environment of environments) {
+    const graph = environment.moduleGraph
+    if (graph) {
+      const seen = new Set<unknown>()
+      for (const mod of modulesWithin(graph, inside, barrel)) {
+        graph.invalidateModule(mod, seen, timestamp, true)
       }
-    ).runner
-    const evaluated = runner?.evaluatedModules
-    const runnerModule = evaluated?.getModuleById(id)
-    if (runnerModule) evaluated?.invalidateModule(runnerModule)
+    }
+    const evaluated = environment.runner?.evaluatedModules
+    if (evaluated) {
+      for (const mod of modulesWithin(evaluated, inside, barrel)) evaluated.invalidateModule(mod)
+    }
+    if (environment.hot) channels.add(environment.hot)
   }
 
-  const send = server.hot?.send ?? server.ws?.send
-  send?.call(server.hot ?? server.ws, { type: 'full-reload', path: '*' })
+  // Vite 5: one graph serves client and SSR alike.
+  if (environments.length === 0 && server.moduleGraph) {
+    const graph = server.moduleGraph
+    const seen = new Set<unknown>()
+    for (const mod of modulesWithin(graph, inside, barrel)) {
+      graph.invalidateModule(mod, seen, timestamp, true)
+    }
+  }
+
+  // `server.hot` is the client's channel under an older name, so it is only
+  // the fallback for a server with no client environment — Vite 5. From Vite
+  // 7 it is the very same object, but in Vite 6 it is a separate wrapper whose
+  // `send` is the same websocket's, and sending on both reloaded the browser
+  // twice per edit. Deduplicating by object identity cannot see that.
+  if (!server.environments?.['client']?.hot) {
+    const client = server.hot ?? server.ws
+    if (client) channels.add(client)
+  }
+  for (const channel of channels) channel.send({ type: 'full-reload', path: '*' })
+}
+
+/** The cached modules whose file is inside the output directory. */
+function modulesWithin(
+  graph: { fileToModulesMap?: Map<string, Set<unknown>>; getModuleById?(id: string): unknown },
+  inside: (file: string) => boolean,
+  barrel: string
+): unknown[] {
+  if (!graph.fileToModulesMap) {
+    // A host without the file map gets what it got before: the barrel.
+    const mod = graph.getModuleById?.(barrel)
+    return mod ? [mod] : []
+  }
+  const found: unknown[] = []
+  for (const [file, mods] of graph.fileToModulesMap) {
+    if (inside(file)) found.push(...mods)
+  }
+  return found
 }
 
 export default contentmap

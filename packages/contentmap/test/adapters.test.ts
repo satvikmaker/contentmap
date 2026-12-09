@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { EventEmitter } from 'node:events'
 import { readFile, readdir, rm } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -122,47 +123,114 @@ describe('vite plugin', () => {
 /**
  * A Vite dev server, recording what the plugin does to it.
  *
- * Shaped like the real thing in the ways the plugin touches: a chokidar-like
- * watcher, both module graphs, and a hot channel.
+ * Modelled on how Vite actually behaves, because the fake this replaces was
+ * not: its getModuleById answered any id at all with a module, and it had no
+ * SSR channel. It passed while the plugin invalidated one module out of many
+ * and never told the SSR runner anything (#2), because it was built from the
+ * plugin's assumptions rather than from Vite.
+ *
+ * So here each graph is keyed by file and holds only what was really loaded —
+ * the barrel, a collection index, a document, and an application file that
+ * has nothing to do with content. The SSR environment has a runner and a
+ * channel of its own.
+ *
+ * Every client-facing channel ends at one browser websocket, and that is
+ * where reloads are counted, because it is what the browser actually hears.
+ * The three shapes are Vite's own: 5 has no environments and a `server.hot`
+ * broadcaster over `ws`; 6 has environments, and a `server.hot` that is a
+ * separate object whose `send` is the websocket's; from 7, `server.hot` is
+ * the client environment's channel itself. Counting calls per object instead
+ * passed a fix that reloaded the browser twice on Vite 6.
  */
-function fakeServer(options: { chokidarLike?: boolean } = {}) {
+function fakeServer(options: { chokidarLike?: boolean; root?: string; vite?: 5 | 6 | 7 } = {}) {
   const invalidated: string[] = []
-  const sent: unknown[] = []
-  const watcherCalls: string[] = []
+  const sent: { channel: string; type: string }[] = []
+  // A watcher that delivers what it is told to. The previous one swallowed
+  // every subscription, so no test using it ever saw a rebuild: the old
+  // invalidation test passed on the replayed first build alone, and the edit
+  // it made never reached the plugin.
+  const events = new EventEmitter()
   const watcher =
     options.chokidarLike === false
       ? ({} as Record<string, unknown>)
       : {
-          on: () => watcherCalls.push('on'),
-          off: () => watcherCalls.push('off'),
-          add: () => watcherCalls.push('add'),
-          unwatch: () => watcherCalls.push('unwatch'),
+          on: (event: string, listener: (...args: unknown[]) => void) => {
+            events.on(event, listener)
+            return watcher
+          },
+          off: (event: string, listener: (...args: unknown[]) => void) => {
+            events.off(event, listener)
+            return watcher
+          },
+          add: () => watcher,
+          unwatch: () => watcher,
           close: async () => {}
         }
-  return {
-    invalidated,
-    sent,
-    server: {
-      watcher,
-      config: { logger: { info: () => {} } },
-      moduleGraph: {
-        getModuleById: (id: string) => ({ id }),
-        invalidateModule: (mod: { id: string }) => invalidated.push(`graph:${mod.id}`)
-      },
-      environments: {
-        ssr: {
-          runner: {
-            evaluatedModules: {
-              getModuleById: (id: string) => ({ id }),
-              invalidateModule: (mod: unknown) =>
-                invalidated.push(`runner:${(mod as { id: string }).id}`)
-            }
-          }
-        }
-      },
-      hot: { send: (payload: unknown) => sent.push(payload) }
+  /** What Vite's chokidar would report for an edit on disk. */
+  const touch = (path: string): void => {
+    events.emit('all', 'add', path)
+  }
+
+  // Vite spells ids with forward slashes on every platform.
+  const root = (options.root ?? '/project').replace(/\\/g, '/')
+  const files = {
+    barrel: `${root}/.contentmap/index.js`,
+    collection: `${root}/.contentmap/posts/index.js`,
+    document: `${root}/.contentmap/posts/a.js`,
+    app: `${root}/src/app.ts`
+  }
+  const label = (file: string): string =>
+    Object.entries(files).find(([, path]) => path === file)?.[0] ?? file
+
+  // Real graphs answer getModuleById only for what was loaded — for a real
+  // file the id is the path — rather than for any id at all.
+  const modules = () => {
+    const byFile = new Map(Object.values(files).map(file => [file, { file }]))
+    return {
+      fileToModulesMap: new Map([...byFile].map(([file, mod]) => [file, new Set([mod])])),
+      getModuleById: (id: string) => byFile.get(id)
     }
   }
+  const graph = (env: string) => ({
+    ...modules(),
+    invalidateModule: (mod: { file: string }) => invalidated.push(`${env}:graph:${label(mod.file)}`)
+  })
+  const channel = (name: string) => ({
+    send: (payload: { type: string }) => sent.push({ channel: name, type: payload.type })
+  })
+
+  // The browser's websocket: everything recorded as 'client' reached it.
+  const ws = channel('client')
+  const forward = () => ({ send: (payload: { type: string }) => ws.send(payload) })
+  const vite = options.vite ?? 7
+  const clientHot = forward()
+  const server: Record<string, unknown> = {
+    watcher,
+    config: { logger: { info: () => {} } },
+    ws,
+    // 5: a broadcaster over ws. 6: a distinct wrapper whose send is ws.send.
+    // 7+: the client environment's channel, the same object.
+    hot: vite === 5 ? forward() : vite === 6 ? { send: ws.send } : clientHot
+  }
+  if (vite === 5) {
+    server['moduleGraph'] = graph('vite5')
+  } else {
+    server['environments'] = {
+      client: { moduleGraph: graph('client'), hot: clientHot },
+      ssr: {
+        moduleGraph: graph('ssr'),
+        hot: channel('ssr'),
+        runner: {
+          evaluatedModules: {
+            ...modules(),
+            invalidateModule: (mod: { file: string }) =>
+              invalidated.push(`ssr:runner:${label(mod.file)}`)
+          }
+        }
+      }
+    }
+  }
+  return { invalidated, sent, server, touch }
 }
 
 describe('vite dev server', () => {
@@ -199,32 +267,98 @@ describe('vite dev server', () => {
     await plugin.buildEnd?.()
   })
 
-  fixtureTest('invalidates both module graphs and asks for a reload', async ({ fixture }) => {
-    // From Vite 6 the module runner keeps its own evaluated-module cache.
-    // Clearing moduleGraph alone leaves the server executing the previous
-    // version, so dev shows stale content with no error anywhere.
-    await seed(fixture)
+  /** Start the plugin against a fake server and make one live content edit. */
+  async function editUnder(
+    fixture: { dir: string; write: (p: string, c: string) => Promise<string> },
+    fake: ReturnType<typeof fakeServer>,
+    settled: () => void
+  ): Promise<void> {
     const plugin = vitePlugin({ root: fixture.dir })
     await plugin.config?.({ root: fixture.dir })
     await plugin.configResolved?.({ root: fixture.dir, command: 'serve' })
     await plugin.buildStart?.()
-    const { server, invalidated, sent } = fakeServer()
-
-    await plugin.configureServer?.(server as never)
+    await plugin.configureServer?.(fake.server as never)
     try {
-      await fixture.write('content/c.md', '---\ntitle: C\n---\nbody')
-      await vi.waitFor(
-        () => {
-          expect(invalidated.some(i => i.startsWith('graph:'))).toBe(true)
-          expect(invalidated.some(i => i.startsWith('runner:'))).toBe(true)
-          expect(sent).not.toHaveLength(0)
-        },
-        { timeout: 30_000, interval: 25 }
-      )
+      const path = await fixture.write('content/c.md', '---\ntitle: C\n---\nbody')
+      fake.touch(path)
+      // Inside the test's own timeout, so a failure names the expectation
+      // that did not hold rather than reporting a bare timeout.
+      await vi.waitFor(settled, { timeout: 15_000, interval: 25 })
     } finally {
       await plugin.buildEnd?.()
     }
+  }
+
+  fixtureTest('invalidates every generated module, in every environment', async ({ fixture }) => {
+    // contentmap writes one module per document and load()/loadAll() import
+    // them. Invalidating the barrel alone left every document cached, so SSR
+    // served the previous content with no error anywhere (#2).
+    await seed(fixture)
+    const fake = fakeServer({ root: fixture.dir })
+    await editUnder(fixture, fake, () => {
+      for (const where of ['client:graph', 'ssr:graph', 'ssr:runner']) {
+        expect(fake.invalidated).toContain(`${where}:barrel`)
+        expect(fake.invalidated).toContain(`${where}:collection`)
+        expect(fake.invalidated).toContain(`${where}:document`)
+      }
+    })
+    // ...and nothing that is not content.
+    expect(fake.invalidated.some(entry => entry.endsWith(':app'))).toBe(false)
   })
+
+  for (const vite of [6, 7] as const) {
+    fixtureTest(
+      `tells the SSR runner, and the browser once (Vite ${vite})`,
+      async ({ fixture }) => {
+        // A module runner re-executes on a reload sent down its own environment's
+        // channel. Sending it on server.hot — the client's — left SSR running the
+        // old content until something else happened to clear it.
+        await seed(fixture)
+        const fake = fakeServer({ root: fixture.dir, vite })
+        await editUnder(fixture, fake, () => {
+          expect(fake.sent).toContainEqual({ channel: 'ssr', type: 'full-reload' })
+          expect(fake.sent).toContainEqual({ channel: 'client', type: 'full-reload' })
+        })
+        // One reload per rebuild on each side. On Vite 6 server.hot is a
+        // different object over the same websocket, so a fix that also sent on
+        // it reloaded the browser twice for every edit.
+        const count = (name: string) => fake.sent.filter(s => s.channel === name).length
+        expect(count('client')).toBe(count('ssr'))
+      }
+    )
+  }
+
+  fixtureTest('does nothing for the replayed first build', async ({ fixture }) => {
+    // configureServer subscribes after the first build and is handed it again.
+    // Nothing has been loaded yet, and the environments' channels may not be
+    // listening, so there is nothing to invalidate and no one to tell.
+    await seed(fixture)
+    const fake = fakeServer({ root: fixture.dir })
+    const plugin = vitePlugin({ root: fixture.dir })
+    await plugin.config?.({ root: fixture.dir })
+    await plugin.configResolved?.({ root: fixture.dir, command: 'serve' })
+    await plugin.buildStart?.()
+    await plugin.configureServer?.(fake.server as never)
+    await plugin.buildEnd?.()
+    expect(fake.invalidated).toEqual([])
+    expect(fake.sent).toEqual([])
+  })
+
+  fixtureTest(
+    'still works on Vite 5, which has one graph and no environments',
+    async ({ fixture }) => {
+      await seed(fixture)
+      const fake = fakeServer({ root: fixture.dir, vite: 5 })
+      await editUnder(fixture, fake, () => {
+        expect(fake.invalidated).toContain('vite5:graph:document')
+        expect(fake.sent).toContainEqual({ channel: 'client', type: 'full-reload' })
+      })
+      expect(fake.invalidated.some(entry => entry.endsWith(':app'))).toBe(false)
+      // Once per rebuild: the barrel is invalidated exactly once in each.
+      const rebuilds = fake.invalidated.filter(entry => entry === 'vite5:graph:barrel').length
+      expect(fake.sent.filter(s => s.channel === 'client')).toHaveLength(rebuilds)
+    }
+  )
 })
 
 describe('next adapter', () => {
