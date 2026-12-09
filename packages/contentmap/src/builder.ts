@@ -1304,7 +1304,13 @@ export class Builder {
       cache: (input, fn, options) =>
         this.#transformCache!.through(collection.name, documentMeta.id, input, fn, options?.key),
       emitFile: async (name, content) => {
-        const target = join(config.output.dir, 'files', name)
+        const files = join(config.output.dir, 'files')
+        const target = join(files, name)
+        // `join` keeps `..` segments, so `../../../x` wrote wherever it
+        // pointed: outside the output, outside the project.
+        if (target === files || !isWithin(files, target)) {
+          throw new EmitOutsideError(name, files)
+        }
         if (!config.dryRun) {
           await mkdir(dirname(target), { recursive: true })
           await writeFile(target, content)
@@ -1711,6 +1717,16 @@ class OutsideRootError extends Error {
     this.url = url
     this.hint =
       "Assets must live inside the project or a collection's directory. Move the file, or set `root` in your config."
+  }
+}
+
+/** A `ctx.emitFile()` name that leaves the directory it writes into. */
+class EmitOutsideError extends Error {
+  override readonly name = 'EmitOutsideError'
+  readonly hint =
+    'Use a relative name without `..`, such as `og/post.png`. Files are written under `<output>/files`.'
+  constructor(requested: string, files: string) {
+    super(`ctx.emitFile("${requested}") resolves outside the output directory (${files})`)
   }
 }
 
