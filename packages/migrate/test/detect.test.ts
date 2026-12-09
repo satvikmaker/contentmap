@@ -250,7 +250,7 @@ export default makeSource({ contentDirPath: 'content', documentTypes: [Post] })
     // build found no documents and passed.
     await fixture.write('project/velite.config.ts', VELITE)
     await fixture.write('project/content/hello.md', '---\ntitle: Hello\n---\n')
-    await mkdir(join(fixture.dir, 'project', 'config'), { recursive: true })
+    // config/ does not exist yet: the write failed with ENOENT and a stack.
 
     const { code, out } = await cli(['--root', join(fixture.dir, 'project'), '-o', 'config/contentmap.config.ts'])
     expect(code).toBe(0)
