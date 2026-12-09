@@ -21,8 +21,16 @@ export interface OramaOptions extends IndexOptions {
 }
 
 interface OramaModule {
-  create(options: { schema: Record<string, unknown> }): unknown
+  create(options: {
+    schema: Record<string, unknown>
+    sort: { unsortableProperties: string[] }
+    components: { documentsStore: DocumentsStore }
+  }): unknown
   insertMultiple(db: unknown, documents: readonly Record<string, unknown>[]): unknown
+  components: { documentsStore: { createDocumentsStore(): DocumentsStore } }
+}
+interface DocumentsStore {
+  store(...args: unknown[]): unknown
 }
 interface PersistenceModule {
   persist(db: unknown, format: string): Promise<string> | string
@@ -31,9 +39,11 @@ interface PersistenceModule {
 /**
  * An Orama index, written as one JSON file.
  *
- * Orama keeps whole documents and hands them back on every hit, so what is
- * inserted is what ships — the projection in `collect` is doing real work
- * here, not tidying. Restore it with:
+ * Orama keeps every document it indexes and hands it back on every hit, and
+ * it keeps a sort copy of every string besides, so left to itself it ships
+ * whatever it indexes. It is given a documents store that keeps only `store`
+ * and the ids, and told not to sort by the rest: a field only in `fields` is
+ * indexed as terms and goes no further. Restore it with:
  *
  * ```ts
  * import { restore } from '@orama/plugin-data-persistence'
@@ -44,7 +54,10 @@ export function orama(options: OramaOptions): AfterBuildHook {
   return async (ctx: AfterBuildContext) => {
     warnOnCorpus(ctx, options, 'orama')
     warnOnReserved(ctx, options, 'orama')
-    const { create, insertMultiple } = await optional<OramaModule>('@orama/orama', 'orama()')
+    const { create, insertMultiple, components } = await optional<OramaModule>(
+      '@orama/orama',
+      'orama()'
+    )
     const { persist } = await optional<PersistenceModule>(
       '@orama/plugin-data-persistence',
       'orama()'
@@ -64,9 +77,29 @@ export function orama(options: OramaOptions): AfterBuildHook {
       }
     }
 
+    // What a hit carries. Everything else is searchable and nothing more.
+    const kept = new Set(['id', 'collection', ...(options.store ?? [])])
+    const base = components.documentsStore.createDocumentsStore()
+    const documentsStore: DocumentsStore = {
+      ...base,
+      // Orama indexes the document it was handed and keeps what reaches the
+      // store. The document is the last argument.
+      store: (...args) => {
+        const document = args[args.length - 1] as Record<string, unknown>
+        args[args.length - 1] = Object.fromEntries(
+          Object.entries(document).filter(([key]) => kept.has(key))
+        )
+        return base.store(...args)
+      }
+    }
+
     // create() is synchronous in Orama 3 and returned a promise before it;
     // awaiting covers both without pinning a major.
-    const db = await create({ schema: declared })
+    const db = await create({
+      schema: declared,
+      sort: { unsortableProperties: Object.keys(declared).filter(field => !kept.has(field)) },
+      components: { documentsStore }
+    })
     await insertMultiple(db, records)
 
     await ctx.writeFile(options.out, await persist(db, 'json'))

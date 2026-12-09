@@ -70,7 +70,7 @@ import { restore } from '@orama/plugin-data-persistence'
 const db = await restore('json', await fetch('/search.json').then(r => r.text()))
 ```
 
-Orama keeps whole documents and returns one with every hit, so what is inserted is what ships. The projection is doing real work here.
+Orama keeps every document it indexes, returns one with every hit, and keeps a sort copy of every string besides, so left to itself it would ship whatever it indexes. The hook gives it a documents store that keeps only `store` and the ids, and tells it not to sort by anything else, so a field that is only in `fields` is indexed as terms and goes no further. A field's Orama type is read from its values (string, number, boolean, or a list of one; a date becomes its ISO string); pass `schema: { field: 'enum' }` and so on for the rest.
 
 ### `pagefind`
 

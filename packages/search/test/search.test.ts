@@ -172,6 +172,30 @@ describe('orama', () => {
     expect((found.hits[0]!.document as { title: string }).title).toBe('Estuary')
   })
 
+  fixtureTest('indexes the body without shipping it', async ({ fixture }) => {
+    // Orama stores every document it is given and keeps a sort copy of every
+    // string, so a field that was only meant to be searchable shipped whole —
+    // the corpus, with no warning, under the README's "indexed is not stored".
+    await seed(
+      fixture,
+      `orama({ collections: [posts], fields: ['title', 'content'], store: ['title'], out: 'public/orama.json' })`
+    )
+    await createBuilder({ root: fixture.dir }).build()
+    const raw = await fixture.read('public/orama.json')
+
+    expect(raw).not.toContain(PROSE)
+    expect(raw).not.toContain('wheeled above')
+
+    // Still searchable, and a hit still renders from what was stored.
+    const { restore } = await import('@orama/plugin-data-persistence')
+    const { search } = await import('@orama/orama')
+    const db = await restore('json', raw)
+    const found = await search(db, { term: 'pelican' })
+    expect(found.hits.map(hit => hit.document)).toEqual([
+      { id: 'posts/a', collection: 'posts', title: 'Estuary' }
+    ])
+  })
+
   fixtureTest('types fields from their values, not all as strings', async ({ fixture }) => {
     // Every field was declared `'string'`, and Orama refuses a document whose
     // value does not match: a date, a tag list or a number failed the build.
