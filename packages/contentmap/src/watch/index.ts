@@ -1,6 +1,6 @@
 import { watch as chokidarWatch, type FSWatcher } from 'chokidar'
 import { dirname, relative, resolve, sep } from 'node:path'
-import type { BuildResult, Logger, ResolvedConfig } from '../types.ts'
+import type { BuildResult, Logger, ResolvedCollection, ResolvedConfig } from '../types.ts'
 // Shared, not a local copy: the copy tested for a leading separator, so on
 // Windows a path on another drive counted as inside the output directory.
 import { isWithin } from '../utils/paths.ts'
@@ -77,11 +77,15 @@ export async function startWatch(
   // dependency the config gained in a reload counts as config, not content.
   let active = config
   const watchPaths = collectWatchPaths(config)
+  // Everything watched by name: the config, its imports, collection
+  // directories, and the files a build asked for. Declared before the watcher,
+  // whose `ignored` reads it.
+  let current = new Set(watchPaths)
   const watcher =
     options.watcher ??
     chokidarWatch(watchPaths, {
       ignoreInitial: true,
-      ignored: (path: string) => isIgnored(path, active)
+      ignored: (path: string) => isIgnored(path, active, current)
     })
   if (options.watcher) watcher.add(watchPaths)
 
@@ -162,7 +166,7 @@ export async function startWatch(
     if (closed) return
     if (event === 'addDir' || event === 'unlinkDir') return
     const absolute = resolve(path)
-    if (isIgnored(absolute, active) || hooks.isOutput?.(absolute) === true) return
+    if (isIgnored(absolute, active, current) || hooks.isOutput?.(absolute) === true) return
     // A host watcher also reports files outside our content and dependencies.
     if (![...current].some(watched => isWithin(watched, absolute))) return
 
@@ -173,25 +177,27 @@ export async function startWatch(
 
   watcher.on('all', onEvent)
 
-  let current = new Set(watchPaths)
   const sync = (next: ResolvedConfig, extra: Iterable<string> = []): void => {
     if (closed) return
     active = next
     const wanted = new Set([...collectWatchPaths(next), ...extra])
+    // Replaced before adding: `add` consults `ignored`, which must already
+    // count a new path as named, or one in a hidden folder is skipped.
+    const before = current
+    current = wanted
     for (const path of wanted) {
       // `add` returns before the OS watch is live. On macOS especially, a file
       // written inside that window is never reported, and there is no
       // per-path ready signal to await — so what this offers is eventual, not
       // immediate. Three tests asserted the immediate version and each
       // surfaced as a platform-specific flake before that was understood.
-      if (!current.has(path)) watcher.add(path)
+      if (!before.has(path)) watcher.add(path)
     }
-    for (const path of current) {
+    for (const path of before) {
       // Never unwatch a path the host gave us; it may be watching it for its
       // own reasons.
       if (!wanted.has(path) && owned) watcher.unwatch(path)
     }
-    current = wanted
   }
 
   const close = async (): Promise<void> => {
@@ -235,21 +241,116 @@ function isConfigPath(path: string, config: ResolvedConfig): boolean {
 }
 
 /**
- * Never watch our own output.
+ * What the watcher skips.
  *
- * A build writes into the output directory, which would fire the watcher,
- * which would rebuild, which would write again.
+ * Never our own output: a build writes into the output directory, which would
+ * fire the watcher, which would rebuild, which would write again.
+ *
+ * Beyond that, exactly what the scan skips, so that a file that builds is a
+ * file that rebuilds. The scan globs each collection's `include` from its
+ * directory and, like any glob, passes over hidden entries the pattern does
+ * not name. The dot rule used to be applied to the whole path below the
+ * project root, so a collection in `.content/posts`, or a `.drafts/*.md`
+ * include, built and then never rebuilt. It is now applied below a collection
+ * directory only, and only where that collection's `include` would skip it.
+ * A file the build named itself (the config, an import, an asset, an
+ * `addWatchFile()`) is watched wherever it is. `node_modules` below a
+ * collection directory stays unwatched unless the `include` names it: the scan
+ * does read it, but a recursive watch over it costs a handle per directory.
  */
-function isIgnored(path: string, config: ResolvedConfig): boolean {
+function isIgnored(path: string, config: ResolvedConfig, watched: ReadonlySet<string>): boolean {
   const absolute = resolve(path)
   if (isWithin(config.output.dir, absolute)) return true
   if (isWithin(config.output.assets, absolute)) return true
+  if (watched.has(absolute)) return false
 
-  const rel = relative(config.root, absolute)
-  if (rel.startsWith('..')) return false
-  return rel
-    .split(sep)
-    .some(segment => segment === 'node_modules' || (segment.startsWith('.') && segment !== '.'))
+  let below = false
+  for (const scan of scansOf(config)) {
+    if (!isWithin(scan.directory, absolute)) continue
+    below = true
+    if (scan.takes(relative(scan.directory, absolute))) return false
+  }
+  if (below) return true
+
+  // Below no collection: a host watcher's event, or something inside a
+  // directory a transform asked to watch. Hidden folders and dependencies
+  // there are not content.
+  if (!isWithin(config.root, absolute)) return false
+  return relative(config.root, absolute).split(sep).some(segment => hidden(segment, NONE))
+}
+
+interface Scan {
+  directory: string
+  /** Whether the scan descends into, or reads, this path below `directory`. */
+  takes(rel: string): boolean
+}
+
+/** The skipped segments an `include` names, as `.drafts` in `.drafts/*.md`. */
+interface Named {
+  /** A glob around a dot (`.*`, `{.a,b}`): any hidden segment may match. */
+  readonly anyHidden: boolean
+  readonly names: ReadonlySet<string>
+}
+
+const NONE: Named = { anyHidden: false, names: new Set() }
+
+const scans = new WeakMap<ResolvedConfig, readonly Scan[]>()
+
+function scansOf(config: ResolvedConfig): readonly Scan[] {
+  let found = scans.get(config)
+  if (found) return found
+  found = Object.values(config.collections).flatMap(collection => {
+    if (collection.directory === undefined) return []
+    const allowed = namedBy(collection.include)
+    const takes = (rel: string): boolean => !rel.split(sep).some(s => hidden(s, allowed))
+    return [{ directory: collection.directory, takes }]
+  })
+  scans.set(config, found)
+  return found
+}
+
+/**
+ * The skipped segments a collection's `include` asks for.
+ *
+ * A glob matches a hidden entry only where the pattern spells the dot out:
+ * `.drafts/*.md` reads `.drafts`, `.*\/*.md` reads every hidden folder, and
+ * `**\/*.md` reads none. A literal segment is taken by name; glob syntax
+ * around a dot is taken as allowing any hidden segment, which can only watch
+ * more than the scan reads, never less.
+ */
+function namedBy(include: ResolvedCollection['include']): Named {
+  const names = new Set<string>()
+  let anyHidden = false
+  for (const pattern of include === undefined ? [] : [include].flat()) {
+    for (const segment of String(pattern).split('/')) {
+      const glob = /[*?[\]{}()!+@,|]/.test(segment)
+      if (segment.includes('node_modules')) names.add('node_modules')
+      if (!/(?:^|[{,(|])\./.test(segment)) continue
+      if (glob) anyHidden = true
+      else names.add(segment)
+    }
+  }
+  return { anyHidden, names }
+}
+
+/** A segment the scan skips unless the `include` names it. */
+function hidden(segment: string, allowed: Named): boolean {
+  if (segment === 'node_modules') return !allowed.names.has(segment)
+  if (!segment.startsWith('.') || segment === '.') return false
+  return !allowed.anyHidden && !allowed.names.has(segment)
+}
+
+/**
+ * Whether watching the collection directories already covers `path`: it lies
+ * below one of them where that collection's scan reads.
+ *
+ * For the builder, which watches by name what it depends on and the
+ * directories do not cover, such as an image in `content/.images/`.
+ */
+export function coveredByCollections(path: string, config: ResolvedConfig): boolean {
+  return scansOf(config).some(
+    scan => isWithin(scan.directory, path) && scan.takes(relative(scan.directory, path))
+  )
 }
 
 function describe(changed: ReadonlySet<string>): string {

@@ -38,7 +38,12 @@ import type { StandardSchemaV1 } from '@standard-schema/spec'
 import type { LoadedRecord, LoaderContext } from './loaders/types.ts'
 import { redactSecrets } from './security/secrets.ts'
 import { isWithin, suggest, toPosix } from './utils/paths.ts'
-import { startWatch, type WatchHandle, type WatchOptions } from './watch/index.ts'
+import {
+  coveredByCollections,
+  startWatch,
+  type WatchHandle,
+  type WatchOptions
+} from './watch/index.ts'
 /** Field the frontmatter parsers write the document body into. */
 const BODY_FIELD = 'content'
 
@@ -485,18 +490,18 @@ export class Builder {
   /**
    * Gather every path a transform asked to watch, and who asked.
    *
-   * Assets count too when they sit outside every collection directory: only
-   * those directories are watched, so replacing `../shared/logo.png` left the
-   * page on the old fingerprint until something else rebuilt it. Assets inside
-   * a collection directory are already seen, and listing them here would turn
-   * each of their edits into a full rediscovery.
+   * Assets count too when watching the collection directories does not cover
+   * them: outside every collection directory, or in a hidden folder the scan
+   * skips (`content/.images/`). Replacing `../shared/logo.png` left the page
+   * on the old fingerprint until something else rebuilt it. Assets the
+   * directories cover are already seen, and listing them here would turn each
+   * of their edits into a full rediscovery.
    */
   #collectExtraWatched(): void {
     this.#extraWatched.clear()
-    const directories = Object.values(this.#config?.collections ?? {})
-      .map(c => c.directory)
-      .filter((d): d is string => d !== undefined)
-    const unwatched = (path: string): boolean => !directories.some(d => isWithin(d, path))
+    const config = this.#config
+    const unwatched = (path: string): boolean =>
+      config === undefined || !coveredByCollections(path, config)
     for (const [name, entries] of this.#cache) {
       for (const entry of entries) {
         const assets = (entry.assetDeps ?? []).filter(dep => unwatched(dep.path))
