@@ -331,6 +331,35 @@ describe('velite helpers', () => {
     expect(note(result, 'posts.seo (s.isodate)')?.kind).toBe('review')
   })
 
+  it('replaces helpers in fragments declared outside the schema', () => {
+    // Carried over by renaming `s.` to `z.`: `z.isodate()` and `z.image()`
+    // do not exist, so the config threw on load, and the report said nothing.
+    expect(result.config).toContain(
+      'const timestamps = z.object({ published: z.coerce.date(), modified: z.coerce.date().optional() })'
+    )
+    expect(result.config).toContain('const shots = z.array(z.string())')
+    expect(note(result, 'timestamps (s.isodate)')?.kind).toBe('review')
+    expect(note(result, 'shots (s.image)')?.kind).toBe('manual')
+    expect(result.install).toContain('@contentmap/image')
+  })
+
+  it('replaces helpers in a schema it cannot take apart', () => {
+    const other = migrate(
+      `import { defineCollection, defineConfig, s } from 'velite'
+const posts = defineCollection({
+  name: 'Post', pattern: 'posts/*.md',
+  schema: s.union([s.object({ kind: s.literal('a'), at: s.isodate() }), s.object({ kind: s.literal('b'), cover: s.image() })])
+})
+export default defineConfig({ collections: { posts } })
+`,
+      'velite'
+    )
+    expect(other.config).not.toMatch(/z\.(?:image|isodate)\(/)
+    expect(other.config).toContain('at: z.coerce.date()')
+    expect(other.config).toContain('cover: z.string()')
+    expect(note(other, 'posts.schema (s.image)')?.kind).toBe('manual')
+  })
+
   it('keeps the chain after a helper', () => {
     // `s.isodate().optional()` became `z.coerce.date()`: required, so every
     // post without the field failed validation.

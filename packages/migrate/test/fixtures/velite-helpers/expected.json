@@ -6,7 +6,9 @@
       "gallery": ["./one.png", "./two.png"],
       "seo": { "og": "./og.png", "published": { "$date": "2026-01-01T00:00:00.000Z" } },
       "raw": { "$contains": "The raw body of the first post." },
-      "code": "first-code"
+      "code": "first-code",
+      "dates": { "published": { "$date": "2026-02-01T00:00:00.000Z" } },
+      "shots": ["./a.png"]
     },
     "posts/second": {
       "title": "Second",
