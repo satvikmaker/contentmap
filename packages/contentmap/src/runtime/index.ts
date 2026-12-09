@@ -144,7 +144,13 @@ function make<T, K extends keyof T, I extends keyof T>(state: State<T>): Query<T
       return state.rows.map(idOf)
     },
     async load(id) {
-      const loader = state.modules[id]
+      // Own keys only. `modules` is a plain object, so a bare lookup found
+      // Object.prototype members: load('constructor') called Object itself.
+      // Not Object.hasOwn: that is ES2022, and this file has to run on
+      // whatever engine a React Native app ships.
+      const loader = Object.prototype.hasOwnProperty.call(state.modules, id)
+        ? state.modules[id]
+        : undefined
       if (loader) return (await loader()).default
       // `bundle` output inlines whole documents into the index instead of
       // emitting a module per document, so resolve from there. Keeping one
