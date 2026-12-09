@@ -1,0 +1,5 @@
+{
+  "posts": { "hello": { "title": "Hello", "tags": ["a", "b"] } },
+  "notes": { "one": { "text": "A note" } },
+  "pages": { "about": { "heading": "About" } }
+}

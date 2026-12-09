@@ -371,6 +371,33 @@ describe('content-collections spreads', () => {
   })
 })
 
+describe('content-collections function schemas', () => {
+  const result = fixture('content-collections-function-schema')
+
+  it('turns `(z) => ({ … })` into the z.object it describes', () => {
+    // Copied unchanged, the schema was a function: contentmap cannot validate
+    // with one, the build failed, and the report said nothing needed attention.
+    expect(result.config).toContain(
+      'schema: z.object({\n    title: z.string(),\n    tags: z.array(z.string()).optional()\n  })'
+    )
+  })
+
+  it('renames the parameter when it is not called z', () => {
+    expect(result.config).toContain('schema: z.object({ text: z.string().min(1) })')
+    expect(result.config).not.toContain('zod.')
+  })
+
+  it('calls a block body with zod rather than guessing at it', () => {
+    expect(result.config).toMatch(/schema: z\.object\(\(z => \{[\s\S]*return \{ heading \}\n {2}\}\)\(z\)\)/)
+  })
+
+  it('says so in the report', () => {
+    for (const key of ['posts', 'notes', 'pages']) {
+      expect(note(result, `${key}.schema`)?.message, key).toContain('z.object')
+    }
+  })
+})
+
 describe('completion callbacks', () => {
   it("turns contentlayer's onSuccess into afterBuild, handed the importData it expects", () => {
     const result = fixture('contentlayer-on-success')

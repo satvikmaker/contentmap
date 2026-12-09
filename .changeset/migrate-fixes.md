@@ -14,3 +14,4 @@ Fixes for configs the codemod migrated or reported wrongly:
 - velite's `s.raw()` is filled from the body by a generated transform (`raw: ctx.body`). It became a `raw: z.string()` field that nothing filled, so every document failed on it.
 - velite's `s.unique()` stays a `z.string()` field instead of being dropped, and the report shows a check that works, using `ctx.siblings()`. The old hint, reading the collection with `ctx.documents()`, is a cycle the build aborts on.
 - A contentlayer reference to its own type (`of: Post` inside Post) now gets a hint that builds: look the id up in `await ctx.siblings()`. The general hint, `ctx.documents()`, is a cycle for a collection's own documents.
+- A content-collections schema written as a function, `schema: (z) => ({ … })`, now becomes the `z.object({ … })` it describes. It was copied unchanged, and contentmap cannot validate with a function, so the build failed while the report said nothing needed attention.
