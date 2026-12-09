@@ -124,6 +124,22 @@ describe('frontmatter', () => {
     expect(splitFrontmatter('﻿---\na: 1\n---\nB').raw).toBe('a: 1')
   })
 
+  it('recognises an empty block', () => {
+    // `---\n---` has no line between the fences, which the pattern required,
+    // so both fences and everything after were handed over as the body.
+    for (const [source, body] of [
+      ['---\n---\nBody', 'Body'],
+      ['---\r\n---\r\nBody', 'Body'],
+      ['---\n---', ''],
+      ['+++\n+++\nB', 'B'],
+      [';;;\n;;;\nB', 'B']
+    ] as const) {
+      const r = splitFrontmatter(source)
+      expect(r.raw, JSON.stringify(source)).toBe('')
+      expect(r.body, JSON.stringify(source)).toBe(body)
+    }
+  })
+
   it('handles CRLF line endings', () => {
     expect(splitFrontmatter('---\r\ntitle: Hi\r\n---\r\nBody').raw).toBe('title: Hi')
   })

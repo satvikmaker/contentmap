@@ -28,9 +28,11 @@ class FrontmatterError extends Error {
   }
 }
 
-const YAML_RE = /^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/
-const TOML_RE = /^\+\+\+[ \t]*\r?\n([\s\S]*?)\r?\n\+\+\+[ \t]*(?:\r?\n|$)/
-const JSON_RE = /^;;;[ \t]*\r?\n([\s\S]*?)\r?\n;;;[ \t]*(?:\r?\n|$)/
+// The block is optional so that `---\n---` is an empty block, not two fences
+// handed over as body.
+const YAML_RE = /^---[ \t]*\r?\n(?:([\s\S]*?)\r?\n)?---[ \t]*(?:\r?\n|$)/
+const TOML_RE = /^\+\+\+[ \t]*\r?\n(?:([\s\S]*?)\r?\n)?\+\+\+[ \t]*(?:\r?\n|$)/
+const JSON_RE = /^;;;[ \t]*\r?\n(?:([\s\S]*?)\r?\n)?;;;[ \t]*(?:\r?\n|$)/
 
 /**
  * Split frontmatter from body. Measured at 0.2ms for 2,000 files — effectively
