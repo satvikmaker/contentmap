@@ -12,10 +12,6 @@ export interface MarkdownOptions {
   extensions?: readonly MarkedExtension[]
 }
 
-const HEADING = /^ {0,3}(#{1,6})[ \t]+(.+?)[ \t]*#*[ \t]*$/gm
-const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})/
-const INDENTED_CODE = /^(?: {4}|\t)/
-
 /**
  * The default contentmap renderer.
  *
@@ -25,35 +21,57 @@ const INDENTED_CODE = /^(?: {4}|\t)/
  * audit. Reach for `@contentmap/unified` when you need the remark ecosystem.
  */
 export function markdown(options: MarkdownOptions = {}): Renderer {
-  const headingIds = options.headingIds ?? true
+  const configured = create(options)
+  // One instance per options object a transform passes, so a constant reused
+  // across documents builds once.
+  const perCall = new WeakMap<object, Marked>()
+
+  return {
+    name: 'marked',
+    /**
+     * `callOptions` is what a transform passes as `ctx.markdown({ renderer })`:
+     * `markdown()` options for this call, over the configured ones, as
+     * `ctx.mdx(options)` does for MDX.
+     */
+    toHtml(input: RenderInput, callOptions?: unknown): string {
+      if (callOptions === undefined) return configured.parse(input.body) as string
+      const call = perCallOptions(callOptions)
+      let marked = perCall.get(call)
+      if (!marked) {
+        marked = create({ ...options, ...call })
+        perCall.set(call, marked)
+      }
+      return marked.parse(input.body) as string
+    }
+    // No `headings()`: core derives the table of contents from this HTML,
+    // through the render it already memoises. A second reading of the
+    // source disagreed with the HTML wherever it read markdown differently
+    // from marked — setext headings, headings in a blockquote, inline code —
+    // and every disagreement was a TOC link to an anchor that did not exist.
+  }
+}
+
+function create(options: MarkdownOptions): Marked {
   const marked = new Marked({
     gfm: options.gfm ?? true,
     breaks: options.breaks ?? false,
     async: false
   })
   if (options.extensions) marked.use(...options.extensions)
-  if (headingIds) marked.use(headingIdExtension())
+  if (options.headingIds ?? true) marked.use(headingIdExtension())
+  return marked
+}
 
-  return {
-    name: 'marked',
-    toHtml(input: RenderInput): string {
-      return marked.parse(input.body) as string
-    },
-    // Reading headings from the source skips a full render for callers that
-    // only want a table of contents. Code has to be masked first, or a `#` line
-    // inside a fence becomes a phantom TOC entry pointing at an anchor the
-    // rendered HTML never emitted.
-    headings(input: RenderInput) {
-      const seen = new Map<string, number>()
-      const out: { depth: number; text: string; id: string }[] = []
-      for (const match of maskCode(input.body).matchAll(HEADING)) {
-        const text = stripInline(match[2] ?? '')
-        if (text === '') continue
-        out.push({ depth: (match[1] ?? '#').length, text, id: uniqueSlug(text, seen) })
-      }
-      return out
-    }
+/** What `ctx.markdown({ renderer })` handed over, checked to be options at all. */
+function perCallOptions(value: unknown): MarkdownOptions & object {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    throw new TypeError(
+      `markdown(): ctx.markdown({ renderer }) takes markdown() options, such as { breaks: true }; got ${
+        value === null ? 'null' : Array.isArray(value) ? 'an array' : typeof value
+      }`
+    )
   }
+  return value as MarkdownOptions
 }
 
 function headingIdExtension(): MarkedExtension {
@@ -63,6 +81,19 @@ function headingIdExtension(): MarkedExtension {
       preprocess(source: string) {
         seen.clear()
         return source
+      },
+      // marked passes a heading written as HTML through as written, so it
+      // has no id, and the TOC, which core reads from this HTML, linked it
+      // to one it made up. It gets one here, once marked's own headings have
+      // taken theirs, as rehype-slug does for raw HTML in @contentmap/unified.
+      // Code is escaped by now, so only real tags match.
+      postprocess(html: string) {
+        return html.replace(RAW_HEADING, (whole, depth: string, attrs = '', inner: string) => {
+          if (/\sid\s*=/i.test(attrs)) return whole
+          const text = decodeEntities(inner.replace(/<[^>]*>/g, '')).trim()
+          if (text === '') return whole
+          return `<h${depth} id="${escapeAttr(uniqueSlug(text, seen))}"${attrs}>${inner}</h${depth}>`
+        })
       }
     },
     renderer: {
@@ -77,44 +108,6 @@ function headingIdExtension(): MarkedExtension {
       }
     }
   }
-}
-
-/**
- * Blank out code spans, fences and indented blocks, preserving line count so
- * positions stay meaningful.
- *
- * Scanned line by line rather than by regex: a multiline fence pattern anchored
- * with /m terminates at the first line end, which masks only the first line of
- * a block and lets the rest through as phantom headings.
- */
-function maskCode(source: string): string {
-  const lines = source.split('\n')
-  const out: string[] = []
-  let fence: string | undefined
-
-  for (const line of lines) {
-    if (fence !== undefined) {
-      out.push(blank(line))
-      // A closing fence must be at least as long as the one that opened it.
-      const close = FENCE_OPEN.exec(line)
-      if (close && close[1]!.startsWith(fence[0]!) && close[1]!.length >= fence.length) {
-        fence = undefined
-      }
-      continue
-    }
-    const open = FENCE_OPEN.exec(line)
-    if (open) {
-      fence = open[1]!
-      out.push(blank(line))
-      continue
-    }
-    out.push(INDENTED_CODE.test(line) ? blank(line) : line.replace(/`[^`]*`/g, blank))
-  }
-  return out.join('\n')
-}
-
-function blank(text: string): string {
-  return ' '.repeat(text.length)
 }
 
 /** Remove inline markdown so a heading slug matches its visible text. */
@@ -135,11 +128,38 @@ function slugify(text: string): string {
     .replace(/\s+/g, '-')
 }
 
+/**
+ * A slug no earlier heading in the document has, as github-slugger makes it.
+ *
+ * Counting repeats of the base alone gave `## Intro`, `## Intro`, `## Intro 1`
+ * the ids `intro`, `intro-1`, `intro-1`: two headings with one id, and a TOC
+ * link that lands on the wrong one. Every id handed out is taken, so a
+ * suffixed one is skipped past.
+ */
 function uniqueSlug(text: string, seen: Map<string, number>): string {
   const base = slugify(text) || 'section'
-  const count = seen.get(base) ?? 0
-  seen.set(base, count + 1)
-  return count === 0 ? base : `${base}-${count}`
+  let id = base
+  while (seen.has(id)) {
+    const count = (seen.get(base) ?? 0) + 1
+    seen.set(base, count)
+    id = `${base}-${count}`
+  }
+  seen.set(id, 0)
+  return id
+}
+
+/** An `<h1>`…`<h6>` element in rendered HTML: depth, attributes, content. */
+const RAW_HEADING = /<h([1-6])(\s[^>]*)?>([\s\S]*?)<\/h\1>/gi
+
+const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" }
+
+function decodeEntities(text: string): string {
+  return text.replace(/&(#x[0-9a-f]+|#[0-9]+|[a-z]+);/gi, (whole, name: string) => {
+    if (name[0] !== '#') return ENTITIES[name.toLowerCase()] ?? whole
+    const code =
+      name[1] === 'x' || name[1] === 'X' ? parseInt(name.slice(2), 16) : parseInt(name.slice(1), 10)
+    return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : whole
+  })
 }
 
 function escapeAttr(value: string): string {
