@@ -144,14 +144,19 @@ export function migrateContentCollections(file: ts.SourceFile): EmitPlan {
       // Whatever the transform calls its context, `_meta` has to move onto
       // that name — spelling it `ctx` regardless emitted a reference to a
       // parameter the function never declared.
+      //
+      // Everything from here reads `node`, the rewritten function when there
+      // is one. Offsets taken from the original were spliced into the
+      // rewritten text, which garbled it: `(doc, { documents })` came out as
+      // `(doc, { doc, metauments })`.
       const uses = /\b\w+\._meta\b/.test(original)
-      const context = contextFor(transform)
+      const context = contextFor(node)
       const declared = uses ? context.declare(original) : original
       // A method is not a value. `transform(doc) { … }` is as valid a way to
       // write one as `transform: doc => …`, and emitted as written it produced
       // `transform: transform(doc) { … }` — a config that did not parse.
       // Applied after `declare`, whose offsets all sit past the method name.
-      const asValue = methodAsFunction(transform, declared)
+      const asValue = methodAsFunction(node, declared)
       const rewritten = uses ? asValue.replace(/\b(\w+)\._meta\b/g, context.expression) : asValue
       plan.transform = rewritten
       if (rewritten !== original || adapted.changes.includes('meta')) {
