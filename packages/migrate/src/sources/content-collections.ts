@@ -145,11 +145,17 @@ export function migrateContentCollections(file: ts.SourceFile): EmitPlan {
       // that name — spelling it `ctx` regardless emitted a reference to a
       // parameter the function never declared.
       //
+      // Only the document's own: `documents(authors).find(a => a._meta.path
+      // === doc.author)` reads another document's `_meta`, which contentmap's
+      // documents() still carry. Rewriting every `x._meta` turned that into
+      // the current document's path and matched nothing.
+      //
       // Everything from here reads `node`, the rewritten function when there
       // is one. Offsets taken from the original were spliced into the
       // rewritten text, which garbled it: `(doc, { documents })` came out as
       // `(doc, { doc, metauments })`.
-      const uses = /\b\w+\._meta\b/.test(original)
+      const own = ownMeta(node)
+      const uses = own !== undefined && original.search(own) !== -1
       const context = contextFor(node)
       const declared = uses ? context.declare(original) : original
       // A method is not a value. `transform(doc) { … }` is as valid a way to
@@ -157,7 +163,7 @@ export function migrateContentCollections(file: ts.SourceFile): EmitPlan {
       // `transform: transform(doc) { … }` — a config that did not parse.
       // Applied after `declare`, whose offsets all sit past the method name.
       const asValue = methodAsFunction(node, declared)
-      const rewritten = uses ? asValue.replace(/\b(\w+)\._meta\b/g, context.expression) : asValue
+      const rewritten = uses ? asValue.replace(own, context.expression) : asValue
       plan.transform = rewritten
       if (rewritten !== original || adapted.changes.includes('meta')) {
         notes.push({
@@ -296,6 +302,24 @@ function readsMeta(file: ts.SourceFile, node: ts.Expression): boolean {
 const CONTEXT_CHANGES: Record<string, string> = {
   documents: '`documents()` is awaited',
   cache: "`cache()`'s function is handed its input itself"
+}
+
+/**
+ * `<doc>._meta`, for the names the transform's document goes by: its first
+ * parameter, or the rest of it when that parameter is destructured
+ * (`({ content, ...doc }) => doc._meta`). Undefined when it has neither.
+ */
+function ownMeta(node: ts.Expression): RegExp | undefined {
+  const first = functionLike(node)?.parameters[0]
+  if (!first) return undefined
+  const names: string[] = []
+  if (ts.isIdentifier(first.name)) names.push(first.name.text)
+  else if (ts.isObjectBindingPattern(first.name)) {
+    const rest = first.name.elements.find(element => element.dotDotDotToken)
+    if (rest && ts.isIdentifier(rest.name)) names.push(rest.name.text)
+  }
+  if (names.length === 0) return undefined
+  return new RegExp(`(?<![\\w$.])(?:${names.map(n => n.replace(/\$/g, '\\$')).join('|')})\\._meta\\b`, 'g')
 }
 
 /** A transform's source, rewritten, back as a node to read. */

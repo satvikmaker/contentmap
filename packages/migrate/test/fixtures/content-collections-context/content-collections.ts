@@ -49,9 +49,10 @@ const loud = defineCollection({
   transform: async (note, { cache }) => ({ ...note, shouted: await cache(note.author, shout) })
 })
 
-// The document's `_meta` moved onto the context, in a transform whose
-// destructured context also has a call rewritten. Offsets from before that
-// rewrite garbled the parameter list.
+// The document's own `_meta` moved onto the context, another document's left
+// where it is, in a transform whose destructured context also has a call
+// rewritten. Offsets from before that rewrite garbled the parameter list, and
+// `a._meta` became the page's own path.
 const pages = defineCollection({
   name: 'pages',
   directory: 'content/notes',
@@ -60,7 +61,7 @@ const pages = defineCollection({
   transform: (page, { documents }) => ({
     ...page,
     path: page._meta.path,
-    by: documents(authors).find(a => a.id === page.author)?.name
+    by: documents(authors).find(a => a._meta.path === page.author)?.name
   })
 })
 
