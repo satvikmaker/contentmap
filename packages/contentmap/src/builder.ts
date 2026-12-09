@@ -888,9 +888,14 @@ export class Builder {
       // answered from the validated form rather than by building the
       // collection — which is exactly what we are deciding how to do.
       if (ref.collection === self.name) {
-        if (ref.id !== '*') continue
         const all = await this.#validatedDocuments(self, config, diagnostics)
-        if (cacheKey(...all.map(d => stableStringify(d))) !== ref.digest) return true
+        if (ref.id === '*') {
+          if (cacheKey(...all.map(d => stableStringify(d))) !== ref.digest) return true
+          continue
+        }
+        // A reference() or resolve() into its own collection.
+        const own = all.find(d => d._meta.id === ref.id)
+        if (!own || (ref.digest !== 'exists' && selfDigest(own) !== ref.digest)) return true
         continue
       }
 
@@ -1232,7 +1237,27 @@ export class Builder {
        *  tracking content there would rebuild every referrer on any edit to the
        *  target, which is the cost `reference()` exists to avoid. */
       mode: 'embed' | 'exists' = 'embed'
-    ): Promise<StoreEntry> => {
+    ): Promise<AnyDocument> => {
+      // A page naming its parent page asks for its own collection, which is
+      // in the stack, so building it is a cycle with itself. Answer from the
+      // schema-validated form instead, exactly as siblings() does.
+      if (collectionNameOf(ref) === collection.name) {
+        const all = await this.#validatedDocuments(collection, config, diagnostics)
+        const own = all.find(d => d._meta.id === id)
+        if (!own) {
+          throw new MissingReferenceError(
+            collection.name,
+            id,
+            all.map(d => d._meta.id)
+          )
+        }
+        refs.push({
+          collection: collection.name,
+          id,
+          digest: mode === 'embed' ? selfDigest(own) : 'exists'
+        })
+        return withoutDigest(own)
+      }
       const { name, result } = await targetOf(ref)
       const found = result.entries.find(e => e.id === id)
       if (!found) {
@@ -1246,7 +1271,7 @@ export class Builder {
         )
       }
       refs.push({ collection: name, id, digest: mode === 'embed' ? found.emitKey : 'exists' })
-      return found
+      return toDocument(found)
     }
 
     return {
@@ -1276,7 +1301,7 @@ export class Builder {
         })
         return result.entries.map(toDocument)
       },
-      resolve: async (ref, id) => toDocument(await lookup(ref, id)),
+      resolve: async (ref, id) => await lookup(ref, id),
       resolveMany: async (ref, ids) => {
         const settled = await Promise.allSettled(ids.map(id => lookup(ref, id)))
         const rejected = settled.filter(r => r.status === 'rejected') as PromiseRejectedResult[]
@@ -1295,7 +1320,7 @@ export class Builder {
           const err = rejected[0]!.reason as MissingReferenceError
           throw new MissingReferenceError(err.collection, missing.join('", "'), err.known)
         }
-        return settled.map(r => toDocument((r as PromiseFulfilledResult<StoreEntry>).value))
+        return settled.map(r => (r as PromiseFulfilledResult<AnyDocument>).value)
       },
       reference: async (ref, id) => {
         await lookup(ref, id, 'exists')
@@ -1797,6 +1822,17 @@ function dedupeRefs(
   return [...seen.values()].sort(
     (a, b) => a.collection.localeCompare(b.collection) || a.id.localeCompare(b.id)
   )
+}
+
+/** What a reference into its own collection depends on: the validated form. */
+function selfDigest(doc: AnyDocument): string {
+  return cacheKey(stableStringify(doc))
+}
+
+/** A validated document without its build-internal digest, as toDocument strips it. */
+function withoutDigest(doc: AnyDocument): AnyDocument {
+  const { digest: _digest, ...meta } = doc._meta
+  return { ...doc, _meta: meta as DocumentMeta }
 }
 
 /**

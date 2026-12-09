@@ -379,6 +379,61 @@ const posts = defineCollection({
     expect(await readFile(join(fixture.dir, '.contentmap/posts/a.js'), 'utf8')).toContain('"B"')
   })
 
+  const PAGES = `
+const pages = defineCollection({
+  name: 'pages', directory: 'content/pages', include: '**/*.md',
+  schema: z.object({ title: z.string(), parent: z.string().optional() }),
+  transform: async (doc, ctx) => ({
+    ...doc,
+    parent: doc.parent ? await ctx.reference('pages', doc.parent) : undefined,
+    parentTitle: doc.parent ? (await ctx.resolve(pages, doc.parent)).title : undefined
+  })
+})
+export default defineConfig({ collections: { pages } })`
+
+  fixtureTest('reference() and resolve() reach their own collection', async ({ fixture }) => {
+    // A page naming its parent page asked to build its own collection, which
+    // was already in the stack: every such build aborted with a "cycle"
+    // between a collection and itself.
+    await fixture.write('contentmap.config.ts', `${head}${PAGES}`)
+    await fixture.write('content/pages/docs.md', '---\ntitle: Docs\n---\nx')
+    await fixture.write('content/pages/intro.md', '---\ntitle: Intro\nparent: docs\n---\nx')
+
+    const result = await createBuilder({ root: fixture.dir }).build()
+
+    expect(result.diagnostics).toEqual([])
+    const intro = await readFile(join(fixture.dir, '.contentmap/pages/intro.js'), 'utf8')
+    expect(intro).toContain('parent: "docs"')
+    expect(intro).toContain('parentTitle: "Docs"')
+  })
+
+  fixtureTest('a missing page of its own collection is still an error', async ({ fixture }) => {
+    await fixture.write('contentmap.config.ts', `${head}${PAGES}`)
+    await fixture.write('content/pages/docs.md', '---\ntitle: Docs\n---\nx')
+    await fixture.write('content/pages/intro.md', '---\ntitle: Intro\nparent: dosc\n---\nx')
+
+    const result = await createBuilder({ root: fixture.dir }).build()
+
+    const d = result.diagnostics.find(x => x.code === 'CM_TRANSFORM')
+    expect(d?.file).toBe('intro.md')
+    expect(d?.hint).toBe('Did you mean "docs"?')
+  })
+
+  fixtureTest('editing the page it embeds rebuilds it', async ({ fixture }) => {
+    await fixture.write('contentmap.config.ts', `${head}${PAGES}`)
+    await fixture.write('content/pages/docs.md', '---\ntitle: Docs\n---\nx')
+    await fixture.write('content/pages/intro.md', '---\ntitle: Intro\nparent: docs\n---\nx')
+    const builder = createBuilder({ root: fixture.dir })
+    await builder.build()
+
+    await new Promise(r => setTimeout(r, 10))
+    await writeFile(join(fixture.dir, 'content/pages/docs.md'), '---\ntitle: Handbook\n---\nx')
+    await builder.build()
+
+    const intro = await readFile(join(fixture.dir, '.contentmap/pages/intro.js'), 'utf8')
+    expect(intro).toContain('parentTitle: "Handbook"')
+  })
+
   fixtureTest('asking for its own collection points at siblings()', async ({ fixture }) => {
     await fixture.write(
       'contentmap.config.ts',
