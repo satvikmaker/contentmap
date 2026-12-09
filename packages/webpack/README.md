@@ -21,7 +21,7 @@ module.exports = {
 }
 ```
 
-Content builds before the first compilation and rebuilds in watch mode. Rspack uses the same plugin — the hooks are compatible.
+Content builds before the first compilation. A build fails on invalid content, as `contentmap build` does; in watch mode (`--watch`, webpack-dev-server) the problem is reported instead and content rebuilds on change, whatever the `mode`. Rspack uses the same plugin — the hooks are compatible.
 
 The plugin registers the `contentmap/generated` alias for you, because webpack does not read tsconfig paths. An alias you set yourself is never overwritten.
 

@@ -627,6 +627,8 @@ describe('every integration fails where the CLI fails, and runs afterBuild alike
     webpack: async (dir, dev) => {
       const taps: (() => Promise<void>)[] = []
       new ContentmapWebpackPlugin({ root: dir, watch: false }).apply({
+        // Dev is webpack watching: `compiler.watch()` sets watchMode.
+        watchMode: dev,
         options: { mode: dev ? 'development' : 'production', resolve: {} },
         hooks: {
           beforeCompile: { tapPromise: (_n: string, fn: () => Promise<void>) => taps.push(fn) }

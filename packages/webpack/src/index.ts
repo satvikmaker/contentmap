@@ -7,6 +7,8 @@ import {
 } from 'contentmap'
 
 interface CompilerLike {
+  /** Set by `compiler.watch()` — `--watch`, webpack-dev-server — before the first compile. */
+  watchMode?: boolean
   options?: {
     mode?: string
     resolve?: { alias?: Record<string, string | false | string[]> }
@@ -18,7 +20,7 @@ interface CompilerLike {
 }
 
 export interface WebpackPluginOptions extends BuilderOptions {
-  /** Watch in development. Default true. */
+  /** Watch while webpack watches. Default true. */
   watch?: boolean
 }
 
@@ -74,18 +76,21 @@ export class ContentmapWebpackPlugin {
           // at a directory that was never written fails as "Module not found",
           // naming nothing.
           created.generated = (await builder.resolve()).output.dir
-          const development = compiler.options?.mode === 'development'
+          // Whether webpack is watching, not which mode it is in. `mode` stood
+          // in for it, so `--mode development` passed invalid content with
+          // exit 0, and `--watch --mode production` never rebuilt.
+          const watching = compiler.watchMode === true
           // Awaited, unlike contentlayer's fire-and-forget dev path, which is
           // why its first dev render could show stale or missing data.
           const result = await builder.build()
           if (result.errors > 0) {
-            // A production compile fails on exactly what makes `contentmap
-            // build` exit 1; development reports and keeps watching, as
+            // A one-off compile fails on exactly what makes `contentmap build`
+            // exit 1; a watching one reports and keeps watching, as
             // `contentmap dev` does.
-            if (!development) throw new BuildFailedError(result)
+            if (!watching) throw new BuildFailedError(result)
             process.stderr.write(`${formatDiagnostics(result)}\n`)
           }
-          if (watch && development) {
+          if (watch && watching) {
             // A late subscriber is replayed the first build, reported above.
             let live = false
             builder.on(event => {
