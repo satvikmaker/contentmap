@@ -118,7 +118,9 @@ export function contentmapModule(options: NuxtModuleOptions = {}): ContentmapNux
         return
       }
 
-      if (watch) {
+      // Only under `nuxt dev`. Checking `watch` alone, which defaults to true,
+      // had `nuxt build` watch the content for as long as the process lived.
+      if (watch && nuxt.options.dev) {
         nuxt.hook('close', (async () => {
           await builder.close()
         }) as never)
