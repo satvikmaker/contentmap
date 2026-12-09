@@ -171,6 +171,47 @@ describe('orama', () => {
     expect(found.hits.length).toBe(1)
     expect((found.hits[0]!.document as { title: string }).title).toBe('Estuary')
   })
+
+  fixtureTest('types fields from their values, not all as strings', async ({ fixture }) => {
+    // Every field was declared `'string'`, and Orama refuses a document whose
+    // value does not match: a date, a tag list or a number failed the build.
+    await fixture.write(
+      'contentmap.config.ts',
+      `import { defineConfig, defineCollection } from ${JSON.stringify(CORE)}
+import { orama } from ${JSON.stringify(SEARCH)}
+import { z } from 'zod'
+const posts = defineCollection({
+  directory: 'content', include: '**/*.md',
+  schema: z.object({ title: z.string(), date: z.coerce.date(), tags: z.array(z.string()), rank: z.number(), draft: z.boolean(), series: z.string().nullable(), content: z.string() })
+})
+export default defineConfig({
+  collections: { posts },
+  afterBuild: orama({ collections: [posts], fields: ['title', 'tags'], store: ['title', 'date', 'rank', 'draft', 'series'], out: 'public/orama.json' })
+})
+`
+    )
+    await fixture.write(
+      'content/a.md',
+      `---\ntitle: Estuary\ndate: 2026-01-02\ntags: [birds, coast]\nrank: 3\ndraft: false\nseries: null\n---\n${PROSE}`
+    )
+
+    const result = await createBuilder({ root: fixture.dir }).build()
+    expect(result.diagnostics.filter(d => d.severity === 'error')).toEqual([])
+
+    const { restore } = await import('@orama/plugin-data-persistence')
+    const { search } = await import('@orama/orama')
+    const db = await restore('json', await fixture.read('public/orama.json'))
+    // A tag is searchable, and a number can be filtered on as one.
+    const found = await search(db, { term: 'coast', where: { rank: { gte: 3 } } })
+    expect(found.hits.map(hit => hit.document)).toEqual([
+      expect.objectContaining({
+        title: 'Estuary',
+        date: '2026-01-02T00:00:00.000Z',
+        rank: 3,
+        draft: false
+      })
+    ])
+  })
 })
 
 describe('pagefind', () => {

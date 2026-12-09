@@ -10,11 +10,12 @@ import {
 
 export interface OramaOptions extends IndexOptions {
   /**
-   * Orama schema types for the indexed fields. Defaults to `'string'`.
+   * Orama schema types for the indexed fields, for any the values get wrong.
    *
-   * Orama needs a declared type per field, and a field it has no type for is
-   * simply not searchable — silently. Anything in `fields` gets `'string'`
-   * unless named here.
+   * Orama needs a declared type per field and refuses a document whose value
+   * does not match it. Without an entry here, a field's type is read from
+   * its values: `'string'`, `'number'`, `'boolean'`, or an array of one of
+   * them. A date is indexed as its ISO string.
    */
   schema?: Record<string, string>
 }
@@ -50,17 +51,71 @@ export function orama(options: OramaOptions): AfterBuildHook {
     )
 
     const rows = collect(ctx, options)
+    const records = rows.map(row => forOrama(record(row)))
     const declared: Record<string, unknown> = { id: 'string', collection: 'string' }
-    for (const field of [...options.fields, ...(options.store ?? [])]) {
-      declared[field] = options.schema?.[field] ?? 'string'
+    for (const field of new Set([...options.fields, ...(options.store ?? [])])) {
+      const type = options.schema?.[field] ?? typeOf(records, field)
+      if (type !== undefined) declared[field] = type
+      else if (options.fields.includes(field)) {
+        ctx.logger.warn(
+          `orama: \`${field}\` is not a string, number, boolean or a list of one, so it is not ` +
+            'searchable. Give it a type in `schema`, or index the part of it you search.'
+        )
+      }
     }
 
     // create() is synchronous in Orama 3 and returned a promise before it;
     // awaiting covers both without pinning a major.
     const db = await create({ schema: declared })
-    await insertMultiple(db, rows.map(record))
+    await insertMultiple(db, records)
 
     await ctx.writeFile(options.out, await persist(db, 'json'))
     ctx.logger.info(`orama: indexed ${rows.length} document(s) to ${options.out}`)
   }
+}
+
+/**
+ * The Orama type of a field, read from the first document that has a value.
+ *
+ * Every field used to be declared `'string'`, so a date, a number or a tag
+ * list failed the build with a schema validation error. Undefined for a value
+ * Orama has no scalar type for, which is then stored but not indexed.
+ */
+function typeOf(records: readonly Record<string, unknown>[], field: string): string | undefined {
+  let list = false
+  for (const document of records) {
+    const value = document[field]
+    if (value === undefined || value === null) continue
+    if (!Array.isArray(value)) return scalar(value)
+    list = true
+    const first = value.find(item => item !== undefined && item !== null)
+    if (first === undefined) continue
+    const type = scalar(first)
+    return type === undefined ? undefined : `${type}[]`
+  }
+  // Nothing to go on, which only empty lists or absent values leave.
+  return list ? 'string[]' : 'string'
+}
+
+function scalar(value: unknown): string | undefined {
+  const type = typeof value
+  return type === 'string' || type === 'number' || type === 'boolean' ? type : undefined
+}
+
+/**
+ * A record as Orama will take it. It has no date type, so a date is indexed
+ * and stored as its ISO string; and it refuses `null` for every type, so a
+ * null field is left out, as an absent one is.
+ */
+function forOrama(document: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(document)) {
+    if (value === null) continue
+    out[key] = Array.isArray(value) ? value.map(iso) : iso(value)
+  }
+  return out
+}
+
+function iso(value: unknown): unknown {
+  return value instanceof Date ? value.toISOString() : value
 }
