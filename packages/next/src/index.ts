@@ -199,6 +199,14 @@ async function run(
   const builder = createBuilder(builderOptions)
   const dev = process.env['NODE_ENV'] === 'development'
   builder.on(event => {
+    // Warnings are what the builder says when it carries on degraded: a config
+    // edit that failed to load, a rebuild that threw, a remote collection
+    // served from its last fetch. Reported in dev and production alike, and
+    // regardless of `logging`, which quiets the summary rather than problems.
+    if (event.type === 'log') {
+      if (event.level === 'warn') process.stderr.write(`contentmap: warning: ${event.message}\n`)
+      return
+    }
     if (event.type !== 'build:end') return
     const { result } = event
     // A failed production build throws below instead, with the same report.

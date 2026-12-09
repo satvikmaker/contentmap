@@ -214,3 +214,40 @@ describe('warnings', () => {
     expect(await until(() => logged.some(line => line.includes(HINT)))).toBe(true)
   })
 })
+
+describe("the builder's own warnings", () => {
+  // A remote collection whose fetch fails and is allowed to: the build goes
+  // on with no records and the builder warns. Port 9 is discard, so the
+  // connection is refused at once.
+  const DEGRADED = config()
+    .replace('{ defineConfig, defineCollection }', '{ defineConfig, defineCollection, http }')
+    .replace(
+      'export default defineConfig({ collections: { posts }',
+      "const feed = defineCollection({ name: 'feed', schema: z.object({ title: z.string() }), " +
+        "loader: http({ url: 'http://127.0.0.1:9/feed.json', onError: 'empty' }) })\n" +
+        'export default defineConfig({ collections: { posts, feed }'
+    )
+  const FAILED = 'feed: fetch failed'
+
+  fixtureTest('reach the logger once, for collections sharing a build', async ({ fixture }) => {
+    await seed(fixture)
+    await fixture.write('contentmap.config.ts', DEGRADED)
+    const loader = contentmapLoader({ root: fixture.dir })
+    const first = contextFor('posts')
+    const second = contextFor('feed')
+    await Promise.all([loader.load(first.context as never), loader.load(second.context as never)])
+    const reports = [...first.logged, ...second.logged].filter(line => line.includes(FAILED))
+    expect(reports).toEqual([expect.stringMatching(/^contentmap: feed: fetch failed/)])
+  })
+
+  fixtureTest('still reach it after a config edit in dev', async ({ fixture }) => {
+    // A config edit replaces the builder, since a builder keeps the config it
+    // resolved. The replacement's warnings went nowhere.
+    await seed(fixture)
+    const watcher = new FakeWatcher()
+    const { context, logged } = contextFor('posts', { watcher })
+    await contentmapLoader({ root: fixture.dir }).load(context as never)
+    watcher.emit('change', await fixture.write('contentmap.config.ts', DEGRADED))
+    expect(await until(() => logged.some(line => line.includes(FAILED)))).toBe(true)
+  })
+})

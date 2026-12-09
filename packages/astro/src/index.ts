@@ -41,6 +41,8 @@ interface Session {
   builder: ReturnType<typeof createBuilder>
   options: BuilderOptions
   config: ResolvedConfig
+  /** Where the builder's own warnings go: the first collection's logger. */
+  logger: AstroLoaderContext['logger']
   /** The current build: in flight, or the last one. */
   build: Promise<BuildResult>
   running: boolean
@@ -112,7 +114,11 @@ export function contentmapLoader(options: AstroLoaderOptions = {}): ContentmapAs
       // content config changed, or a refresh — so it gets a build of its own.
       // Reusing the first one stored the same documents again, whatever had
       // changed on disk.
-      const session = await acquire(options, dev || Boolean(context.refreshContextData))
+      const session = await acquire(
+        options,
+        dev || Boolean(context.refreshContextData),
+        context.logger
+      )
 
       const result = await session.build
       report(context, session, result)
@@ -228,7 +234,11 @@ export function contentmapLoader(options: AstroLoaderOptions = {}): ContentmapAs
    * moved. Collections loading while one is running join it: Astro loads
    * them all at once.
    */
-  async function acquire(builderOptions: BuilderOptions, fresh: boolean): Promise<Session> {
+  async function acquire(
+    builderOptions: BuilderOptions,
+    fresh: boolean,
+    logger: AstroLoaderContext['logger']
+  ): Promise<Session> {
     const probe = createBuilder(builderOptions)
     const config = await probe.resolve()
     key = config.configPath
@@ -245,11 +255,13 @@ export function contentmapLoader(options: AstroLoaderOptions = {}): ContentmapAs
       builder: probe,
       options: builderOptions,
       config,
+      logger,
       build: Promise.resolve(undefined as never),
       running: false,
       builds: 0,
       collections: new Map()
     }
+    forward(session)
     sessions.set(config.configPath, session)
     start(session)
     await session.build.catch(() => undefined)
@@ -281,6 +293,23 @@ async function renew(session: Session): Promise<void> {
   await session.builder.close()
   session.builder = builder
   session.config = config
+  forward(session)
+}
+
+/**
+ * Forward the session's builder's warnings, once per builder and before its
+ * first build.
+ *
+ * They are what the builder says when it carries on degraded, a remote
+ * collection served from its last successful fetch, say, and they were
+ * dropped: only the result was read. They are not diagnostics, which
+ * `report` prints, so neither repeats the other.
+ */
+function forward(session: Session): void {
+  const { logger } = session
+  session.builder.on(event => {
+    if (event.type === 'log' && event.level === 'warn') logger.warn(`contentmap: ${event.message}`)
+  })
 }
 
 /** The content, config and config dependencies a rebuild depends on. */
