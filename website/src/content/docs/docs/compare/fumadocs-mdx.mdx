@@ -1,0 +1,138 @@
+---
+title: contentmap vs Fumadocs MDX
+description: Fumadocs MDX feeds Fumadocs docs sites from inside the bundler. contentmap is a general content layer that can feed Fumadocs UI too.
+sidebar:
+  order: 14
+  label: Fumadocs MDX
+---
+
+import { LinkCard } from '@astrojs/starlight/components'
+import BenchmarkVs from '~/components/BenchmarkVs.astro'
+
+[Fumadocs MDX](https://fumadocs.dev/docs/mdx) is the content half of Fumadocs, a React documentation framework. It compiles your MDX pages and `meta.json` files inside the bundler and hands them to Fumadocs's source API, which builds the page tree, the routes and the search index that Fumadocs UI renders. It had 14.1 million npm downloads in the month to 9 December 2026. As of that date it is actively maintained: 16.0.0 was released on 7 December 2026 and 16.0.1 the day after.
+
+The difference is scope. Fumadocs MDX is built to feed a Fumadocs docs site, and does that with no glue code. contentmap is a content layer for any site and any framework, which validates everything before the bundler starts. It can feed Fumadocs UI as well, through a short adapter.
+
+## At a glance
+
+|                              | contentmap 1.2                                              | Fumadocs MDX 16                                                               |
+| ---------------------------- | ----------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| Tied to                      | nothing: a CLI, plus integrations for Vite, Next.js, Nuxt, Astro and webpack | your bundler, through plugins for Next.js, Vite, Rolldown and Bun, or a Node loader; output goes to Fumadocs's source API |
+| Content                      | Markdown, MDX, YAML, JSON, JSONC and TOML files, custom parsers, and remote JSON | `doc` collections of MDX and Markdown, `meta` collections of JSON and YAML |
+| Schema                       | any [Standard Schema](https://standardschema.dev) validator | any Standard Schema validator; Fumadocs's `pageSchema` and `metaSchema` by default |
+| Invalid frontmatter          | the build fails, naming the file, line and field; `contentmap check` finds it without building the site | an error naming the file and field when the content loads                    |
+| Unknown frontmatter keys     | reported, with a did-you-mean hint                          | dropped without a message                                                     |
+| Output                       | ES modules in `.contentmap`: an index of light fields and one module per document | modules your bundler compiles; by default frontmatter is bundled up front and each page's content loads when it renders |
+| Querying                     | typed `select`, `where`, `sortBy`, `groupBy`, `limit`       | `source.getPages()`, `getPage(slugs)` and the page tree; filtering and sorting are your code |
+| Rendering                    | opt-in: Markdown with marked or unified, MDX with `@contentmap/mdx`, Shiki | MDX with Fumadocs's plugins on by default: code highlighting, heading ids, table of contents, image imports, code tabs |
+| Images and assets            | `ctx.image()` and `ctx.asset()` copy referenced files into `public/`; `@contentmap/image` adds dimensions and a placeholder | images in the body become imports your bundler handles (`remarkImage`)       |
+| Search                       | [`@contentmap/search`](/contentmap/docs/guides/search/) writes Pagefind, Orama or MiniSearch indexes | structured data for Fumadocs's own search server                              |
+| Activity, as of 9 Dec 2026   | 1.2.1 released 9 Dec 2026                                   | 16.0.1 released 8 Dec 2026                                                    |
+
+The Fumadocs MDX column was read from the published 16.0.1 package and its types. The validation rows were checked by running it through its Node loader on 9 December 2026.
+
+## Measured
+
+<BenchmarkVs tool="fumadocs-mdx" reason="Fumadocs MDX compiles content inside your bundler as part of a Fumadocs site, so it has no standalone build to benchmark." />
+
+## Where contentmap is better
+
+### Content is checked before the bundler starts
+
+Both tools validate frontmatter. They differ in when, and in how much they tell you. Here are two pages, one with `title: 5` and one with a misspelt `ful: true`. contentmap reports both in one run, with a code frame for each:
+
+```txt
+✖ contentmap — 1 error, 1 warning in 6 documents (4 ok)
+
+  Validation (1)
+  └─ guide/install.mdx:2:1
+     title        Invalid input: expected string, received number
+                    1 | ---
+                  > 2 | title: 5
+                      | ^
+                    3 | description: Install it
+                    4 | ---
+
+  Unknown field (1, warn)
+  └─ guide/configure.mdx:3:1
+     ful          "ful" is not in the schema and was discarded
+                    1 | ---
+                    2 | title: Configure
+                  > 3 | ful: true
+                      | ^
+                    4 | ---
+                    5 |
+
+✖ Build failed — 1 error. Run with --on-validation-error=warn to build anyway.
+```
+
+`npx contentmap check` printed that and exited 1, without compiling the site, so it can run in CI before the site build does. `--json` gives the same diagnostics to a step that annotates a pull request ([diagnostics and CI](/contentmap/docs/guides/diagnostics-and-ci/)). `next build` through [`@contentmap/next`](/contentmap/docs/frameworks/next/) fails on the same error.
+
+Fumadocs MDX, run through its Node loader on the same two files on 9 December 2026, stopped with `[MDX] invalid frontmatter in content/docs/install.mdx` and the field message, which is clear enough. The misspelt `ful: true` was dropped without a word, and the page rendered as if the line were not there. That is zod's default for unknown keys; contentmap compares what went into the schema with what came out and [reports the difference](/contentmap/docs/guides/schemas/#unknown-fields).
+
+### One content layer for the docs and everything else
+
+A docs site rarely stays only docs. A blog, a changelog, a list of authors in YAML: in contentmap each is a collection with a schema, and the build checks the references between them:
+
+```ts title="contentmap.config.ts"
+import { defineCollection, defineConfig } from 'contentmap'
+import { mdx } from '@contentmap/mdx'
+import { z } from 'zod'
+
+const authors = defineCollection({
+  directory: 'content/authors',
+  include: '*.yaml',
+  schema: z.object({ name: z.string(), github: z.string() })
+})
+
+const posts = defineCollection({
+  directory: 'content/blog',
+  include: '*.mdx',
+  schema: z.object({
+    title: z.string(),
+    date: z.coerce.date(),
+    author: z.string(),
+    draft: z.boolean().default(false),
+    content: z.string()
+  }),
+  transform: async (post, ctx) => ({
+    ...post,
+    author: await ctx.resolve(authors, post.author), // a missing author fails the build
+    mdx: await ctx.mdx()
+  })
+})
+
+export default defineConfig({ mdx: mdx(), collections: { authors, posts } })
+```
+
+The blog index is a typed query over light fields, so it never loads a post's body:
+
+```ts
+import { posts } from 'contentmap/generated'
+
+const recent = posts
+  .select('title', 'date', 'author', '_meta') // the row type is exactly these fields
+  .where(post => !post.draft)
+  .sortBy('date', 'desc')
+  .limit(10)
+  .all()
+```
+
+Fumadocs MDX can declare more collections with `defineCollections`, and gives you their entries as an array; the joining, filtering and sorting are code you write and type. See [references](/contentmap/docs/guides/references/) and [querying](/contentmap/docs/guides/querying/).
+
+### Not tied to a bundler, or to React
+
+`contentmap build` writes plain ES modules before any bundler runs, so the same config serves a Next.js app, a Nuxt site, an Astro site or a script in CI. Your bundler compiles none of the content: `@contentmap/mdx` compiles each MDX file once in the content build, and in watch mode only what changed compiles again. Fumadocs MDX compiles inside the bundler you run it in, and its output is React components for Fumadocs's source API.
+
+### You can keep Fumadocs UI
+
+Fumadocs's `loader()` accepts any list of pages and meta files, not only Fumadocs MDX's. A short `lib/source.ts` turns contentmap's collections into that list, and the page tree, `getPage()`, `generateParams()` and `createFromSource()` search work unchanged. Fumadocs's own remark and rehype plugins run inside `@contentmap/mdx`, so code blocks, heading ids and the table of contents come out as before. This was run and type-checked with fumadocs-core and fumadocs-ui 16.20.1 on 9 December 2026; the [migration guide](/contentmap/docs/migrate/from-fumadocs-mdx/) has the code.
+
+## Where Fumadocs MDX is the better choice
+
+- **A Fumadocs docs site and nothing else.** `docs.toFumadocsSource()` is one line. With contentmap you keep a small adapter, and some things Fumadocs MDX includes you supply yourself or go without: `getText('processed')`, `lastModified` dates, and search data, which the adapter computes with Fumadocs's `structure()`.
+- **MDX that imports by relative path.** Fumadocs MDX compiles inside your bundler, so `import` lines and relative images in a page resolve like any other module, and `remarkImage` sizes the images. `@contentmap/mdx` compiles outside it: an `import` becomes a runtime `import()` that works only on the server, and relative images in the body are not copied ([limits](/contentmap/docs/packages/mdx/#limits-worth-knowing)).
+
+## Moving over
+
+<LinkCard title="Migrating from Fumadocs MDX" href="/contentmap/docs/migrate/from-fumadocs-mdx/" description="Keep Fumadocs UI, replace fumadocs-mdx with a contentmap config and a short source adapter." />

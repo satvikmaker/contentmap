@@ -1,0 +1,275 @@
+---
+title: From Fumadocs MDX
+description: Keep Fumadocs UI and its source API, and replace fumadocs-mdx with a contentmap config, Fumadocs's own MDX plugins and a short source adapter.
+sidebar:
+  order: 5
+---
+
+import { Steps } from '@astrojs/starlight/components'
+import Install from '~/components/Install.astro'
+
+Fumadocs UI and fumadocs-core stay. What goes is fumadocs-mdx, the package that compiles `content/docs` inside your bundler. contentmap reads the same folder, validates every page and `meta.json` file, and compiles the MDX with Fumadocs's own remark and rehype plugins. A short `lib/source.ts` then turns its collections into the list of files Fumadocs's `loader()` accepts, so the page tree, routes and search keep working. On 9 December 2026 the code on this page was type-checked against fumadocs-core and fumadocs-ui 16.20.1 and Next.js 16.5.1, and the adapter, search and MDX rendering were run.
+
+There is no codemod for this. `npx @contentmap/migrate` converts Contentlayer, Contentlayer2, Velite and Content Collections configs; for Fumadocs MDX the migration is by hand. It is usually four files: the Next config, a new contentmap config, `lib/source.ts` and the docs page. If a codemod would help you, [open an issue](https://github.com/satvikmaker/contentmap/issues).
+
+## Steps
+
+<Steps>
+
+1. Install contentmap, a validator, the Next.js integration, the MDX compiler and `@mdx-js/mdx` for rendering:
+
+   <Install pkg="contentmap zod @contentmap/next @contentmap/mdx @mdx-js/mdx" />
+
+2. In `next.config.mjs`, replace `createMDX()` with `withContentmap`, add the `contentmap/generated` path to `tsconfig.json`, and add `.contentmap` to `.gitignore`, as on the [Next.js page](/contentmap/docs/frameworks/next/).
+
+3. Write `contentmap.config.ts` with two collections over `content/docs`: one for pages, one for `meta.json` files. Copy the fields you use from Fumadocs's `pageSchema` and `metaSchema` into plain zod objects, with `icon` as a string. The [config below](#after) is the usual shape.
+
+4. Give `@contentmap/mdx` the Fumadocs plugins your pages rely on, so code blocks, heading ids and the table of contents come out as before.
+
+5. Replace `lib/source.ts` with the adapter below, and change the docs page to load the document and render it with `run()`.
+
+6. Run `npx contentmap check` and fix what it reports. Build anyway while you work with `--on-validation-error=warn`.
+
+7. Uninstall fumadocs-mdx, and delete `source.config.ts` and the generated `.source` folder if your project has them, with the path alias that pointed there:
+
+   ```sh
+   npm rm fumadocs-mdx
+   ```
+
+</Steps>
+
+## What maps to what
+
+| Fumadocs MDX | In contentmap |
+| --- | --- |
+| `defineDocs({ dir: 'content/docs' })` | two [collections](/contentmap/docs/guides/collections/) with `directory: 'content/docs'`: `include: '**/*.mdx'` for pages, `include: ['**/meta.json', '**/meta.yaml']` for meta files |
+| `pageSchema`, `metaSchema`, or `.extend()` of them | your own [schema](/contentmap/docs/guides/schemas/), any Standard Schema validator |
+| the default MDX preset, or `mdxOptions` | `mdx({ remarkPlugins, rehypePlugins })` from [`@contentmap/mdx`](/contentmap/docs/packages/mdx/) |
+| `createMDX()` in `next.config.mjs` | `withContentmap()` from [`@contentmap/next`](/contentmap/docs/frameworks/next/) |
+| `docs.toFumadocsSource()` | `{ files }` built from the `docs` and `meta` collections in `lib/source.ts` |
+| `async: true`, content loaded when a page renders | the default: index rows hold light fields, and `docs.load(id)` imports one document ([querying](/contentmap/docs/guides/querying/)) |
+| `await page.data.load()` returning `body` and `toc` | `docs.load(page.data.id)`, then `run(doc.mdx, ...)` returning `default` and `toc` |
+| `page.data.structuredData` | `structure(doc.content)` from `fumadocs-core/mdx-plugins/remark-structure`, in the adapter |
+| `page.data.getText('raw')` | the `content` field: the body, without frontmatter |
+| `page.data.getText('processed')` | no equivalent |
+| `lastModified: true` | no equivalent yet; `@contentmap/git` is on the [roadmap](/contentmap/roadmap/) |
+| relative images in the body, through `remarkImage` | images under `public/`, referenced by rooted paths; `ctx.image()` for images named in frontmatter ([images and assets](/contentmap/docs/guides/images-and-assets/)) |
+
+## Before
+
+With Fumadocs MDX 16's macro API, a Next.js project defines its docs in `lib/source.ts`:
+
+```ts title="lib/source.ts"
+import { defineDocs } from 'fumadocs-mdx/macro'
+import { loader } from 'fumadocs-core/source'
+
+const docs = defineDocs({ dir: 'content/docs' })
+
+export const source = loader({ baseUrl: '/docs', source: docs.toFumadocsSource() })
+```
+
+```js title="next.config.mjs"
+import { createMDX } from 'fumadocs-mdx/next'
+
+const withMDX = createMDX()
+
+/** @type {import('next').NextConfig} */
+const config = { reactStrictMode: true }
+
+export default withMDX(config)
+```
+
+```tsx title="app/docs/[[...slug]]/page.tsx"
+import { notFound } from 'next/navigation'
+import defaultMdxComponents from 'fumadocs-ui/mdx'
+import { DocsBody, DocsDescription, DocsPage, DocsTitle } from 'fumadocs-ui/layouts/docs/page'
+import { source } from '@/lib/source'
+
+export default async function Page(props: { params: Promise<{ slug?: string[] }> }) {
+  const page = source.getPage((await props.params).slug)
+  if (!page) notFound()
+
+  const { body: MDX, toc } = await page.data.load()
+
+  return (
+    <DocsPage toc={toc} full={page.data.full}>
+      <DocsTitle>{page.data.title}</DocsTitle>
+      <DocsDescription>{page.data.description}</DocsDescription>
+      <DocsBody>
+        <MDX components={defaultMdxComponents} />
+      </DocsBody>
+    </DocsPage>
+  )
+}
+
+export function generateStaticParams() {
+  return source.generateParams()
+}
+```
+
+Projects that declare the collection in `source.config.ts` and import it from `collections/server` migrate the same way.
+
+## After
+
+```js title="next.config.mjs"
+import { withContentmap } from '@contentmap/next'
+
+/** @type {import('next').NextConfig} */
+const config = { reactStrictMode: true }
+
+export default withContentmap(config)
+```
+
+If you combine it with other config plugins, put `withContentmap` last ([why](/contentmap/docs/frameworks/next/#with-other-config-plugins)).
+
+The pages and the meta files share a directory, so they are two collections over the same folder, split by `include`:
+
+```ts title="contentmap.config.ts"
+import { defineCollection, defineConfig } from 'contentmap'
+import { mdx } from '@contentmap/mdx'
+import { z } from 'zod'
+
+const docs = defineCollection({
+  directory: 'content/docs',
+  include: '**/*.mdx',
+  schema: z.object({
+    title: z.string(),
+    description: z.string().optional(),
+    icon: z.string().optional(),
+    full: z.boolean().optional(),
+    content: z.string()
+  }),
+  transform: async (doc, ctx) => ({ ...doc, mdx: await ctx.mdx() })
+})
+
+const meta = defineCollection({
+  directory: 'content/docs',
+  include: ['**/meta.json', '**/meta.yaml'],
+  schema: z.object({
+    title: z.string().optional(),
+    description: z.string().optional(),
+    icon: z.string().optional(),
+    pages: z.array(z.string()).optional(),
+    root: z.union([z.boolean(), z.string()]).optional(),
+    defaultOpen: z.boolean().optional(),
+    collapsible: z.boolean().optional()
+  })
+})
+
+export default defineConfig({ mdx: mdx(), collections: { docs, meta } })
+```
+
+`content` keeps the body for search, and `mdx` holds the compiled page. Both are default heavy fields, so neither is in the index that `lib/source.ts` reads.
+
+Then hand `mdx()` the plugins Fumadocs MDX applied by default. Only the lines that change are shown:
+
+```ts title="contentmap.config.ts"
+import { rehypeCode, rehypeToc, remarkCodeTab, remarkGfm, remarkHeading, remarkNpm } from 'fumadocs-core/mdx-plugins'
+
+export default defineConfig({
+  mdx: mdx({
+    remarkPlugins: [remarkGfm, remarkHeading, remarkCodeTab, remarkNpm],
+    rehypePlugins: [rehypeCode, rehypeToc]
+  }),
+  collections: { docs, meta }
+})
+```
+
+Two of the default preset's plugins are left out on purpose. `remarkImage` turns images into imports for the bundler, and the compiled MDX never goes through one. `remarkStructure` computes search data on every page; the adapter computes it only when the search route asks.
+
+The adapter builds the files `loader()` needs from the index, and passes each page's id along so the page can load its body:
+
+```ts title="lib/source.ts"
+import { loader, type MetaData, type PageData, type StaticSource } from 'fumadocs-core/source'
+import { structure } from 'fumadocs-core/mdx-plugins/remark-structure'
+import { docs, meta } from 'contentmap/generated'
+
+type Files = StaticSource<{ pageData: PageData & { id: string; full?: boolean }; metaData: MetaData }>['files']
+
+const files: Files = [
+  ...docs
+    .select('title', 'description', 'icon', 'full', '_meta')
+    .all()
+    .map(({ _meta, ...data }) => ({
+      type: 'page' as const,
+      path: _meta.filePath,
+      data: {
+        ...data,
+        id: _meta.id,
+        // Read only by the search route, so the body loads only there
+        structuredData: async () => structure((await docs.load(_meta.id)).content)
+      }
+    })),
+  ...meta.all().map(({ _meta, ...data }) => ({ type: 'meta' as const, path: _meta.filePath, data }))
+]
+
+export const source = loader({ baseUrl: '/docs', source: { files } })
+```
+
+`path` is the file's path inside `content/docs`, `guide/getting-started.mdx` or `guide/meta.json`, which is what the source API builds URLs and the page tree from. Write the `Files` type out as above: annotating with a bare `StaticSource['files']` erases the extra `id` field.
+
+The page loads one document and evaluates its compiled MDX. `rehypeToc` adds a `toc` export beside the component, in the shape `DocsPage` takes:
+
+```tsx title="app/docs/[[...slug]]/page.tsx"
+import { notFound } from 'next/navigation'
+import { run } from '@mdx-js/mdx'
+import * as runtime from 'react/jsx-runtime'
+import defaultMdxComponents from 'fumadocs-ui/mdx'
+import { DocsBody, DocsDescription, DocsPage, DocsTitle } from 'fumadocs-ui/layouts/docs/page'
+import type { TOCItemType } from 'fumadocs-core/toc'
+import { docs } from 'contentmap/generated'
+import { source } from '@/lib/source'
+
+export default async function Page(props: { params: Promise<{ slug?: string[] }> }) {
+  const page = source.getPage((await props.params).slug)
+  if (!page) notFound()
+
+  const doc = await docs.load(page.data.id)
+  const { default: MDX, toc } = await run(doc.mdx, { ...runtime, baseUrl: import.meta.url })
+
+  return (
+    <DocsPage toc={toc as TOCItemType[]} full={page.data.full}>
+      <DocsTitle>{page.data.title}</DocsTitle>
+      <DocsDescription>{page.data.description}</DocsDescription>
+      <DocsBody>
+        <MDX components={defaultMdxComponents} />
+      </DocsBody>
+    </DocsPage>
+  )
+}
+
+export function generateStaticParams() {
+  return source.generateParams()
+}
+```
+
+The search route does not change, because the adapter supplies `structuredData`:
+
+```ts title="app/api/search/route.ts"
+import { createFromSource } from 'fumadocs-core/search/server'
+import { source } from '@/lib/source'
+
+export const { GET } = createFromSource(source)
+```
+
+## Differences to know about
+
+- **More is checked.** Fumadocs MDX already threw on frontmatter that failed its schema. contentmap fails the build on the same documents, with the line, and also reports keys the schema discarded, such as a misspelt `ful: true`, which Fumadocs MDX dropped without a message. To build while you fix content, set `onValidationError: 'warn'` or pass `--on-validation-error=warn`; it keeps invalid documents as parsed, so use it only during the move. See [when validation fails](/contentmap/docs/guides/schemas/#when-validation-fails).
+- **`title` is required here.** fumadocs-core 16.20.1's `pageSchema` makes it optional, and a page without one got a title made from its file name. The schema above makes a missing title an error that names the file. Use `z.string().optional()` if you rely on the old fallback, and supply a title in the adapter.
+- **`pageSchema` cannot be reused.** Its `icon` also accepts a React element, which is not data a build can write, so `pageSchema.extend(...)` as a contentmap schema fails the [serialisable type check](/contentmap/docs/guides/schemas/#unserialisable-values). Declare `icon` as a string: the icon name, resolved as before.
+- **Dates become `Date` objects.** If you extended the schema with dates, `z.coerce.date()` gives a `Date` in the document and in its generated type.
+- **Images in the body.** `@contentmap/mdx` does not copy images referenced by relative path from an MDX body, and nothing turns them into imports. Move them under `public/` and use rooted paths such as `/images/setup.png`.
+- **`import` in MDX.** An `import` inside a page becomes a runtime `import()` that works only on the server, from the checkout that built it. Pass components through the `components` prop instead ([details](/contentmap/docs/packages/mdx/#what-ctxmdx-returns)).
+- **`.md` pages.** The config above matches `.mdx` only. If you keep pages as `.md`, add that pattern to `include` and check those pages after building.
+- **No equivalent yet:** `getText('processed')` and `lastModified`.
+- **Internationalised sites.** The adapter on this page was checked on a single-language docs tree, not with Fumadocs's i18n. Check the page tree for every locale before you switch.
+
+## Checking the result
+
+```sh
+npx contentmap check   # validates and transforms everything, writes nothing
+npx contentmap build   # writes .contentmap
+npx next build         # @contentmap/next builds content first and fails on the same errors
+```
+
+`contentmap check` exits 1 on exactly what fails `contentmap build`, so it is the step to add to CI. Then compare the built site with the old one: the sidebar order should be unchanged, because the same `meta.json` files drive it, and headings, code blocks, tabs and the table of contents should render as before. Search for a heading to check the search route.
