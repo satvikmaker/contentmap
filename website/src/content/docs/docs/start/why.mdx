@@ -45,7 +45,7 @@ The same goes for problems that are not schema violations: two files that resolv
 
 Most of contentmap's 8.6 MB is the validator: contentmap on its own installs 9 packages and 2.7 MB (`pnpm verify:footprint`, 2026-12-09), and zod is the tenth package. Its direct dependencies are a glob library (tinyglobby), a file watcher (chokidar), a YAML, TOML and JSON5 parser (confbox), `jiti` (loaded only when Node cannot import your config itself) and the Standard Schema types. Renderers, MDX, highlighting and image measurement are separate packages, so you install the ones you use.
 
-That holds in real applications too. Measured on three projects nobody here wrote, migrated and built for real (published 2026-09-12, and written up in the migration guides: [tailwind-nextjs-starter-blog](/contentmap/docs/migrate/from-contentlayer/#a-real-migration-tailwind-nextjs-starter-blog), [neobrutalism-components](/contentmap/docs/migrate/from-velite/#a-real-migration-neobrutalism-components) and [svgl](/contentmap/docs/migrate/from-content-collections/#a-real-migration-svgl)), counting what each content layer adds on top of the same framework baseline:
+That holds in real applications too. Measured on three projects nobody here wrote, migrated and built for real (published 2026-09-12, and written up in the migration guides: [tailwind-nextjs-starter-blog](/contentmap/docs/migrate/from-contentlayer2/#a-real-migration-tailwind-nextjs-starter-blog), [neobrutalism-components](/contentmap/docs/migrate/from-velite/#a-real-migration-neobrutalism-components) and [svgl](/contentmap/docs/migrate/from-content-collections/#a-real-migration-svgl)), counting what each content layer adds on top of the same framework baseline:
 
 | Project | Before | After |
 | --- | --- | --- |
