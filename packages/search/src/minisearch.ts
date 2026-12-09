@@ -49,6 +49,17 @@ const CONSTRUCTOR_ONLY = [
 ]
 
 /**
+ * Keys that are both a search option and a constructor option.
+ *
+ * `searchOptions` went to the constructor before `options` existed, so a
+ * `tokenize` or `processTerm` in it decided what was indexed. As a search
+ * option alone it would do nothing: nothing searches at build time, and a
+ * function does not ship with the index. So it still builds the index, as
+ * MiniSearch's own default for searching does, unless `options` sets one.
+ */
+const INDEXING = ['tokenize', 'processTerm'] as const
+
+/**
  * A MiniSearch index, written as one JSON file.
  *
  * The file holds `{ options, index }` rather than the bare index, because
@@ -82,9 +93,20 @@ export function miniSearch(options: MiniSearchOptions): AfterBuildHook {
     }
     const given = legacy ? { ...options.options, ...options.searchOptions } : options.options
     const search = legacy ? undefined : options.searchOptions
+    const indexing = INDEXING.filter(
+      key => search?.[key] !== undefined && options.options?.[key] === undefined
+    )
+    if (indexing.length > 0) {
+      ctx.logger.warn(
+        `minisearch: ${indexing.map(key => `searchOptions.${key}`).join(' and ')} also builds ` +
+          'the index, as it did when `searchOptions` went to the constructor. Move it to ' +
+          '`options`, where it does both.'
+      )
+    }
     // `id` is ours, so it is never one of the user's fields.
     const built = {
       ...given,
+      ...Object.fromEntries(indexing.map(key => [key, search?.[key]])),
       ...(search
         ? {
             searchOptions: {

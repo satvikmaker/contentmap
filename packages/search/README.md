@@ -78,6 +78,8 @@ miniSearch({
 })
 ```
 
+A `tokenize` or `processTerm` in `searchOptions` still builds the index too, as it did when `searchOptions` went to the constructor, and the hook warns you to move it to `options`.
+
 JSON cannot carry a function, so a `tokenize`, `processTerm` or `boostDocument` builds the index but does not ship with it, and the hook warns when it sees one. Pass the same function to `MiniSearch.loadJSON` on the client, or searches there tokenize differently from the index.
 
 ### `orama`
