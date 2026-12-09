@@ -14,13 +14,13 @@
     "url": "git+https://github.com/sa7vik/contentmap.git"
   },
   "scripts": {
-    "build": "pnpm -r --filter './packages/*' run build",
-    "dev": "pnpm -r --parallel --filter './packages/*' run dev",
+    "build": "pnpm -r --filter \"./packages/*\" --fail-if-no-match run build",
+    "dev": "pnpm -r --parallel --filter \"./packages/*\" --fail-if-no-match run dev",
     "test": "vitest run",
     "test:watch": "vitest",
-    "typecheck": "pnpm -r --filter './packages/*' exec tsc --noEmit",
+    "typecheck": "pnpm -r --filter \"./packages/*\" --fail-if-no-match exec tsc --noEmit",
     "format": "prettier --write .",
-    "check:publish": "pnpm -r --filter './packages/*' exec publint && pnpm -r --filter './packages/*' exec attw --pack . --profile esm-only",
+    "check:publish": "pnpm -r --filter \"./packages/*\" --fail-if-no-match exec publint && pnpm -r --filter \"./packages/*\" --fail-if-no-match exec attw --pack . --profile esm-only",
     "changeset": "changeset",
     "release": "pnpm build && changeset publish",
     "bench": "node scripts/bench.mjs 10000",
@@ -33,7 +33,7 @@
     "verify:cli": "node scripts/verify-cli.mjs",
     "verify:docs": "node scripts/verify-docs.mjs",
     "verify:migrate": "node --experimental-strip-types scripts/verify-migrate.mjs",
-    "verify:examples": "pnpm -r --workspace-concurrency=1 --filter './examples/*' run build",
+    "verify:examples": "pnpm -r --workspace-concurrency=1 --filter \"./examples/*\" --fail-if-no-match run build",
     "bench:compare": "node scripts/bench-compare.mjs 1000",
     "verify:footprint": "node scripts/footprint.mjs"
   },
