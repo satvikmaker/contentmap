@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
+import { sep } from 'node:path'
 import { run } from '@mdx-js/mdx'
 import { mdx } from '../src/index.ts'
+import { fixtureTest } from '../../contentmap/test/helpers.ts'
 
 /**
  * The three functions `run()` needs, and nothing else.
@@ -94,12 +96,108 @@ describe('mdx compiler', () => {
     await expect(mdx().compile(input('<Broken>'))).rejects.toThrow(/closing tag.*\(\d+:\d+/)
   })
 
-  it('builds a baseUrl even for a path with spaces', async () => {
-    // MDX v3 requires baseUrl for function-body output, and an unescaped space
-    // makes it an invalid URL.
+  it('compiles a document whose path has spaces', async () => {
+    // This once built a baseUrl from the path, where an unescaped space made
+    // an invalid URL. No base URL is built now; the path still has to work.
     await expect(
       mdx().compile({ ...input('# Hello'), path: '/project/my content/post.mdx' })
     ).resolves.toContain('return')
+  })
+})
+
+describe('output carries nothing from the build machine', () => {
+  // The compiled body is data that ships: written to disk, bundled, served.
+  // A baked baseUrl put `file:///<the build machine's path>` into every
+  // document that imported anything, and resolved relative imports against a
+  // directory that does not exist where the page renders.
+  // `file:///` alone is the fixed base every document is compiled with; a
+  // path after it (`file:///Users/...`, `file:///C:/...`) is a leak.
+  const leaks = (code: string, dir: string) =>
+    /file:\/\/\/[A-Za-z]/.test(code) || code.includes(dir)
+
+  fixtureTest('for a document that imports a package', async ({ fixture }) => {
+    const source = "import { sep } from 'node:path'\n\n# Separator {sep}"
+    const path = await fixture.write('content/post.mdx', source)
+    const code = await mdx().compile({ ...input(source), path })
+    expect(leaks(code, fixture.dir)).toBe(false)
+    // ...and the import still resolves at render time.
+    const mod = await run(code, { ...(runtime as never), baseUrl: import.meta.url })
+    expect(JSON.stringify((mod.default as (props: object) => unknown)({}))).toContain(
+      JSON.stringify(sep)
+    )
+  })
+
+  fixtureTest('renders a package import without a baseUrl, as 1.2.1 did', async ({ fixture }) => {
+    // 1.2.1 compiled the build machine's path in as the base, so `run()`
+    // needed none. Compiling with no base at all made every caller that
+    // rendered a package import without one throw "Unexpected missing
+    // `options.baseUrl`". The fixed base keeps that working and names no
+    // machine.
+    const source = "import { sep } from 'node:path'\n\n# Separator {sep}"
+    const path = await fixture.write('content/post.mdx', source)
+    const code = await mdx().compile({ ...input(source), path })
+    expect(leaks(code, fixture.dir)).toBe(false)
+
+    const mod = await run(code, runtime as never)
+    expect(JSON.stringify((mod.default as (props: object) => unknown)({}))).toContain(
+      JSON.stringify(sep)
+    )
+  })
+
+  fixtureTest('for a bundled import under compat', async ({ fixture }) => {
+    const source = "import { Note } from './note.js'\n\n<Note />"
+    const path = await fixture.write('content/post.mdx', source)
+    await fixture.write('content/note.js', 'export const Note = () => null\n')
+    for (const minify of [false, true]) {
+      const code = await mdx({ compat: 'mdx-bundler', minify }).compile({ ...input(source), path })
+      expect(leaks(code, fixture.dir)).toBe(false)
+    }
+  })
+
+  fixtureTest(
+    'refuses a relative import it cannot resolve where it renders',
+    async ({ fixture }) => {
+      const source = "import { Note } from './note.js'\n\n<Note />"
+      const path = await fixture.write('content/post.mdx', source)
+      const failure = mdx()
+        .compile({ ...input(source), path })
+        .catch((error: Error & { hint?: string }) => error)
+      const error = (await failure) as Error & { hint?: string }
+      expect(error).toBeInstanceOf(Error)
+      expect(error.message).toContain('./note.js')
+      // Says what to do instead, including the mode that does support it.
+      expect(error.hint).toContain('components')
+      expect(error.hint).toContain("compat: 'mdx-bundler'")
+    }
+  )
+
+  it('names the line of the relative import, not of the first import above it', async () => {
+    // Consecutive import lines are one ESM node in MDX, and the node's line is
+    // where the first of them starts. Reported from the node, every import in
+    // the block was "line 1".
+    const source = "import { sep } from 'node:path'\nimport { Note } from './note.js'\n\n<Note />"
+    await expect(mdx().compile(input(source))).rejects.toThrow(/"\.\/note\.js" \(line 2\)/)
+  })
+})
+
+describe('development', () => {
+  // `development: true` compiles to `jsxDEV`, which only the dev runtime has.
+  // The README showed react/jsx-runtime, which throws on the first element.
+  const devRuntime = {
+    Fragment: 'fragment',
+    jsxDEV: (type: unknown, props: Record<string, unknown>) => ({ type, props })
+  }
+
+  it('renders with the dev runtime', async () => {
+    const code = await mdx({ development: true }).compile(input('# Hello'))
+    const mod = await run(code, { ...(devRuntime as never), baseUrl: import.meta.url })
+    expect(JSON.stringify((mod.default as (props: object) => unknown)({}))).toContain('Hello')
+  })
+
+  it('does not with the production runtime, which is why the README says so', async () => {
+    const code = await mdx({ development: true }).compile(input('# Hello'))
+    const mod = await run(code, { ...(runtime as never), baseUrl: import.meta.url })
+    expect(() => (mod.default as (props: object) => unknown)({})).toThrow()
   })
 })
 
@@ -139,6 +237,21 @@ describe("compat: 'mdx-bundler'", () => {
     expect(await render(code)).toContain('arguments[0]')
   })
 
+  it('refuses a top-level await, which a synchronous getMDXComponent cannot wait for', async () => {
+    // The wrapper is a plain function, so the build passed and every
+    // renderer, run() included, threw a SyntaxError on the page.
+    const source = '# Hi\n\nexport const answer = await Promise.resolve(42)'
+    await expect(mdx({ compat: 'mdx-bundler' }).compile(input(source))).rejects.toThrow(
+      /Top-level await \(line 3\)/
+    )
+    // An await inside a function is fine, and the default mode keeps
+    // supporting the top-level one through run().
+    const inside = 'export const later = async () => await Promise.resolve(42)\n\n# Hi'
+    await expect(mdx({ compat: 'mdx-bundler' }).compile(input(inside))).resolves.toContain('later')
+    const mod = await run(await mdx().compile(input(source)), runtime as never)
+    expect(mod.answer).toBe(42)
+  })
+
   it('keeps named exports under both', async () => {
     const code = await mdx({ compat: 'mdx-bundler' }).compile(input('export const answer = 42'))
     expect((bundler(code) as unknown as { answer: number }).answer).toBe(42)
@@ -146,6 +259,109 @@ describe("compat: 'mdx-bundler'", () => {
       answer: number
     }
     expect(mod.answer).toBe(42)
+  })
+})
+
+describe("compat: 'mdx-bundler' with imports", () => {
+  /**
+   * A migrated Contentlayer page imports its own components into the MDX, and
+   * mdx-bundler bundled them at build time. The function body `run()` takes
+   * turns an import into `await import()`, which a synchronous
+   * `getMDXComponent` cannot wait for, and which a non-async wrapper cannot
+   * even parse — every renderer threw a SyntaxError on such a page.
+   */
+  const SOURCE = [
+    "import { Note } from './note.jsx'",
+    '',
+    'export const answer = 42',
+    '',
+    '# Hello',
+    '',
+    '<Note>hi</Note>',
+    ''
+  ].join('\n')
+
+  // JSX, so the component itself needs the runtime the page is rendered with.
+  const NOTE = 'export const Note = ({ children }) => <aside className="note">{children}</aside>\n'
+
+  const viaBundler = (code: string) =>
+    new Function('React', 'ReactDOM', '_jsx_runtime', code)({}, {}, runtime) as {
+      default: (props: object) => unknown
+      answer?: number
+    }
+
+  const viaRun = async (code: string) =>
+    (await run(code, { ...(runtime as never), baseUrl: import.meta.url })) as {
+      default: (props: object) => unknown
+      answer?: number
+    }
+
+  /** Call component types, as a renderer would, so the imported one runs too. */
+  const expand = (node: unknown): unknown => {
+    if (Array.isArray(node)) return node.map(expand)
+    if (node === null || typeof node !== 'object' || !('type' in node)) return node
+    const { type, props } = node as { type: unknown; props: Record<string, unknown> }
+    if (typeof type === 'function') return expand(type(props))
+    return { type, props: { ...props, children: expand(props.children) } }
+  }
+
+  for (const minify of [false, true]) {
+    fixtureTest(
+      `renders under run() and under getMDXComponent${minify ? ', minified' : ''}`,
+      async ({ fixture }) => {
+        const path = await fixture.write('content/post.mdx', SOURCE)
+        await fixture.write('content/note.jsx', NOTE)
+
+        const code = await mdx({ compat: 'mdx-bundler', minify }).compile({
+          ...input(SOURCE),
+          path
+        })
+
+        const bundled = JSON.stringify(expand(viaBundler(code).default({})))
+        const ran = JSON.stringify(expand((await viaRun(code)).default({})))
+        expect(bundled).toBe(ran)
+        // The imported component rendered, with the runtime it was handed.
+        expect(bundled).toContain('"className":"note"')
+        expect(bundled).toContain('hi')
+        // Exports survive the bundle under both conventions.
+        expect(viaBundler(code).answer).toBe(42)
+        expect((await viaRun(code)).answer).toBe(42)
+      }
+    )
+  }
+
+  fixtureTest('reports an import it cannot bundle on its line in the file', async ({ fixture }) => {
+    // esbuild sees the module MDX compiled, not the file, so this import on
+    // line 6, under a frontmatter, was reported as `post.mdx:2:19`.
+    const file = [
+      '---',
+      'title: Hi',
+      '---',
+      '',
+      "import { Note } from './note.jsx'",
+      "import { Gone } from './gone.jsx'",
+      '',
+      '<Note><Gone /></Note>',
+      ''
+    ].join('\n')
+    const path = await fixture.write('content/post.mdx', file)
+    await fixture.write('content/note.jsx', NOTE)
+    const body = file.slice(file.indexOf('import')).trim()
+
+    const error = (await mdx({ compat: 'mdx-bundler' })
+      .compile({ ...input(body), path })
+      .catch((caught: Error) => caught)) as Error
+    expect(error.message).toBe('Could not resolve "./gone.jsx" (line 6)')
+  })
+
+  fixtureTest('reports an error inside an imported file where it is', async ({ fixture }) => {
+    const path = await fixture.write('content/post.mdx', SOURCE)
+    await fixture.write('content/note.jsx', 'export const Note = () => <aside>\n')
+
+    const error = (await mdx({ compat: 'mdx-bundler' })
+      .compile({ ...input(SOURCE), path })
+      .catch((caught: Error) => caught)) as Error
+    expect(error.message).toMatch(/^note\.jsx:2:0: Unexpected end of file/)
   })
 })
 
@@ -193,6 +409,15 @@ describe('minify', () => {
     }
 
     expect(JSON.stringify(viaBundler.default({}))).toBe(await render(code))
+  })
+
+  it('minifies a document that imports, which makes the body async', async () => {
+    // `await import()` at the top level is only legal in a module, and a
+    // module may not `return` — so esbuild refused every such document.
+    const source = "import { sep } from 'node:path'\n\n# Separator {sep}"
+    const code = await mdx({ minify: true }).compile(input(source))
+    expect(await render(code)).toBe(await render(await mdx().compile(input(source))))
+    expect(await render(code)).toContain(JSON.stringify(sep))
   })
 
   it('is off unless asked for', async () => {

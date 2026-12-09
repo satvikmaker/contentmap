@@ -10,9 +10,10 @@ export interface ShikiOptions {
   /**
    * A single theme, or a light/dark pair.
    *
-   * A pair emits CSS variables rather than inline colours, so the page can
-   * switch without re-highlighting — which a build-time highlighter otherwise
-   * cannot do, having already committed to one palette.
+   * A pair colours every token for both: the light colour inline and the
+   * dark one as a `--shiki-dark` CSS variable, so the page can switch without
+   * re-highlighting — which a build-time highlighter otherwise cannot do,
+   * having already committed to one palette.
    */
   theme?: BundledTheme | { light: BundledTheme; dark: BundledTheme }
   /**
@@ -20,14 +21,16 @@ export interface ShikiOptions {
    *
    * Every language is a grammar that has to be parsed and held in memory, so
    * this is a list rather than "all of them". A fence whose language is not
-   * loaded is rendered as plain text rather than failing the build.
+   * loaded is rendered as plain text rather than failing the build, whatever
+   * `defaultLanguage` is.
    */
   langs?: readonly BundledLanguage[]
   /** Shiki transformers, e.g. from `@shikijs/transformers`. */
   transformers?: readonly ShikiTransformer[]
   /**
    * Language for a fence that declares none. Default `'text'`, which is
-   * highlighted as plain text rather than guessed at.
+   * highlighted as plain text rather than guessed at. Not used for a fence
+   * that names a language that is not loaded: that one is plain text.
    */
   defaultLanguage?: BundledLanguage | 'text'
 }
@@ -107,7 +110,10 @@ export async function shiki(options: ShikiOptions = {}): Promise<MarkedExtension
         const separator = info.search(/[\s{]/)
         const requested = separator === -1 ? info : info.slice(0, separator)
         const raw = separator === -1 ? '' : info.slice(separator).trim()
-        const language = loaded.has(requested) ? requested : fallback
+        // defaultLanguage is for a fence that names none. One that names a
+        // grammar that is not loaded is plain text, as documented: colouring
+        // ```mermaid as the default language would be a guess, and a wrong one.
+        const language = requested === '' ? fallback : loaded.has(requested) ? requested : 'text'
 
         return highlighter.codeToHtml(text, {
           lang: language,

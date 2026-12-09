@@ -67,6 +67,38 @@ describe('mdx through a real build', () => {
     expect(diagnostic?.message).toContain('closing tag')
   })
 
+  fixtureTest('reports the position in the file, not in the body', async ({ fixture }) => {
+    // Core strips the frontmatter and trims the body before the compiler sees
+    // it, so `<Unclosed>` on line 5 of the file was reported at 1:1.
+    await fixture.write('contentmap.config.ts', CONFIG)
+    await fixture.write('content/broken.mdx', '---\ntitle: Broken\n---\n\n<Unclosed>\n')
+
+    const result = await createBuilder({ root: fixture.dir }).build()
+
+    const diagnostic = result.diagnostics.find(d => d.code === 'CM_TRANSFORM')
+    expect(diagnostic?.message).toMatch(/\(5:1-5:11\)/)
+  })
+
+  fixtureTest('fails a relative import with what to do instead', async ({ fixture }) => {
+    // Compiled, it would import from the build machine's content directory
+    // when the page renders, wherever that is.
+    await fixture.write('contentmap.config.ts', CONFIG)
+    await fixture.write('content/note.js', 'export const Note = () => null\n')
+    await fixture.write(
+      'content/post.mdx',
+      "---\ntitle: Hi\n---\n\nimport { Note } from './note.js'\n\n<Note />\n"
+    )
+
+    const result = await createBuilder({ root: fixture.dir }).build()
+
+    expect(result.errors).toBe(1)
+    const diagnostic = result.diagnostics.find(d => d.code === 'CM_TRANSFORM')
+    expect(diagnostic?.file).toBe('post.mdx')
+    expect(diagnostic?.message).toContain('./note.js')
+    expect(diagnostic?.message).toContain('line 5')
+    expect(diagnostic?.hint).toContain("compat: 'mdx-bundler'")
+  })
+
   fixtureTest('says what to install when no compiler is configured', async ({ fixture }) => {
     // ctx.mdx() without `mdx:` in the config is the mistake everyone makes
     // once. It has to name the package and the option.
