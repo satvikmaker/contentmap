@@ -137,6 +137,20 @@ describe('shiki highlighting', () => {
     expect(seen).toBeUndefined()
   })
 
+  it('uses defaultLanguage for a fence with no language, and only for that', async () => {
+    // The README says an unloaded language renders as plain text, and that
+    // defaultLanguage is for a fence that declares none. An unloaded
+    // language was given defaultLanguage too, so with `defaultLanguage:
+    // 'typescript'` a ```mermaid block was coloured as TypeScript.
+    const options = { defaultLanguage: 'typescript' } as const
+    const bare = await render('```\nconst answer = 42\n```', options)
+    const unknown = await render('```mermaid\nconst answer = 42\n```', options)
+
+    expect(bare).toMatch(/<span style="color:#[0-9A-Fa-f]{6}">const/)
+    expect(unknown).toContain('const answer = 42')
+    expect(unknown).not.toMatch(/<span style="color:#[0-9A-Fa-f]{6}">const/)
+  })
+
   it('honours a language alias', async () => {
     // `js` and `javascript` are the same grammar, and people write both.
     const html = await render('```js\nconst a = 1\n```')
