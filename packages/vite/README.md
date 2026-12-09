@@ -32,6 +32,8 @@ import { posts } from 'contentmap/generated'
 
 Every [`BuilderOptions`](https://github.com/satvikmaker/contentmap#configuration) field is accepted — `config`, `outDir`, `concurrency`, `onValidationError` and the rest.
 
+`contentmap.config.ts` is looked up in Vite's `root`, and only there. If your Vite config sets `root: 'src'` and the contentmap config sits beside `vite.config.ts`, point the plugin at it: `contentmap({ root: '.' })`, resolved from the directory Vite is started in, or `contentmap({ config: '/absolute/path/contentmap.config.ts' })`.
+
 ## Note
 
 This plugin is a convenience, not a requirement. It runs the same builder as the `contentmap` CLI and produces byte-identical output — a CI job diffs the two to keep that true. If you would rather run `contentmap build` yourself, nothing is lost.

@@ -1,7 +1,10 @@
+import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   BuildFailedError,
+  ConfigError,
   createBuilder,
+  findConfig,
   formatDiagnostics,
   type Builder,
   type BuilderEvent,
@@ -129,6 +132,7 @@ export function contentmap(options: ContentmapPluginOptions = {}): VitePluginLik
       const root =
         builderOptions.root ?? (userConfig as { root?: string } | undefined)?.root ?? process.cwd()
       const probe = createBuilder({ ...builderOptions, root })
+      await requireConfig(root, builderOptions)
       const resolved = await probe.resolve()
       generatedDir = resolved.output.dir
       sessionKey = resolved.configPath
@@ -163,7 +167,9 @@ export function contentmap(options: ContentmapPluginOptions = {}): VitePluginLik
     async configResolved(config: ResolvedViteConfig) {
       enabled = isEnabled ? isEnabled(config) : true
       if (!builder || !sessionKey) {
-        builder = createBuilder({ ...builderOptions, root: builderOptions.root ?? config.root })
+        const root = builderOptions.root ?? config.root
+        builder = createBuilder({ ...builderOptions, root })
+        await requireConfig(root, builderOptions)
         const resolved = await builder.resolve()
         generatedDir ??= resolved.output.dir
         sessionKey = resolved.configPath
@@ -259,6 +265,42 @@ export function contentmap(options: ContentmapPluginOptions = {}): VitePluginLik
     }
   }
   return plugin
+}
+
+/**
+ * Fail with something a Vite user can act on when there is no config to find.
+ *
+ * contentmap looks for its config in the root it is given, and only there: it
+ * never walks up, so a monorepo parent's config is never picked up by
+ * accident. Here that root is Vite's, so `root: 'src'` looks in src/, and the
+ * error said to pass `--config`, a flag of a CLI the user is not running.
+ *
+ * The directory Vite was started from is checked, but only to say so: using a
+ * config found there could be an unrelated one, such as a monorepo root's
+ * when `vite --config apps/web/vite.config.ts` runs from the repository root.
+ */
+async function requireConfig(root: string, options: BuilderOptions): Promise<void> {
+  if (options.config !== undefined) return
+  const where = resolve(root)
+  try {
+    await findConfig(where)
+    return
+  } catch (error) {
+    if (!(error instanceof ConfigError)) throw error
+  }
+  const started = process.cwd()
+  const there =
+    started !== where &&
+    (await findConfig(started).then(
+      () => true,
+      () => false
+    ))
+  const owner = options.root === undefined ? "Vite's `root`" : 'the `root` option'
+  const hint = there
+    ? `There is one in ${started}, where Vite was started: pass \`contentmap({ root: '.' })\` to use it.`
+    : "Create one there, or tell the plugin where yours is: `contentmap({ root: 'path/to/project' })`, " +
+      "relative to where Vite was started, or `contentmap({ config: '/absolute/path/contentmap.config.ts' })`."
+  throw new ConfigError(`No contentmap config found in ${where}, which is ${owner}. ${hint}`, hint)
 }
 
 /**
