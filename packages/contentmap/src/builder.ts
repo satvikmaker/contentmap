@@ -131,6 +131,11 @@ export class Builder {
   /** Per-document reference and watch records, harvested after each transform. */
   #refsFor = new Map<string, { collection: string; id: string; digest: string }[]>()
   #watchFor = new Map<string, string[]>()
+  /**
+   * Diagnostics each source produced when it was last processed, per
+   * collection and keyed by file, so a reused source reports them again.
+   */
+  #sourceDiagnostics = new Map<string, Map<string, Diagnostic[]>>()
   /** Per-build memo of every validated document in a collection, for siblings(). */
   #validated = new Map<string, Promise<AnyDocument[]>>()
   #remote!: RemoteStore
@@ -487,6 +492,7 @@ export class Builder {
   #resetCaches(): void {
     this.#cache.clear()
     this.#previous.clear()
+    this.#sourceDiagnostics.clear()
     this.#emitStats = undefined
     this.#transformCache = undefined
     this.#remote = undefined as unknown as RemoteStore
@@ -591,6 +597,12 @@ export class Builder {
     )
 
     const fresh = parsedGroups.flat()
+    this.#replayDiagnostics(
+      collection.name,
+      diagnostics,
+      collected.files.map(f => f.relativePath),
+      collected.unchanged
+    )
 
     // Only files we did NOT re-read may reuse a cached entry. Keying on every
     // path we saw would resurrect stale data whenever an edited file stopped
@@ -758,6 +770,39 @@ export class Builder {
   }
 
   /**
+   * Report again what a reused source reported when it was processed.
+   *
+   * A reused source skips parse, validation and transform, so its
+   * diagnostics were never produced again: the second build of a dev session
+   * dropped every warning, and a data file whose other records survived kept
+   * a failed record out of the output while the build passed. Captured before
+   * duplicate-id and singleton checks, which are recomputed every build.
+   */
+  #replayDiagnostics(
+    collection: string,
+    diagnostics: DiagnosticBag,
+    processed: readonly string[],
+    reused: readonly string[]
+  ): void {
+    const before = this.#sourceDiagnostics.get(collection)
+    const next = new Map<string, Diagnostic[]>()
+    for (const file of reused) {
+      const kept = before?.get(file)
+      if (!kept) continue
+      for (const d of kept) diagnostics.add(d)
+      next.set(file, kept)
+    }
+    const fresh = new Set(processed)
+    for (const d of diagnostics.items) {
+      if (d.collection !== collection || d.file === undefined || !fresh.has(d.file)) continue
+      const list = next.get(d.file)
+      if (list) list.push(d)
+      else next.set(d.file, [d])
+    }
+    this.#sourceDiagnostics.set(collection, next)
+  }
+
+  /**
    * Remove documents whose referenced assets changed from the reuse set, so
    * they get re-read and re-processed like any other stale file.
    */
@@ -895,6 +940,8 @@ export class Builder {
     const entries: StoreEntry[] = []
     let cacheHits = 0
     const seen = new Map<string, number>()
+    const processed: string[] = []
+    const reusedSources: string[] = []
 
     // Validating and transforming records is CPU-bound, exactly like the file
     // path. How many requests a loader makes is the loader's own business.
@@ -927,6 +974,7 @@ export class Builder {
         !(await this.#dependenciesChanged(prior, collection, config, diagnostics, stack))
       ) {
         cacheHits += 1
+        reusedSources.push(prior.meta.filePath)
         await this.#transformCache?.retain(collection.name, record.id)
         // Reused documents never re-register their assets, so readopt them or
         // the copier removes files the emitted output still points at.
@@ -934,8 +982,10 @@ export class Builder {
         return prior
       }
 
+      processed.push(metaForRecord(record, collection).filePath)
       return await this.#processRecord(record, collection, config, diagnostics, stack)
     })
+    this.#replayDiagnostics(collection.name, diagnostics, processed, reusedSources)
 
     for (const entry of results) if (entry) entries.push(entry)
     entries.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
