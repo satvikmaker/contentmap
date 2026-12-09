@@ -407,6 +407,42 @@ export default defineConfig({ collections: { posts }, output: { clean: true } })
   })
 })
 
+describe('field suggestions', () => {
+  const SCHEMA = `
+const posts = defineCollection({
+  name: 'posts', directory: 'content', include: '**/*.md',
+  schema: z.object({ title: z.string(), category: z.string().optional() })
+})
+export default defineConfig({ collections: { posts } })`
+
+  fixtureTest('point an unknown key at an optional field it misspells', async ({ fixture }) => {
+    // Suggestions came from the validated output, which holds only the fields
+    // the file had. An optional field the file misspelt was absent from it,
+    // so `catgeory` got no suggestion at all.
+    await fixture.write('contentmap.config.ts', config(SCHEMA))
+    await fixture.write('content/a.md', '---\ntitle: A\ncatgeory: x\n---\nbody')
+
+    const result = await createBuilder({ root: fixture.dir }).build()
+
+    const d = result.diagnostics.find(x => x.code === 'CM_UNKNOWN_FIELD')
+    expect(d?.field).toBe('catgeory')
+    expect(d?.hint).toBe('Did you mean "category"?')
+  })
+
+  fixtureTest('name the schema field, not the typo, for a missing one', async ({ fixture }) => {
+    // A required `title` missing beside a `tilte` in the file asked "Did you
+    // mean "tilte"?", recommending the typo over the field the schema wants.
+    await fixture.write('contentmap.config.ts', config(SCHEMA))
+    await fixture.write('content/a.md', '---\ntilte: A\n---\nbody')
+
+    const result = await createBuilder({ root: fixture.dir }).build()
+
+    const d = result.diagnostics.find(x => x.code === 'CM_VALIDATION')
+    expect(d?.field).toBe('title')
+    expect(d?.hint).toBe('The file has "tilte". Did you mean "title"?')
+  })
+})
+
 describe('diagnostics survive an incremental build', () => {
   fixtureTest('a reused document still reports its warning', async ({ fixture }) => {
     // Reused documents skipped parse and validation, so their diagnostics were

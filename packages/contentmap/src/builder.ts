@@ -10,7 +10,7 @@ import { collectionNameOf, resolveConfig } from './config/resolve.ts'
 import { runAfterBuild } from './hooks.ts'
 import { collectFiles, metaFor, type PreviousState, type SourceFile } from './collect/read.ts'
 import { resolveParser } from './parsers/index.ts'
-import { validate } from './validate/standard.ts'
+import { declaredFields, validate } from './validate/standard.ts'
 import { createTransformContext, isSkipSignal } from './render/index.ts'
 import {
   AssetNameCollisionError,
@@ -34,6 +34,7 @@ import { mapLimit } from './utils/limit.ts'
 import { cacheKey, digest as digestOf, stableStringify } from './utils/digest.ts'
 import { TransformCache } from './cache/index.ts'
 import { RemoteStore } from './loaders/meta.ts'
+import type { StandardSchemaV1 } from '@standard-schema/spec'
 import type { LoadedRecord, LoaderContext } from './loaders/types.ts'
 import { redactSecrets } from './security/secrets.ts'
 import { isWithin, suggest, toPosix } from './utils/paths.ts'
@@ -1102,6 +1103,7 @@ export class Builder {
       reportUnknownFields(raw, result.value, injectedBody, {
         file: source,
         source: '',
+        schema: collection.schema,
         collection: collection.name,
         documentId: record.id,
         policy: config.onUnknownField,
@@ -1607,6 +1609,7 @@ export class Builder {
         reportUnknownFields(raw, result.value, injectedBody, {
           file: file.relativePath,
           source: file.content,
+          schema: collection.schema,
           collection: collection.name,
           documentId: id,
           policy: config.onUnknownField,
@@ -1693,6 +1696,8 @@ export class Builder {
 interface UnknownFieldContext {
   file: string
   source: string
+  /** For suggestions: the fields it declares, optional ones included. */
+  schema: StandardSchemaV1
   collection: string
   documentId: string
   policy: Severity
@@ -1717,10 +1722,14 @@ function reportUnknownFields(
   // A passthrough or non-object result carries no reliable signal.
   if (validated === null || typeof validated !== 'object') return
 
-  const declared = Object.keys(validated)
+  // The output holds only the fields the file had, so an optional field the
+  // file misspelt is missing from it; the schema's own list has it. Built on
+  // the first unknown key only: most documents have none.
+  let declared: string[] | undefined
   for (const key of Object.keys(raw)) {
     if (key === injectedBody) continue
     if (key in validated) continue
+    declared ??= [...new Set([...declaredFields(ctx.schema), ...Object.keys(validated)])]
     const at = findKeyPosition(ctx.source, key)
     ctx.diagnostics.add({
       code: 'CM_UNKNOWN_FIELD',
@@ -1882,12 +1891,17 @@ function describeValue(value: unknown): string {
   return typeof value
 }
 
+/**
+ * For a field the schema wants and the file lacks, the file's key that looks
+ * like a typo of it. The schema's name is the one to keep: suggesting the
+ * file's key, as this did, recommended the typo.
+ */
 function hintFor(field: string | undefined, known: readonly string[]): { hint?: string } {
   if (!field) return {}
   const root = field.split(/[.[]/)[0]
   if (!root || known.includes(root)) return {}
-  const guess = suggest(root, known)
-  return guess ? { hint: `Did you mean "${guess}"?` } : {}
+  const typo = suggest(root, known)
+  return typo ? { hint: `The file has "${typo}". Did you mean "${root}"?` } : {}
 }
 
 export function createBuilder(options: BuilderOptions = {}): Builder {
