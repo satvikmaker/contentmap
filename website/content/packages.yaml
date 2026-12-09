@@ -3,7 +3,7 @@
 - name: contentmap
   slug: contentmap
   group: Core
-  summary: The builder, the CLI and the 684-byte runtime. Parsers, validation, transforms, caching, watch mode, remote sources.
+  summary: The builder, the CLI and the 795-byte runtime. Parsers, validation, transforms, caching, watch mode, remote sources.
   install: npm i contentmap zod
 
 - name: '@contentmap/vite'

@@ -47,7 +47,7 @@ import Install from '~/components/Install.astro'
 
 Contentlayer's Next integration ran inside webpack. Turbopack runs no webpack plugins, and from Next 16 Turbopack is the default and a `webpack()` function in `next.config` fails there, so a plugin-based integration has nothing to hook into. `withContentmap` does its work while `next.config` is evaluated instead. No bundler is involved, so whichever one Next uses, and whatever replaces them, sees the same files already on disk.
 
-`withContentmap` returns your config with a non-enumerable `then` method. Next awaits the config, which waits for the first content build to finish. Anything that spreads or enumerates the config sees a plain object.
+`withContentmap` returns your config with a `then` method. Next awaits the config, which waits for the first content build to finish, and what it receives is your config without the `then`. `JSON.stringify` still sees only your config.
 
 ## Import content
 
@@ -137,7 +137,7 @@ The check deliberately does not look for `dev` in the command line. Next 16 runs
 
 ## With other config plugins
 
-Put `withContentmap` last, so it wraps everything else. A wrapper that spreads the config it receives (`{ ...config }`) drops the non-enumerable `then`, and Next would no longer wait for the first build.
+`withContentmap` can sit anywhere among the other plugins. Plugins such as `@next/mdx` and `@next/bundle-analyzer` copy the config they receive, and the copy keeps the `then`, which resolves to the copy with what those plugins added. Before 1.3.0 the `then` was non-enumerable, a copy dropped it, and with `withMDX(withContentmap(config))` Next neither waited for the content nor failed on a content error.
 
 ```js title="next.config.js"
 const { withContentmap } = require('@contentmap/next')

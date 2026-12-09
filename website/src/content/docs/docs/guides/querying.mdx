@@ -249,7 +249,7 @@ The cost of a query is decided by what you import, not by which methods you call
 
 - **Importing a collection** brings its index: one row per document, every non-heavy field, plus a small loader function per document. `select`, `where` and `limit` run on that data after it has arrived; they do not shrink it. A 5,000-document index of titles, dates and flags measured 1,340.3 KB in the page's chunk on 2026-12-09, against 7,482.7 KB for the whole corpus. [Why contentmap](/contentmap/docs/start/why/#the-bundle-stays-small) has the full measurement.
 - **Each document module** is reached only through a dynamic `import()`, so bundlers split every document into a chunk of its own. A page that calls `load(id)` fetches that one chunk, and only when the call runs.
-- **The runtime** that executes the queries measured 684 bytes minified and gzipped on 2026-12-09.
+- **The runtime** that executes the queries measured 795 bytes minified and gzipped for 1.3.0 on 2026-12-09.
 
 What you can do about the index:
 

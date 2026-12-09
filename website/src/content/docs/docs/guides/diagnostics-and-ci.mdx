@@ -75,10 +75,11 @@ The report goes to stderr; the final `✔ built …` line goes to stdout. `--sil
 | `CM_SINGLETON`        | Singleton            | error                       | A `single: true` collection matched zero or several documents                |
 | `CM_TRANSFORM`        | Transform            | error                       | A transform threw, including a missing reference or renderer, or returned something other than an object |
 | `CM_SKIPPED`          | Skipped              | info                        | A transform called `ctx.skip()`                                              |
-| `CM_LOADER`           | `CM_LOADER`          | error                       | A loader failed: a fetch, a `--frozen` build without a snapshot, a thrown error |
+| `CM_LOADER`           | Loader               | error                       | A loader failed: a fetch, a `--frozen` build without a snapshot, a thrown error |
+| `CM_SECRET_PATTERN`   | Looks like a credential | warning (see `onSecretPattern`) | A remote record holds a string shaped like a token. See [credentials](/contentmap/docs/guides/remote-content/#credentials) |
 | `CM_SERIALIZE`        | Not serializable     | error                       | A document holds a value that cannot be written as JavaScript                |
-| `CM_MODULE_COLLISION` | `CM_MODULE_COLLISION` | error                      | Two documents would be written to the same module file                       |
-| `CM_AFTER_BUILD`      | `CM_AFTER_BUILD`     | error                       | An [`afterBuild` hook](/contentmap/docs/guides/after-build/) threw           |
+| `CM_MODULE_COLLISION` | Module name collision | error                      | Two documents would be written to the same module file                       |
+| `CM_AFTER_BUILD`      | afterBuild hook      | error                       | An [`afterBuild` hook](/contentmap/docs/guides/after-build/) threw           |
 
 A `CM_READ` error is deliberately never a skip. A build that runs out of file descriptors and quietly emits whatever it managed to read reports success with data missing; here it fails, naming the files.
 

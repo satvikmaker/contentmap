@@ -120,7 +120,7 @@ const config = { reactStrictMode: true }
 export default withContentmap(config)
 ```
 
-If you combine it with other config plugins, put `withContentmap` last ([why](/contentmap/docs/frameworks/next/#with-other-config-plugins)).
+It composes with other config plugins, such as `@next/mdx`, in any order ([how](/contentmap/docs/frameworks/next/#with-other-config-plugins)).
 
 The pages and the meta files share a directory, so they are two collections over the same folder, split by `include`:
 

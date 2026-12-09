@@ -82,7 +82,7 @@ npx contentmap build
 
 ## Why contentmap
 
-- **The bundle stays small.** One module per document plus a lazy index, so a page that lists titles never ships bodies. The client runtime is **684 bytes** gzipped, with no dependencies, no `eval` and no `Proxy`; it runs under a strict CSP and on React Native.
+- **The bundle stays small.** One module per document plus a lazy index, so a page that lists titles never ships bodies. The client runtime is **795 bytes** gzipped, with no dependencies, no `eval` and no `Proxy`; it runs under a strict CSP and on React Native.
 - **The build fails when it should.** A document that violates its schema fails the build by default, and an unreadable corpus can never produce a "successful" truncated build — a regression gate runs on every commit. Every integration fails exactly where `contentmap build` does.
 - **The install stays small.** 8.6 MB and 10 packages including zod; the core and its dependencies are 2.7 MB.
 - **It doesn't depend on your bundler.** `contentmap build` is the product. The five framework integrations run the same builder, and CI diffs their output against the CLI's, so a toolchain change can't strand your content the way webpack-only plugins did.

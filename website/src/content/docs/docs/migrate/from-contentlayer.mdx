@@ -233,7 +233,7 @@ This was the one schema edit the tailwind-nextjs-starter-blog migration needed.
    const { withContentmap } = require('@contentmap/next')
    ```
 
-   If you compose plugins, put `withContentmap` last. See [Next.js](/contentmap/docs/frameworks/next/#with-other-config-plugins).
+   It composes with other config plugins in any order. See [Next.js](/contentmap/docs/frameworks/next/#with-other-config-plugins).
 
 3. Replace the path in `tsconfig.json`:
 

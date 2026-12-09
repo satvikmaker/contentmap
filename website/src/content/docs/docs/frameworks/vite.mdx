@@ -28,6 +28,8 @@ The package has a default export and a named one, `import { contentmap } from '@
 
 It reads `contentmap.config.ts` from Vite's `root` (or the current directory), exactly as `contentmap build` would. See [collections](/contentmap/docs/guides/collections/) for what goes in it.
 
+With Vite's `root` set to a subfolder, such as `root: 'src'`, the config is looked for there and only there. If it sits at the project top instead, pass `contentmap({ root: '.' })`, or point `config` at it. The plugin never falls back to the folder Vite was started from: in a monorepo that can be another project's, as with `vite --config apps/web/vite.config.ts` run from the repository root. The error says which folder it searched and which of these fixes applies.
+
 ## Import content
 
 ```ts title="src/main.ts"
