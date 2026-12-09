@@ -1,4 +1,3 @@
-import { relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   BuildFailedError,
@@ -195,6 +194,13 @@ export function contentmapLoader(options: AstroLoaderOptions = {}): ContentmapAs
       if (kind === 'config') session.reload = true
       schedule(session, context)
     }
+    // Content, and files transforms read, can live outside the directory
+    // Vite watches. The builder adds what it learns after each build through
+    // `session.add`; a watcher Astro has just replaced gets everything again.
+    // Tracked before listening: the watch handle is what classifies events.
+    session.add = paths => watcher.add?.(paths)
+    if (session.watched) session.add(session.watched.paths)
+    else await track(session)
     const events = ['add', 'change', 'unlink'] as const
     for (const event of events) watcher.on(event, onEvent)
     session.collections.set(name, {
@@ -206,12 +212,6 @@ export function contentmapLoader(options: AstroLoaderOptions = {}): ContentmapAs
         for (const event of events) watcher.off?.(event, onEvent)
       }
     })
-    // Content, and files transforms read, can live outside the directory
-    // Vite watches. The builder adds what it learns after each build through
-    // `session.add`; a watcher Astro has just replaced gets everything again.
-    session.add = paths => watcher.add?.(paths)
-    if (session.watched) session.add(session.watched.paths)
-    else await track(session)
   }
 
   /** One rebuild for a burst of events, taken into every collection's store. */
@@ -351,105 +351,18 @@ function forward(session: Session): void {
 }
 
 /**
- * Whether a changed path matters, and how.
+ * Whether a changed path matters, and how: core's watcher decides.
  *
- * The same rule as contentmap's own watcher (`isIgnored` in core's
- * watch/index.ts), so `astro dev` rebuilds on exactly what `contentmap dev`
- * does. Vite's watcher reports the whole project, and the output directory is
- * in it: rebuilding on our own writes would rebuild on every build, forever.
- * So is Astro's `.astro/`, which it rewrites after every sync: with a
- * collection directory of `.` that was a rebuild loop.
+ * Vite's watcher reports the whole project. Reacting to the output directory,
+ * Astro's own `.astro/`, or a file an `afterBuild` hook wrote would rebuild on
+ * every build, forever. The loader kept a copy of core's rule, which could not
+ * see the hook outputs, so a hook writing into a collection directory looped
+ * (31 to 81 builds in 5 seconds) where `contentmap dev` built once. The
+ * builder's watch handle applies the rule its own watcher does, hook outputs
+ * included, so `astro dev` rebuilds on exactly what `contentmap dev` does.
  */
 function classify(session: Session, path: string): 'config' | 'content' | undefined {
-  const { config } = session
-  const absolute = resolve(path)
-  // What the builder watches: the collection directories, the config and its
-  // imports, and every file a transform named with `addWatchFile()`.
-  const watched = new Set(session.watched?.paths ?? watchedByConfig(config))
-  if (ignored(config, absolute, watched)) return undefined
-  if (![...watched].some(entry => within(entry, absolute))) return undefined
-  return absolute === config.configPath || config.configDeps.includes(absolute) ? 'config' : 'content'
-}
-
-function watchedByConfig(config: ResolvedConfig): string[] {
-  const paths = [config.configPath, ...config.configDeps]
-  for (const collection of Object.values(config.collections)) {
-    if (collection.directory) paths.push(collection.directory)
-  }
-  return paths
-}
-
-/**
- * What contentmap's watcher skips: its own output, and beyond that exactly
- * what the scan skips.
- *
- * Below a collection directory, a hidden folder (or `node_modules`) is skipped
- * only where that collection's `include` does not name it, as a glob passes
- * over it: `.drafts/*.md` reads `.drafts`, `**\/*.md` reads no hidden folder.
- * A collection directory that is itself under a dot folder, such as
- * `.content/posts`, is read like any other. Below no collection, hidden
- * folders and dependencies inside the project are never content. A file the
- * build named itself is watched wherever it is.
- */
-function ignored(config: ResolvedConfig, absolute: string, watched: ReadonlySet<string>): boolean {
-  if (within(config.output.dir, absolute) || within(config.output.assets, absolute)) return true
-  if (watched.has(absolute)) return false
-
-  let below = false
-  for (const collection of Object.values(config.collections)) {
-    if (!collection.directory || !within(collection.directory, absolute)) continue
-    below = true
-    const allowed = namedBy(collection.include)
-    const rel = relative(collection.directory, absolute)
-    if (!rel.split(sep).some(segment => hidden(segment, allowed))) return false
-  }
-  if (below) return true
-
-  if (!within(config.root, absolute)) return false
-  return relative(config.root, absolute)
-    .split(sep)
-    .some(segment => hidden(segment, NONE))
-}
-
-/** The skipped segments an `include` names, as `.drafts` in `.drafts/*.md`. */
-interface Named {
-  /** A glob around a dot (`.*`, `{.a,b}`): any hidden segment may match. */
-  readonly anyHidden: boolean
-  readonly names: ReadonlySet<string>
-}
-
-const NONE: Named = { anyHidden: false, names: new Set() }
-
-/**
- * The skipped segments a collection's `include` asks for. A literal segment
- * is taken by name; glob syntax around a dot allows any hidden segment, which
- * can only watch more than the scan reads, never less.
- */
-function namedBy(include: string | readonly string[] | undefined): Named {
-  const names = new Set<string>()
-  let anyHidden = false
-  for (const pattern of include === undefined ? [] : [include].flat()) {
-    for (const segment of String(pattern).split('/')) {
-      const glob = /[*?[\]{}()!+@,|]/.test(segment)
-      if (segment.includes('node_modules')) names.add('node_modules')
-      if (!/(?:^|[{,(|])\./.test(segment)) continue
-      if (glob) anyHidden = true
-      else names.add(segment)
-    }
-  }
-  return { anyHidden, names }
-}
-
-/** A segment the scan skips unless the `include` names it. */
-function hidden(segment: string, allowed: Named): boolean {
-  if (segment === 'node_modules') return !allowed.names.has(segment)
-  if (!segment.startsWith('.') || segment === '.') return false
-  return !allowed.anyHidden && !allowed.names.has(segment)
-}
-
-function within(parent: string, child: string): boolean {
-  const rel = relative(parent, child)
-  return rel === '' || (!rel.startsWith('..') && !rel.startsWith(sep) && !rel.includes(':'))
+  return session.watched?.classify(path)
 }
 
 export default contentmapLoader

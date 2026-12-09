@@ -295,6 +295,39 @@ export default defineConfig({ collections: { posts } })
     }
   })
 
+  fixtureTest(
+    'classify() is the rule the watcher applies to its own events',
+    async ({ fixture }) => {
+      // A host that takes the events itself (the Astro loader) asks the handle,
+      // so it skips what only the builder knows about: a file an afterBuild
+      // hook wrote into a collection directory.
+      await fixture.write(
+        'contentmap.config.ts',
+        CONFIG.replace(
+          'defineConfig({ collections: { posts } })',
+          "defineConfig({ collections: { posts }, afterBuild: async ctx => { await ctx.writeFile('content/built.json', '{}') } })"
+        )
+      )
+      await fixture.write('content/a.md', '---\ntitle: A\n---\nx')
+      const builder = createBuilder({ root: fixture.dir })
+      await builder.build()
+      const inert = { on: () => inert, off: () => inert, unwatch: () => inert, add: () => inert }
+      const handle = await builder.watch({ watcher: inert as never })
+      try {
+        const at = (path: string) => handle.classify(join(fixture.dir, path))
+        expect(at('contentmap.config.ts')).toBe('config')
+        expect(at('content/a.md')).toBe('content')
+        expect(at('content/new.md')).toBe('content')
+        expect(at('content/built.json')).toBeUndefined()
+        expect(at('.contentmap/posts/a.js')).toBeUndefined()
+        expect(at('content/.obsidian/workspace.json')).toBeUndefined()
+        expect(at('README.md')).toBeUndefined()
+      } finally {
+        await builder.close()
+      }
+    }
+  )
+
   fixtureTest('keeps the last good output when the config breaks', async ({ fixture }) => {
     await fixture.write('contentmap.config.ts', CONFIG)
     await fixture.write('content/a.md', '---\ntitle: A\n---\nx')

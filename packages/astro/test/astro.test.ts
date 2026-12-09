@@ -209,6 +209,34 @@ describe('dev', () => {
     expect(await until(() => store.has('content/b'))).toBe(true)
   })
 
+  fixtureTest('ignores what an afterBuild hook wrote into a collection directory', async ({ fixture }) => {
+    // Only the builder knows which files its hooks wrote. The loader's copy
+    // of the watch rule did not, so a hook writing into a collection
+    // directory rebuilt from every build: 31 to 81 builds in 5 seconds under
+    // astro dev, where contentmap dev built once.
+    await fixture.write(
+      'contentmap.config.ts',
+      config().replace(
+        "onValidationError: 'skip' })",
+        "onValidationError: 'skip', afterBuild: async ctx => { await ctx.writeFile('content/built.json', String(Date.now())) } })"
+      )
+    )
+    await fixture.write('content/a.md', '---\ntitle: A\n---\nbody')
+    const watcher = new FakeWatcher()
+    const loader = contentmapLoader({ root: fixture.dir })
+    const { context, store } = contextFor('posts', { watcher })
+    await loader.load(context as never)
+    const builds = loader.buildCount
+
+    watcher.emit('change', join(fixture.dir, 'content/built.json'))
+    await new Promise(resolve => setTimeout(resolve, 400))
+    expect(loader.buildCount).toBe(builds)
+
+    // The collection directory still rebuilds on content.
+    watcher.emit('add', await fixture.write('content/b.md', '---\ntitle: B\n---\nbody'))
+    expect(await until(() => store.has('b'))).toBe(true)
+  })
+
   fixtureTest('rebuilds in hidden folders the scan reads, as contentmap dev does', async ({ fixture }) => {
     // The scan reads a collection directory that is itself under a dot
     // folder, and a hidden folder its `include` names. contentmap's watcher
