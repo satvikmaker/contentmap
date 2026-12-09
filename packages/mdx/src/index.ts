@@ -1,3 +1,4 @@
+import { basename, dirname } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { compile } from '@mdx-js/mdx'
 import type { MdxCompiler, RenderInput } from 'contentmap'
@@ -25,6 +26,11 @@ export interface MdxOptions {
    * first argument. With `'mdx-bundler'` the code accepts either, so a
    * migrated site keeps rendering without touching a page, and `run()` still
    * works.
+   *
+   * A document that imports is bundled with esbuild, as mdx-bundler bundled
+   * it: the imports resolve from the file's directory at build time, and
+   * React stays outside the bundle. That needs `esbuild` installed; a
+   * document without an import does not.
    */
   compat?: 'mdx-bundler'
   /**
@@ -70,25 +76,37 @@ export function mdx(options: MdxOptions = {}): MdxCompiler {
     name: 'mdx',
     async compile(input: RenderInput, callOptions?: unknown): Promise<string> {
       const merged = { ...options, ...(callOptions as MdxOptions | undefined) }
-      const file = await compile(
-        // The path is passed so plugins and error messages can name the real
-        // file rather than an anonymous buffer.
-        { value: input.body, path: input.path },
-        {
-          outputFormat: 'function-body',
-          // Required from MDX v3 whenever the output is a function body.
-          // node:url rather than hand-rolling it: a Windows drive letter has to
-          // stay `C:` and not become `C%3A`, or relative imports inside the MDX
-          // resolve against a base URL the platform does not recognise. This
-          // only ever runs in a build, so the builtin costs nothing.
-          baseUrl: pathToFileURL(input.path).href,
-          development: merged.development ?? false,
-          ...(merged.remarkPlugins ? { remarkPlugins: merged.remarkPlugins as never } : {}),
-          ...(merged.rehypePlugins ? { rehypePlugins: merged.rehypePlugins as never } : {}),
-          ...(merged.recmaPlugins ? { recmaPlugins: merged.recmaPlugins as never } : {})
-        }
-      )
+      const imports: string[] = []
+      const settings = (outputFormat: 'function-body' | 'program') => ({
+        outputFormat,
+        development: merged.development ?? false,
+        ...(merged.remarkPlugins ? { remarkPlugins: merged.remarkPlugins as never } : {}),
+        // Last, so it also sees an import a user's plugin added.
+        rehypePlugins: [...(merged.rehypePlugins ?? []), collectImports(imports)] as never,
+        ...(merged.recmaPlugins ? { recmaPlugins: merged.recmaPlugins as never } : {})
+      })
+      // The path is passed so plugins and error messages can name the real
+      // file rather than an anonymous buffer.
+      const source = { value: input.body, path: input.path }
+      const file = await compile(source, {
+        ...settings('function-body'),
+        // Required from MDX v3 whenever the output is a function body.
+        // node:url rather than hand-rolling it: a Windows drive letter has to
+        // stay `C:` and not become `C%3A`, or relative imports inside the MDX
+        // resolve against a base URL the platform does not recognise. This
+        // only ever runs in a build, so the builtin costs nothing.
+        baseUrl: pathToFileURL(input.path).href
+      })
       const body = String(file)
+      if (merged.compat === 'mdx-bundler' && imports.length > 0) {
+        // mdx-bundler bundled what an MDX file imports, and nothing else can
+        // make an import render under a synchronous `getMDXComponent`: the
+        // function body turns it into `await import()`. Compiled as a module
+        // instead, with no baseUrl so the specifiers stay as written for
+        // esbuild to resolve from the file's own directory.
+        const program = String(await compile(source, settings('program')))
+        return await bundled(program, input.path, merged.minify ?? false)
+      }
       const compatible = merged.compat === 'mdx-bundler' ? bundlerCompatible(body) : body
       // After the wrapper, so the wrapper is minified too and there is one
       // pass rather than two.
@@ -97,8 +115,41 @@ export function mdx(options: MdxOptions = {}): MdxCompiler {
   }
 }
 
-interface Minifier {
+/**
+ * Record the source of every `import` and `export … from` in the document.
+ *
+ * Read from the tree rather than the output, where an `await import(` could
+ * as easily be a code sample. ESM only ever sits at the top level of MDX.
+ */
+function collectImports(into: string[]) {
+  return () => (tree: { children?: readonly unknown[] }) => {
+    for (const child of tree.children ?? []) {
+      const node = child as { type?: string; data?: { estree?: { body?: readonly unknown[] } } }
+      if (node.type !== 'mdxjsEsm') continue
+      for (const statement of node.data?.estree?.body ?? []) {
+        const { type, source } = statement as { type: string; source?: { value?: unknown } | null }
+        if (
+          (type === 'ImportDeclaration' ||
+            type === 'ExportAllDeclaration' ||
+            type === 'ExportNamedDeclaration') &&
+          typeof source?.value === 'string'
+        ) {
+          into.push(source.value)
+        }
+      }
+    }
+  }
+}
+
+interface Esbuild {
   transform(code: string, options: { minify: boolean; loader: 'js' }): Promise<{ code: string }>
+  build(options: Record<string, unknown>): Promise<{ outputFiles: { text: string }[] }>
+}
+
+async function loadEsbuild(why: string): Promise<Esbuild> {
+  return (await import('esbuild').catch(() => {
+    throw new Error(why)
+  })) as unknown as Esbuild
 }
 
 /**
@@ -106,14 +157,104 @@ interface Minifier {
  *
  * `loader: 'js'` with no `format` is what keeps this valid: the output is a
  * function body, not a module, so it carries a top-level `return` and reads
- * `arguments[0]`. Told the code was ESM, esbuild rejects both.
+ * `arguments[0]`. Told the code was ESM, esbuild rejects both — and an
+ * `import` in the document makes it ESM, because `await` at the top level is
+ * only legal there. So the body is minified as the async function `run()`
+ * evaluates it as, and taken back out of it.
  */
 async function minified(code: string): Promise<string> {
-  const esbuild = (await import('esbuild').catch(() => {
-    throw new Error('minify requires the `esbuild` package. Install it, or leave the option off.')
-  })) as unknown as Minifier
-  const { code: out } = await esbuild.transform(code, { minify: true, loader: 'js' })
-  return out
+  const esbuild = await loadEsbuild(
+    'minify requires the `esbuild` package. Install it, or leave the option off.'
+  )
+  const { code: out } = await esbuild.transform(`async function ${HOLDER}(){\n${code}\n}`, {
+    minify: true,
+    loader: 'js'
+  })
+  const open = `async function ${HOLDER}(){`
+  const end = out.trimEnd()
+  if (!end.startsWith(open) || !end.endsWith('}')) {
+    throw new Error('@contentmap/mdx: esbuild minified the function body into an unexpected shape')
+  }
+  return end.slice(open.length, -1)
+}
+
+/** A name no document declares, so the minifier leaves it alone. */
+const HOLDER = '__contentmapMdxBody'
+
+/** What an MDX file's imports of React resolve to once bundled. */
+const GLOBALS: Record<string, string> = {
+  react: '_cm_react',
+  'react-dom': '_cm_react_dom',
+  'react/jsx-runtime': '_cm_runtime',
+  'react/jsx-dev-runtime': '_cm_runtime'
+}
+
+/**
+ * Bundle an MDX module and everything it imports into a function body.
+ *
+ * What mdx-bundler did: esbuild resolves the imports from the file's own
+ * directory, at build time, and React stays outside the bundle so the page's
+ * copy is the one used. Unlike mdx-bundler's output, this also runs under
+ * `run()`: the runtime comes from `_jsx_runtime` when `getMDXComponent` names
+ * it, and from the first argument otherwise, as with the plain wrapper.
+ * `React` and `ReactDOM` are the ones `getMDXComponent` passes in; under
+ * `run()`, a component that imports React itself needs `React` passed in the
+ * same options as the runtime.
+ */
+async function bundled(program: string, path: string, minify: boolean): Promise<string> {
+  const esbuild = await loadEsbuild(
+    "compat: 'mdx-bundler' bundles what an MDX file imports, as mdx-bundler did, and that " +
+      'requires the `esbuild` package. Install it.'
+  )
+  const directory = dirname(path)
+  const { outputFiles } = await esbuild.build({
+    stdin: { contents: program, resolveDir: directory, sourcefile: basename(path), loader: 'js' },
+    // Paths in the bundle's comments are relative to this, so none of them
+    // names a directory on the machine that built it.
+    absWorkingDir: directory,
+    bundle: true,
+    write: false,
+    format: 'iife',
+    globalName: '_mdxModule',
+    // Components written as `.js` with JSX in them are the norm in the
+    // projects this mode exists for, and JSX is a superset of JS.
+    loader: { '.js': 'jsx' },
+    jsx: 'automatic',
+    define: { 'process.env.NODE_ENV': JSON.stringify(process.env.NODE_ENV ?? 'production') },
+    minify,
+    logLevel: 'silent',
+    plugins: [
+      {
+        name: 'contentmap-mdx-globals',
+        setup(build: {
+          onResolve(
+            options: { filter: RegExp },
+            callback: (args: { path: string }) => { path: string; namespace: string }
+          ): void
+          onLoad(
+            options: { filter: RegExp; namespace: string },
+            callback: (args: { path: string }) => { contents: string; loader: 'js' }
+          ): void
+        }) {
+          build.onResolve({ filter: /^(react|react-dom|react\/jsx-(dev-)?runtime)$/ }, args => ({
+            path: args.path,
+            namespace: 'contentmap-global'
+          }))
+          build.onLoad({ filter: /.*/, namespace: 'contentmap-global' }, args => ({
+            contents: `module.exports = ${GLOBALS[args.path]}`,
+            loader: 'js'
+          }))
+        }
+      }
+    ]
+  })
+  return (
+    'var _cm_runtime = typeof _jsx_runtime === "undefined" ? arguments[0] : _jsx_runtime;\n' +
+    'var _cm_react = typeof React === "undefined" ? _cm_runtime.React : React;\n' +
+    'var _cm_react_dom = typeof ReactDOM === "undefined" ? _cm_runtime.ReactDOM : ReactDOM;\n' +
+    outputFiles[0]!.text +
+    '\nreturn _mdxModule;\n'
+  )
 }
 
 /**
