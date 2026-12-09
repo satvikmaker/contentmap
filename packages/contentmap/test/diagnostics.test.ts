@@ -120,6 +120,15 @@ describe('DiagnosticBag', () => {
     expect(bag.size).toBe(1)
   })
 
+  it('keeps the same problem in two collections', () => {
+    // One file read by two collections with different schemas is two
+    // problems: fixing it for one collection does not fix it for the other.
+    const bag = new DiagnosticBag()
+    bag.add(d({ file: 'a.md', field: 'title', collection: 'posts' }))
+    bag.add(d({ file: 'a.md', field: 'title', collection: 'drafts' }))
+    expect(bag.size).toBe(2)
+  })
+
   it('keeps diagnostics that differ by field', () => {
     const bag = new DiagnosticBag()
     bag.add(d({ file: 'a.md', field: 'title' }))
@@ -134,6 +143,23 @@ describe('DiagnosticBag', () => {
     bag.add(d({ file: 'b.md', line: 2 }))
     const order = bag.sorted().map(x => `${x.severity}:${x.file}:${x.line ?? 0}`)
     expect(order).toEqual(['error:b.md:2', 'error:b.md:5', 'warning:a.md:0'])
+  })
+
+  it('titles every code it emits and places those without a file', () => {
+    // CM_LOADER, CM_AFTER_BUILD and CM_MODULE_COLLISION had no title, so the
+    // heading was the raw code, and a diagnostic with no file was listed
+    // under "(unknown)" even when it named its collection.
+    const bag = new DiagnosticBag()
+    bag.add(d({ code: 'CM_LOADER', message: 'fetch failed', collection: 'releases' }))
+    bag.add(d({ code: 'CM_AFTER_BUILD', message: 'afterBuild failed: boom' }))
+    bag.add(d({ code: 'CM_MODULE_COLLISION', file: 'a__b.md', collection: 'posts' }))
+    const out = renderDiagnostics(bag, { total: 3 }).replace(/\x1b\[[0-9;]*m/g, '')
+    expect(out).not.toMatch(/CM_[A-Z_]+/)
+    expect(out).not.toContain('(unknown)')
+    expect(out).toContain('Loader')
+    expect(out).toContain('afterBuild')
+    expect(out).toContain('Module name collision')
+    expect(out).toContain('collection "releases"')
   })
 
   it('counts the corpus, not the survivors', () => {
