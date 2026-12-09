@@ -58,17 +58,25 @@ export function http<T = unknown>(options: HttpLoaderOptions<T>): Loader {
   return defineLoader({
     name: 'http',
     async load(ctx: LoaderContext): Promise<LoadResult> {
-      const cached = ctx.snapshot()
+      const snapshot = ctx.snapshot()
 
       if (ctx.frozen) {
         // --frozen is the lockfile equivalent for content: never reach the
         // network, and fail rather than silently produce a different build.
-        if (cached) return { records: cached, fromCache: true }
+        if (snapshot) return { records: snapshot, fromCache: true }
         throw new RemoteFetchError(
           `Collection "${ctx.collection}" has no cached data and --frozen forbids fetching`,
           'Run once without --frozen to populate the cache, and commit it if you need reproducible builds.'
         )
       }
+
+      // The snapshot holds records AFTER `select`, `id`, `data` and `body`
+      // ran. Under a different config those mappers may have changed, so the
+      // records are stale even though the payload is not: no shortcut below
+      // may answer with them, and no conditional request may invite a 304
+      // that leaves nothing to re-map. A failed request still falls back to
+      // the snapshot, which beats no content at all.
+      const cached = ctx.meta.get('configDigest') === ctx.config.configDigest ? snapshot : undefined
 
       if (typeof revalidate === 'object' && cached && !ctx.forced) {
         const fetchedAt = Number(ctx.meta.get('fetchedAt') ?? 0)
@@ -82,6 +90,9 @@ export function http<T = unknown>(options: HttpLoaderOptions<T>): Loader {
       const doFetch = options.fetch ?? globalThis.fetch
       const url = typeof options.url === 'function' ? await options.url() : options.url
       const headers: Record<string, string> = { ...(await options.headers?.()) }
+      // The build knows these are secret, so a record or cache entry that
+      // repeats one is a leak, not a lookalike.
+      for (const value of credentialsOf(url, headers)) ctx.secret?.(value)
 
       if (revalidate === 'etag' && cached) {
         const etag = ctx.meta.get('etag')
@@ -94,7 +105,7 @@ export function http<T = unknown>(options: HttpLoaderOptions<T>): Loader {
       try {
         response = await doFetch(url, { headers, signal: ctx.signal })
       } catch (error) {
-        return handleFailure(ctx, cached, onError, (error as Error).message)
+        return handleFailure(ctx, snapshot, onError, (error as Error).message)
       }
 
       // 304 costs one round trip and no parsing at all.
@@ -105,7 +116,7 @@ export function http<T = unknown>(options: HttpLoaderOptions<T>): Loader {
       }
 
       if (!response.ok) {
-        return handleFailure(ctx, cached, onError, `${response.status} ${response.statusText}`)
+        return handleFailure(ctx, snapshot, onError, `${response.status} ${response.statusText}`)
       }
 
       const text = await response.text()
@@ -121,14 +132,14 @@ export function http<T = unknown>(options: HttpLoaderOptions<T>): Loader {
       try {
         payload = JSON.parse(text)
       } catch (error) {
-        return handleFailure(ctx, cached, onError, `invalid JSON: ${(error as Error).message}`)
+        return handleFailure(ctx, snapshot, onError, `invalid JSON: ${(error as Error).message}`)
       }
 
       const items = options.select ? options.select(payload) : (payload as readonly T[])
       if (!Array.isArray(items)) {
         return handleFailure(
           ctx,
-          cached,
+          snapshot,
           onError,
           'expected an array of records; use `select` to point at one'
         )
@@ -151,12 +162,47 @@ export function http<T = unknown>(options: HttpLoaderOptions<T>): Loader {
       if (etag) ctx.meta.set('etag', etag)
       if (lastModified) ctx.meta.set('lastModified', lastModified)
       ctx.meta.set('digest', digest)
+      ctx.meta.set('configDigest', ctx.config.configDigest)
       ctx.meta.set('fetchedAt', String(Date.now()))
       ctx.save(records)
 
       return { records, fromCache: false }
     }
   })
+}
+
+/** Header names that carry a credential. */
+const CREDENTIAL_HEADER = /auth|token|secret|key|cookie|session|password|passwd|signature|credential/i
+
+/**
+ * The credentials a request sends: credential-like headers (and the token
+ * after an `Authorization` scheme, and a Basic password), and the password
+ * and credential-like query parameters of the URL.
+ */
+function credentialsOf(url: string, headers: Record<string, string>): string[] {
+  const out: string[] = []
+  for (const [name, value] of Object.entries(headers)) {
+    if (typeof value !== 'string' || !CREDENTIAL_HEADER.test(name)) continue
+    out.push(value)
+    const [, scheme, credential] = /^(\S+)\s+(\S+)$/.exec(value.trim()) ?? []
+    if (credential === undefined) continue
+    out.push(credential)
+    if (scheme?.toLowerCase() === 'basic') {
+      const decoded = Buffer.from(credential, 'base64').toString('utf8')
+      const colon = decoded.indexOf(':')
+      if (colon !== -1) out.push(decoded.slice(colon + 1))
+    }
+  }
+  try {
+    const parsed = new URL(url)
+    if (parsed.password) out.push(decodeURIComponent(parsed.password))
+    for (const [name, value] of parsed.searchParams) {
+      if (CREDENTIAL_HEADER.test(name)) out.push(value)
+    }
+  } catch {
+    // Not an absolute URL: the fetch reports that itself.
+  }
+  return out
 }
 
 function handleFailure(
