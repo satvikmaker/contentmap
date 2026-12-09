@@ -930,10 +930,16 @@ function bodyNote(key: string, shape: Shape): Note {
       subject: shape.bodyField,
       message:
         'rebuilt the way contentlayer shaped it — `raw` and `code` — and compiled by @contentmap/mdx',
+      // `useMDXComponent` lives in next-contentlayer2, which the CLI's Remove
+      // line uninstalls, so "keeps working" held only until the user did
+      // what the same run told them to.
       hint:
-        "`code` runs under mdx-bundler's `getMDXComponent`, so `useMDXComponent(post.body.code)` " +
-        'keeps working, and so does `run()` from @mdx-js/mdx. Imports inside .mdx files are not ' +
-        'bundled; pass those components when rendering.'
+        '`useMDXComponent` comes from next-contentlayer2 (or next-contentlayer), which stops ' +
+        "working once you uninstall it. `compat: 'mdx-bundler'` keeps `code` in the shape " +
+        'mdx-bundler reads, so replace ' +
+        'it with `getMDXComponent` from `mdx-bundler/client`, or render with `run()` from ' +
+        '@mdx-js/mdx. Imports inside .mdx files are not bundled; pass those components when ' +
+        'rendering.'
     }
   }
   return {
