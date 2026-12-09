@@ -3,7 +3,9 @@
 Search index hooks for [contentmap](https://github.com/satvikmaker/contentmap) — Pagefind, Orama or MiniSearch, built from your collections after every successful build.
 
 ```sh
-npm i @contentmap/search minisearch   # or pagefind, or @orama/orama
+npm i @contentmap/search minisearch
+# or: npm i @contentmap/search pagefind
+# or: npm i @contentmap/search @orama/orama @orama/plugin-data-persistence
 ```
 
 ```ts
@@ -51,7 +53,7 @@ A warning rather than a refusal. A small corpus that genuinely wants its prose i
 | `orama`      | one JSON file, loaded whole         | the same, with typed fields and facets                |
 | `pagefind`   | a chunked bundle, fetched per query | thousands, where loading the index at all is the cost |
 
-Each engine is an **optional peer**: install the one you use and nothing else arrives.
+Each engine is an **optional peer**: install the one you use and nothing else arrives. Orama is two packages, `@orama/orama` and `@orama/plugin-data-persistence`, which writes and restores the file.
 
 ### `miniSearch`
 
