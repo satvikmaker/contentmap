@@ -144,6 +144,66 @@ try {
     }
     await rm(file, { force: true })
   }
+
+  // Collection options the init config above does not use, read back through
+  // the generated `.d.ts`. That is where these bugs were, and the type tests
+  // under packages/contentmap/test import `../src` and never see emission.
+  // Every line of the consumer is an assertion. A wrong type fails it, and a
+  // type that is too loose leaves an `@ts-expect-error` unused, which tsc
+  // also reports as an error. Each negative line sits beside a positive one on
+  // the same export, so it cannot pass just because the export is missing.
+  const options = join(root, 'options')
+  await mkdir(join(options, 'content/posts'), { recursive: true })
+  await writeFile(
+    join(options, 'tsconfig.json'),
+    JSON.stringify({ extends: '../tsconfig.json', include: [], files: ['consumer.ts'] })
+  )
+  await writeFile(
+    join(options, 'content/posts/first.md'),
+    '---\ntitle: First\ntag: news\n---\n\nBody.\n'
+  )
+  const schema = `z.object({ title: z.string(), tag: z.string(), content: z.string() })`
+  const files = `directory: 'content/posts', include: '**/*.md'`
+  await writeFile(
+    join(options, 'contentmap.config.ts'),
+    `import { defineCollection, defineConfig } from 'contentmap'\n` +
+      `import { z } from 'zod'\n\n` +
+      `const posts = defineCollection({ name: 'articles', ${files}, schema: ${schema} })\n\n` +
+      `export default defineConfig({ collections: { blog: posts } })\n`
+  )
+  await writeFile(
+    join(options, 'consumer.ts'),
+    `import { articles, type Article } from './.contentmap/index.js'\n\n` +
+      `type IsNever<T> = [T] extends [never] ? true : false\n\n` +
+      `// A name that differs from the config key: the types were all \`never\`.\n` +
+      `export const notNever: IsNever<Article> = false\n` +
+      `export const title: string = articles.all()[0]!.title\n`
+  )
+  const optionsBuilt = spawnSync(process.execPath, [cli, 'build'], {
+    cwd: options,
+    encoding: 'utf8'
+  })
+  const optionsTsc = spawnSync(
+    process.execPath,
+    [
+      join(repo, 'node_modules/typescript/bin/tsc'),
+      '--noEmit',
+      '-p',
+      join(options, 'tsconfig.json')
+    ],
+    { encoding: 'utf8' }
+  )
+  if (optionsBuilt.status !== 0) {
+    console.log('FAIL  the collection-options fixture did not build')
+    console.log(optionsBuilt.stdout, optionsBuilt.stderr)
+    process.exitCode = 1
+  } else if (optionsTsc.status === 0) {
+    console.log('PASS  generated types follow the config key')
+  } else {
+    console.log('FAIL  generated types do not match the collection options')
+    console.log(optionsTsc.stdout.trim())
+    process.exitCode = 1
+  }
 } finally {
   await rm(root, { recursive: true, force: true, maxRetries: 5 })
 }
