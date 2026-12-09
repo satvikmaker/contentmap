@@ -49,6 +49,12 @@ This is what every tool in this space does: contentlayer's `body.code`, velite's
 
 **contentmap's own runtime is unaffected** — it still contains no `eval`, no `Function` and no `Proxy`.
 
+## Imports and images
+
+An `import` from a package, `import { Chart } from 'my-charts'`, becomes an `import()` that runs when the page renders; `run()` needs the `baseUrl` shown above for it. An import of a file next to the document, `import { Note } from './note.js'`, fails the build: the compiled code would look for that file when the page renders, which is somewhere the content directory usually is not. Pass the component in with `<Content components={{ Note }} />`, import it from a package, or set `compat: 'mdx-bundler'`, which bundles imports at build time (see [Options](#options)).
+
+Images in an MDX body are not copied into the output yet: `![Cover](./cover.png)` keeps its relative URL, where the markdown renderers copy and rewrite it. Use a URL your site serves, or put the image in frontmatter and resolve it with `ctx.image()` or `ctx.asset()` in the transform.
+
 ## What it costs
 
 Measured from a packed tarball:
@@ -74,7 +80,18 @@ mdx({
 })
 ```
 
-`development: true` adds source positions, so a runtime error points at the `.mdx` file rather than at generated code.
+`development: true` adds source positions, so a runtime error points at the `.mdx` file rather than at generated code. It compiles to `jsxDEV`, which only the development runtime has, so render with that one while it is on:
+
+```tsx
+import * as runtime from 'react/jsx-runtime'
+import * as devRuntime from 'react/jsx-dev-runtime'
+
+const dev = process.env.NODE_ENV !== 'production'
+const { default: Content } = await run(post.code, {
+  ...(dev ? devRuntime : runtime),
+  baseUrl: import.meta.url
+})
+```
 
 `minify: true` runs the compiled output through esbuild. Nothing reads that JavaScript — it is written to disk and handed to a bundler — and unminified it is roughly 2.5× the size: migrating a 54-document site, one page came out 52,316 characters unminified against 20,693 from Velite, which has always minified. Turning it on brought the whole corpus from 7.69 MB to 3.30 MB with every rendered page identical.
 

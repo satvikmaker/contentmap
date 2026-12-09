@@ -1,5 +1,4 @@
 import { basename, dirname } from 'node:path'
-import { pathToFileURL } from 'node:url'
 import { compile } from '@mdx-js/mdx'
 import type { MdxCompiler, RenderInput } from 'contentmap'
 
@@ -76,7 +75,13 @@ export function mdx(options: MdxOptions = {}): MdxCompiler {
     name: 'mdx',
     async compile(input: RenderInput, callOptions?: unknown): Promise<string> {
       const merged = { ...options, ...(callOptions as MdxOptions | undefined) }
-      const imports: string[] = []
+      const imports: Import[] = []
+      // No `baseUrl`, ever. Given one, MDX bakes it into the output to resolve
+      // relative imports against, and that is a `file://` URL naming a
+      // directory on the machine that ran the build — shipped in every
+      // document that imports anything, and pointing nowhere once the page
+      // renders anywhere else. Without it, the output reads the base from
+      // `run()`'s options, and only a document that imports needs one.
       const settings = (outputFormat: 'function-body' | 'program') => ({
         outputFormat,
         development: merged.development ?? false,
@@ -88,25 +93,20 @@ export function mdx(options: MdxOptions = {}): MdxCompiler {
       // The path is passed so plugins and error messages can name the real
       // file rather than an anonymous buffer.
       const source = { value: input.body, path: input.path }
-      const file = await compile(source, {
-        ...settings('function-body'),
-        // Required from MDX v3 whenever the output is a function body.
-        // node:url rather than hand-rolling it: a Windows drive letter has to
-        // stay `C:` and not become `C%3A`, or relative imports inside the MDX
-        // resolve against a base URL the platform does not recognise. This
-        // only ever runs in a build, so the builtin costs nothing.
-        baseUrl: pathToFileURL(input.path).href
-      })
-      const body = String(file)
+      const body = String(await compile(source, settings('function-body')))
       if (merged.compat === 'mdx-bundler' && imports.length > 0) {
         // mdx-bundler bundled what an MDX file imports, and nothing else can
         // make an import render under a synchronous `getMDXComponent`: the
         // function body turns it into `await import()`. Compiled as a module
-        // instead, with no baseUrl so the specifiers stay as written for
-        // esbuild to resolve from the file's own directory.
+        // instead, with the specifiers as written for esbuild to resolve from
+        // the file's own directory.
         const program = String(await compile(source, settings('program')))
         return await bundled(program, input.path, merged.minify ?? false)
       }
+      // A package or a URL resolves the same wherever the page renders. A
+      // file next to the document only exists where it was built.
+      const relative = imports.find(({ source }) => /^\.{0,2}\//.test(source))
+      if (relative) throw new RelativeImportError(relative)
       const compatible = merged.compat === 'mdx-bundler' ? bundlerCompatible(body) : body
       // After the wrapper, so the wrapper is minified too and there is one
       // pass rather than two.
@@ -115,16 +115,25 @@ export function mdx(options: MdxOptions = {}): MdxCompiler {
   }
 }
 
+interface Import {
+  source: string
+  line: number | undefined
+}
+
 /**
  * Record the source of every `import` and `export … from` in the document.
  *
  * Read from the tree rather than the output, where an `await import(` could
  * as easily be a code sample. ESM only ever sits at the top level of MDX.
  */
-function collectImports(into: string[]) {
+function collectImports(into: Import[]) {
   return () => (tree: { children?: readonly unknown[] }) => {
     for (const child of tree.children ?? []) {
-      const node = child as { type?: string; data?: { estree?: { body?: readonly unknown[] } } }
+      const node = child as {
+        type?: string
+        position?: { start: { line: number } }
+        data?: { estree?: { body?: readonly unknown[] } }
+      }
       if (node.type !== 'mdxjsEsm') continue
       for (const statement of node.data?.estree?.body ?? []) {
         const { type, source } = statement as { type: string; source?: { value?: unknown } | null }
@@ -134,10 +143,22 @@ function collectImports(into: string[]) {
             type === 'ExportNamedDeclaration') &&
           typeof source?.value === 'string'
         ) {
-          into.push(source.value)
+          into.push({ source: source.value, line: node.position?.start.line })
         }
       }
     }
+  }
+}
+
+class RelativeImportError extends Error {
+  override readonly name = 'RelativeImportError'
+  readonly hint =
+    "Pass the component in when rendering, <Content components={{ Note }} />, import it from a package, or set compat: 'mdx-bundler', which bundles imports at build time (with esbuild)."
+  constructor({ source, line }: Import) {
+    super(
+      `Relative import "${source}"${line === undefined ? '' : ` (line ${line})`} is not supported: ` +
+        'compiled MDX imports at render time, where this file is not.'
+    )
   }
 }
 
