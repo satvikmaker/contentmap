@@ -14,7 +14,7 @@ npm i @contentmap/webpack
 
 ```js
 // webpack.config.js
-const ContentmapWebpackPlugin = require('@contentmap/webpack')
+const { ContentmapWebpackPlugin } = require('@contentmap/webpack')
 
 module.exports = {
   plugins: [new ContentmapWebpackPlugin()]
