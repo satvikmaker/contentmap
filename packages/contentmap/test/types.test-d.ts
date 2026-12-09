@@ -281,6 +281,16 @@ describe('`_meta` is typed as what is emitted', () => {
     expectTypeOf(inlined.all()).toExtend<Post[]>()
     expectTypeOf(inlined.all()[0]!._meta).not.toHaveProperty('digest')
   })
+
+  it('still fits the two-argument Query type a 1.2 project wrote for it', () => {
+    // 1.2 declared a bundle collection `Query<Post, keyof PostIndex>`, and a
+    // helper taking one was typed the same way. Its PostIndex is now Post. The
+    // wider `_meta` must not make the generated query unassignable to that.
+    const inlined = {} as Query<Post, keyof Post, keyof Post, Post['_meta']>
+    expectTypeOf(inlined).toExtend<Query<Post, keyof Post>>()
+    // The other way would promise `_meta` fields a `modules` row lacks.
+    expectTypeOf({} as Query<Post, keyof Post>).not.toExtend<typeof inlined>()
+  })
 })
 
 describe('projection and index keys are separate', () => {

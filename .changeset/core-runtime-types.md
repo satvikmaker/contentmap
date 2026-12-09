@@ -26,6 +26,6 @@ Generated types:
 
 One of those did hold a value: a `sort` comparator and `ctx.siblings()` still receive `_meta.digest`, typed `AnyDocument`. It is a build-internal hash of the source file, and the type no longer offers it there either.
 
-A `bundle` collection keeps everything its rows really carry. Only `digest` goes, which was never there. For one of those, a `PostIndex` built by hand, in a test or a story, now needs every field of the document.
+A `bundle` collection keeps everything its rows really carry. Only `digest` goes, which was never there. Two things change for one of those. A `PostIndex` built by hand, in a test or a story, now needs every field of the document. A helper whose parameter you typed `Query<Post, keyof PostIndex>` still accepts the collection, but that type describes a `modules` row, so reading `fileName`, `directory` or `extension` inside it stops compiling. Type the parameter `typeof posts` instead.
 
 If you annotated a row or a document with `DocumentMeta`, use the generated types instead: `PostIndex['_meta']` for a row, `Post['_meta']` for a document.

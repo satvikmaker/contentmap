@@ -24,6 +24,17 @@ export type ModuleLoader<T> = () => Promise<{ default: T }>
 type Row<T, K extends keyof T, M> = { [P in K]: P extends '_meta' ? M : T[P] }
 
 /**
+ * A `where` callback. Declared as a method so its parameter is bivariant.
+ *
+ * As a plain function type it made `Query` invariant in `M`: a `bundle`
+ * query, whose rows carry the document's whole `_meta`, was not assignable
+ * to `Query<Post, keyof PostIndex>`, the type a 1.2 project wrote for a
+ * helper taking any query. Rows with more `_meta` are still rows, and
+ * `all()` keeps the other direction an error.
+ */
+type Predicate<R> = { bivariant(row: R): boolean }['bivariant']
+
+/**
  * `K` is what a row will be projected to; `I` is what the index actually
  * holds, and never narrows.
  *
@@ -44,7 +55,7 @@ type Row<T, K extends keyof T, M> = { [P in K]: P extends '_meta' ? M : T[P] }
 export interface Query<T, K extends keyof T = keyof T, I extends keyof T = K, M = IndexMeta> {
   /** Narrow the projection. Chaining only ever narrows further. */
   select<S extends keyof T>(...keys: S[]): Query<T, Extract<S, K>, I, M>
-  where(predicate: Partial<Row<T, I, M>> | ((doc: Row<T, I, M>) => boolean)): Query<T, K, I, M>
+  where(predicate: Partial<Row<T, I, M>> | Predicate<Row<T, I, M>>): Query<T, K, I, M>
   sortBy<F extends I>(field: F, direction?: 'asc' | 'desc'): Query<T, K, I, M>
   limit(n: number): Query<T, K, I, M>
   skip(n: number): Query<T, K, I, M>
