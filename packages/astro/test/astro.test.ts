@@ -209,6 +209,42 @@ describe('dev', () => {
     expect(await until(() => store.has('content/b'))).toBe(true)
   })
 
+  fixtureTest('rebuilds in hidden folders the scan reads, as contentmap dev does', async ({ fixture }) => {
+    // The scan reads a collection directory that is itself under a dot
+    // folder, and a hidden folder its `include` names. contentmap's watcher
+    // skips a dot folder only where the scan would; the loader skipped every
+    // one below the project root, so these built and never rebuilt.
+    await fixture.write(
+      'contentmap.config.ts',
+      config()
+        .replace("directory: 'content', include: '**/*.md'", "directory: '.content/posts', include: '**/*.md'")
+        .replace(
+          'export default defineConfig({ collections: { posts }',
+          "const drafts = defineCollection({ name: 'drafts', directory: 'content', include: '.drafts/*.md', schema: z.object({ title: z.string() }) })\n" +
+            'export default defineConfig({ collections: { posts, drafts }'
+        )
+    )
+    await fixture.write('.content/posts/a.md', '---\ntitle: A\n---\nbody')
+    await fixture.write('content/.drafts/one.md', '---\ntitle: One\n---\nbody')
+    const watcher = new FakeWatcher()
+    const loader = contentmapLoader({ root: fixture.dir })
+    const posts = contextFor('posts', { watcher })
+    const drafts = contextFor('drafts', { watcher })
+    await Promise.all([loader.load(posts.context as never), loader.load(drafts.context as never)])
+    expect([...drafts.store.keys()]).toEqual(['.drafts/one'])
+
+    watcher.emit('add', await fixture.write('.content/posts/b.md', '---\ntitle: B\n---\nbody'))
+    expect(await until(() => posts.store.has('b'))).toBe(true)
+    watcher.emit('add', await fixture.write('content/.drafts/two.md', '---\ntitle: Two\n---\nbody'))
+    expect(await until(() => drafts.store.has('.drafts/two'))).toBe(true)
+
+    // A hidden folder the include does not name is still not content.
+    const builds = loader.buildCount
+    watcher.emit('change', await fixture.write('content/.obsidian/workspace.json', '{}'))
+    await new Promise(resolve => setTimeout(resolve, 400))
+    expect(loader.buildCount).toBe(builds)
+  })
+
   fixtureTest('loading again replaces its listener rather than adding one', async ({ fixture }) => {
     // A refresh that names this loader re-runs load() without Astro removing
     // the listeners first.
