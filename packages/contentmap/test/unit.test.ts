@@ -222,6 +222,36 @@ describe('runtime Query', () => {
     expect(some.ids()).toEqual(['b', 'c'])
   })
 
+  it('compares Dates by time in where, groupBy and sortBy', () => {
+    // Every Date is its own object, so `!==` and Map keys compared identity:
+    // where({ date }) matched nothing, groupBy put each equal date in its own
+    // group, and sortBy's comparator called two equal dates both greater than
+    // each other, which reversed ties when sorting descending.
+    const day = (s: string) => new Date(s)
+    const q = collection<Record<string, unknown>>(
+      [
+        { _meta: { id: 'a' }, date: day('2024-01-01') },
+        { _meta: { id: 'b' }, date: day('2024-01-01') },
+        { _meta: { id: 'c' }, date: day('2023-01-01') },
+        { _meta: { id: 'd' }, date: day('2024-01-01') }
+      ],
+      {}
+    )
+    const idsOf = (rows: Record<string, unknown>[]) =>
+      rows.map(r => (r['_meta'] as { id: string }).id)
+
+    expect(q.where({ date: day('2024-01-01') }).ids()).toEqual(['a', 'b', 'd'])
+    expect(q.where({ date: day('2025-01-01') }).count()).toBe(0)
+
+    const groups = q.groupBy('date')
+    expect([...groups.values()].map(idsOf)).toEqual([['a', 'b', 'd'], ['c']])
+    // Still keyed by a Date, as the type says.
+    expect([...groups.keys()].every(k => k instanceof Date)).toBe(true)
+
+    expect(q.sortBy('date').ids()).toEqual(['c', 'a', 'b', 'd'])
+    expect(q.sortBy('date', 'desc').ids()).toEqual(['a', 'b', 'd', 'c'])
+  })
+
   it('sorts null and undefined last', () => {
     const q = collection<Record<string, unknown>>(
       [

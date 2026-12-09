@@ -71,6 +71,14 @@ function project(
   return out
 }
 
+/**
+ * Field equality. Two equal Dates are two objects, so `===` says they differ:
+ * where({ date }) matched nothing and sortBy called a tie unequal both ways.
+ */
+function same(a: unknown, b: unknown): boolean {
+  return a === b || (a instanceof Date && b instanceof Date && a.getTime() === b.getTime())
+}
+
 /** Identity lives in `_meta.id`; there is no synthetic top-level `id` field. */
 function idOf(row: Record<string, unknown>): string {
   return (row['_meta'] as { id: string }).id
@@ -90,7 +98,7 @@ function make<T, K extends keyof T, I extends keyof T>(state: State<T>): Query<T
           ? state.rows.filter(r => (predicate as (d: unknown) => boolean)(r))
           : state.rows.filter(r => {
               for (const [k, v] of Object.entries(predicate as Record<string, unknown>)) {
-                if (r[k] !== v) return false
+                if (!same(r[k], v)) return false
               }
               return true
             })
@@ -102,7 +110,8 @@ function make<T, K extends keyof T, I extends keyof T>(state: State<T>): Query<T
       const rows = [...state.rows].sort((a, b) => {
         const x = a[key]
         const y = b[key]
-        if (x === y) return 0
+        // A tie must be 0 both ways, or the stable sort may reorder it.
+        if (same(x, y)) return 0
         if (x === undefined || x === null) return 1
         if (y === undefined || y === null) return -1
         return (x < y ? -1 : 1) * sign
@@ -123,10 +132,19 @@ function make<T, K extends keyof T, I extends keyof T>(state: State<T>): Query<T
       // whenever the field was not selected — a wrong answer rather than an
       // error, which is the worst kind.
       const rows = project(state.rows, state.keys)
+      // A Map compares Dates by identity, so every equal date got its own
+      // group. Key each instant by the first Date seen for it.
+      const dates = new Map<number, Date>()
       for (let i = 0; i < rows.length; i++) {
-        const g = out.get(state.rows[i]![key])
+        let k = state.rows[i]![key]
+        if (k instanceof Date) {
+          const t = k.getTime()
+          if (dates.has(t)) k = dates.get(t)
+          else dates.set(t, k)
+        }
+        const g = out.get(k)
         if (g) g.push(rows[i]!)
-        else out.set(state.rows[i]![key], [rows[i]!])
+        else out.set(k, [rows[i]!])
       }
       return out as Map<T[typeof field], Pick<T, K>[]>
     },
