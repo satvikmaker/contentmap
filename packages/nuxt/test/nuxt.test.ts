@@ -81,7 +81,10 @@ describe('watching', () => {
 // A misspelt key, kept with a warning under `onValidationError: 'skip'`.
 // `contentmap build` prints the warning; the integration printed nothing.
 const TYPO = '---\ntitel: Typo\n---\nbody'
-const HINT = 'Did you mean "titel"?'
+// The misspelt key as the did-you-mean hint quotes it. Matching the key rather
+// than the sentence keeps these tests about whether the warning is printed,
+// not about the hint's wording, which core corrects separately.
+const HINT = '"titel"'
 
 function stderr(): { output: string[]; restore(): void } {
   const output: string[] = []
