@@ -334,6 +334,51 @@ export default defineConfig({ collections: { posts }, renderer: markdown() })`)
   )
 })
 
+describe('ctx.emitFile()', () => {
+  fixtureTest('refuses a name that escapes the output directory', async ({ fixture }) => {
+    // The name was joined onto `<out>/files` unchecked, so `../../../x` wrote
+    // wherever it pointed: outside the output, outside the project.
+    await fixture.write(
+      'contentmap.config.ts',
+      config(`
+const posts = defineCollection({
+  name: 'posts', directory: 'content', include: '**/*.md',
+  schema: z.object({ title: z.string() }),
+  transform: async (doc, ctx) => ({ ...doc, file: await ctx.emitFile('../../escaped.txt', 'x') })
+})
+export default defineConfig({ collections: { posts } })`)
+    )
+    await fixture.write('content/a.md', '---\ntitle: A\n---\nbody')
+
+    const result = await createBuilder({ root: fixture.dir }).build()
+
+    expect(result.errors).toBe(1)
+    const d = result.diagnostics.find(x => x.code === 'CM_TRANSFORM')
+    expect(d?.file).toBe('a.md')
+    expect(d?.message).toMatch(/outside the output directory/)
+    await expect(stat(join(fixture.dir, 'escaped.txt'))).rejects.toThrow()
+  })
+
+  fixtureTest('still writes nested names inside it', async ({ fixture }) => {
+    await fixture.write(
+      'contentmap.config.ts',
+      config(`
+const posts = defineCollection({
+  name: 'posts', directory: 'content', include: '**/*.md',
+  schema: z.object({ title: z.string() }),
+  transform: async (doc, ctx) => ({ ...doc, file: await ctx.emitFile('og/a.txt', 'x') })
+})
+export default defineConfig({ collections: { posts } })`)
+    )
+    await fixture.write('content/a.md', '---\ntitle: A\n---\nbody')
+
+    expect((await createBuilder({ root: fixture.dir }).build()).errors).toBe(0)
+    await expect(readFile(join(fixture.dir, '.contentmap/files/og/a.txt'), 'utf8')).resolves.toBe(
+      'x'
+    )
+  })
+})
+
 describe('clean runs once per builder', () => {
   fixtureTest('a rebuild keeps files emitted by unchanged documents', async ({ fixture }) => {
     // `output.clean` ran before every build. A watch rebuild then reused the
