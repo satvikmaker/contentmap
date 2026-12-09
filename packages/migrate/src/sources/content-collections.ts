@@ -90,8 +90,21 @@ export function migrateContentCollections(file: ts.SourceFile): EmitPlan {
 
     const schema = prop(object, 'schema')
     if (schema) {
-      plan.schema = text(schema)
+      // Older content-collections took a function handed zod, returning the
+      // shape. Copied as written it was a function where contentmap needs a
+      // schema: the build failed, and the report said nothing was wrong.
+      const lifted = functionSchema(schema)
+      plan.schema = lifted ?? text(schema)
       carry.push(schema)
+      if (lifted !== undefined) {
+        notes.push({
+          kind: 'review',
+          collection: key,
+          subject: 'schema',
+          message: 'was a function returning the shape; contentmap takes the schema itself, so it became a `z.object()`',
+          hint: 'The `z` in it is now the zod this config imports.'
+        })
+      }
     }
 
     const transform = prop(object, 'transform')
@@ -342,6 +355,64 @@ function contextFor(node: ts.Expression): ContextUse {
       return `${isAsync ? 'async ' : ''}(${name}, ctx) ${source.slice(head.length)}`
     }
   }
+}
+
+/**
+ * The schema a function-form `schema` describes: `(z) => ({ … })` becomes
+ * `z.object({ … })`.
+ *
+ * The shape is lifted out when there is one to lift — an arrow returning an
+ * object literal — with the parameter renamed to `z` if it was called
+ * something else. Anything else, a block body or a named function, is called
+ * as written with zod, which is exactly what content-collections did with it.
+ */
+function functionSchema(node: ts.Expression): string | undefined {
+  const fn = functionLike(node)
+  if (!fn) return undefined
+  const first = fn.parameters[0]
+  const param = first && ts.isIdentifier(first.name) ? first.name.text : undefined
+  if (ts.isArrowFunction(fn) && !ts.isBlock(fn.body) && param !== undefined) {
+    let body: ts.Expression = fn.body
+    while (ts.isParenthesizedExpression(body)) body = body.expression
+    if (ts.isObjectLiteralExpression(body)) {
+      const shape = renamed(body, param, 'z')
+      if (shape !== undefined) return `z.object(${shape})`
+    }
+  }
+  return `z.object((${methodAsFunction(node, text(node))})(z))`
+}
+
+/**
+ * `node`'s source with every reference to `from` spelled `to`.
+ *
+ * Undefined when that is not a plain rename: the code already uses `to` for
+ * something, or `from` appears as a shorthand property, where renaming the
+ * reference would rename the key with it.
+ */
+function renamed(node: ts.Node, from: string, to: string): string | undefined {
+  if (from === to) return text(node)
+  const spots: ts.Identifier[] = []
+  let clash = false
+  const visit = (child: ts.Node): void => {
+    if (ts.isIdentifier(child)) {
+      const parent = child.parent
+      const isKey =
+        (ts.isPropertyAccessExpression(parent) && parent.name === child) ||
+        (ts.isPropertyAssignment(parent) && parent.name === child)
+      if (ts.isShorthandPropertyAssignment(parent) && child.text === from) clash = true
+      else if (!isKey && child.text === from) spots.push(child)
+      else if (!isKey && child.text === to) clash = true
+    }
+    ts.forEachChild(child, visit)
+  }
+  visit(node)
+  if (clash) return undefined
+  const start = node.getStart()
+  let code = text(node)
+  for (const spot of spots.reverse()) {
+    code = code.slice(0, spot.getStart() - start) + to + code.slice(spot.getEnd() - start)
+  }
+  return code
 }
 
 /** `defineSingleton(...)` means one document, which contentmap spells `single`. */
