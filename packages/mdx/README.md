@@ -21,11 +21,16 @@ const posts = defineCollection({
   directory: 'content/posts',
   include: '**/*.mdx',
   schema: z.object({ title: z.string(), content: z.string() }),
-  transform: async (doc, ctx) => ({ ...doc, code: await ctx.mdx() })
+  transform: async (doc, ctx) => ({ ...doc, code: await ctx.mdx() }),
+  // Compiled MDX is as big as the document, so keep it out of the index
+  // with the body. `heavy` replaces the default list, hence `content` too.
+  heavy: ['content', 'code']
 })
 
 export default defineConfig({ mdx: mdx(), collections: { posts } })
 ```
+
+`code` is not one of the fields contentmap keeps out of the index by default (`content`, `html`, `mdx`, `body`, `raw`). Without `heavy`, every document's compiled code would ship in the index that every list of posts loads, instead of only with `posts.load()`.
 
 Then render it with your framework's JSX runtime:
 
@@ -61,7 +66,7 @@ Measured from a packed tarball:
 
 |                    | packages | install size |
 | ------------------ | -------- | ------------ |
-| `contentmap` + zod | 10       | 7.0 MB       |
+| `contentmap` + zod | 10       | 8.6 MB       |
 | `@contentmap/mdx`  | 114      | 12 MB        |
 
 The MDX toolchain is most of a unified pipeline, and there is no version of it that is small. That is exactly why it is a separate package: a project rendering `.md` never installs any of it, and contentmap's own figures do not move.
