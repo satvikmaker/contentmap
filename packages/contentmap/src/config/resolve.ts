@@ -446,6 +446,7 @@ function validateCollections(
     out[name] = {
       ...def,
       name,
+      key,
       typeName,
       ...(def.directory === undefined ? {} : { directory: resolve(base, def.directory) }),
       ...(format === undefined ? {} : { format }),

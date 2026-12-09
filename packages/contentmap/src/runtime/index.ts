@@ -10,8 +10,29 @@
  *  - `load()` is the ONLY method that triggers a dynamic import
  */
 
+import type { IndexMeta } from '../infer.ts'
+
 /** A lazily imported document module, as the generated index emits it. */
 export type ModuleLoader<T> = () => Promise<{ default: T }>
+
+/**
+ * One row as a query hands it back: `Pick<T, K>`, except that `_meta` is `M`,
+ * what the index actually carries. `T` is the whole document, whose `_meta`
+ * has more, and reading `row._meta.fileName` compiled and gave undefined. The
+ * rest is on the document: `load(id)`.
+ */
+type Row<T, K extends keyof T, M> = { [P in K]: P extends '_meta' ? M : T[P] }
+
+/**
+ * A `where` callback. Declared as a method so its parameter is bivariant.
+ *
+ * As a plain function type it made `Query` invariant in `M`: a `bundle`
+ * query, whose rows carry the document's whole `_meta`, was not assignable
+ * to `Query<Post, keyof PostIndex>`, the type a 1.2 project wrote for a
+ * helper taking any query. Rows with more `_meta` are still rows, and
+ * `all()` keeps the other direction an error.
+ */
+type Predicate<R> = { bivariant(row: R): boolean }['bivariant']
 
 /**
  * `K` is what a row will be projected to; `I` is what the index actually
@@ -26,18 +47,23 @@ export type ModuleLoader<T> = () => Promise<{ default: T }>
  *
  * `I` defaults to `K`, so `Query<Post, keyof PostIndex>` as the generated
  * index emits it keeps meaning exactly what it did.
+ *
+ * `M` is the `_meta` of a row. A `modules` index keeps identity only, the
+ * default. A `bundle` index holds whole documents, so its generated
+ * declaration passes the document's own `_meta`.
  */
-export interface Query<T, K extends keyof T = keyof T, I extends keyof T = K> {
+export interface Query<T, K extends keyof T = keyof T, I extends keyof T = K, M = IndexMeta> {
   /** Narrow the projection. Chaining only ever narrows further. */
-  select<S extends keyof T>(...keys: S[]): Query<T, Extract<S, K>, I>
-  where(predicate: Partial<Pick<T, I>> | ((doc: Pick<T, I>) => boolean)): Query<T, K, I>
-  sortBy<F extends I>(field: F, direction?: 'asc' | 'desc'): Query<T, K, I>
-  limit(n: number): Query<T, K, I>
-  skip(n: number): Query<T, K, I>
-  groupBy<F extends I>(field: F): Map<T[F], Pick<T, K>[]>
+  select<S extends keyof T>(...keys: S[]): Query<T, Extract<S, K>, I, M>
+  where(predicate: Partial<Row<T, I, M>> | Predicate<Row<T, I, M>>): Query<T, K, I, M>
+  sortBy<F extends I>(field: F, direction?: 'asc' | 'desc'): Query<T, K, I, M>
+  limit(n: number): Query<T, K, I, M>
+  skip(n: number): Query<T, K, I, M>
+  /** Keyed by the field's value in the index row, which for `_meta` is `M`. */
+  groupBy<F extends I>(field: F): Map<Row<T, I, M>[F], Row<T, K, M>[]>
 
-  all(): Pick<T, K>[]
-  first(): Pick<T, K> | undefined
+  all(): Row<T, K, M>[]
+  first(): Row<T, K, M> | undefined
   count(): number
   ids(): string[]
 
@@ -57,7 +83,9 @@ function project(
   rows: readonly Record<string, unknown>[],
   keys: readonly string[] | null
 ): Record<string, unknown>[] {
-  if (!keys) return rows as Record<string, unknown>[]
+  // A copy, not the backing array: handing that out let `all().sort()` or
+  // `.pop()` rewrite the collection for every later query.
+  if (!keys) return rows.slice()
   const out: Record<string, unknown>[] = []
   for (const row of rows) {
     // `_meta` is always carried: it holds identity, so dropping it would break
@@ -69,13 +97,21 @@ function project(
   return out
 }
 
+/**
+ * Field equality. Two equal Dates are two objects, so `===` says they differ:
+ * where({ date }) matched nothing and sortBy called a tie unequal both ways.
+ */
+function same(a: unknown, b: unknown): boolean {
+  return a === b || (a instanceof Date && b instanceof Date && a.getTime() === b.getTime())
+}
+
 /** Identity lives in `_meta.id`; there is no synthetic top-level `id` field. */
 function idOf(row: Record<string, unknown>): string {
   return (row['_meta'] as { id: string }).id
 }
 
-function make<T, K extends keyof T, I extends keyof T>(state: State<T>): Query<T, K, I> {
-  const q: Query<T, K, I> = {
+function make<T, K extends keyof T, I extends keyof T, M>(state: State<T>): Query<T, K, I, M> {
+  const q: Query<T, K, I, M> = {
     select(...next) {
       const keys = state.keys
         ? state.keys.filter(k => (next as string[]).includes(k))
@@ -88,7 +124,7 @@ function make<T, K extends keyof T, I extends keyof T>(state: State<T>): Query<T
           ? state.rows.filter(r => (predicate as (d: unknown) => boolean)(r))
           : state.rows.filter(r => {
               for (const [k, v] of Object.entries(predicate as Record<string, unknown>)) {
-                if (r[k] !== v) return false
+                if (!same(r[k], v)) return false
               }
               return true
             })
@@ -100,7 +136,8 @@ function make<T, K extends keyof T, I extends keyof T>(state: State<T>): Query<T
       const rows = [...state.rows].sort((a, b) => {
         const x = a[key]
         const y = b[key]
-        if (x === y) return 0
+        // A tie must be 0 both ways, or the stable sort may reorder it.
+        if (same(x, y)) return 0
         if (x === undefined || x === null) return 1
         if (y === undefined || y === null) return -1
         return (x < y ? -1 : 1) * sign
@@ -121,19 +158,28 @@ function make<T, K extends keyof T, I extends keyof T>(state: State<T>): Query<T
       // whenever the field was not selected — a wrong answer rather than an
       // error, which is the worst kind.
       const rows = project(state.rows, state.keys)
+      // A Map compares Dates by identity, so every equal date got its own
+      // group. Key each instant by the first Date seen for it.
+      const dates = new Map<number, Date>()
       for (let i = 0; i < rows.length; i++) {
-        const g = out.get(state.rows[i]![key])
+        let k = state.rows[i]![key]
+        if (k instanceof Date) {
+          const t = k.getTime()
+          if (dates.has(t)) k = dates.get(t)
+          else dates.set(t, k)
+        }
+        const g = out.get(k)
         if (g) g.push(rows[i]!)
-        else out.set(state.rows[i]![key], [rows[i]!])
+        else out.set(k, [rows[i]!])
       }
-      return out as Map<T[typeof field], Pick<T, K>[]>
+      return out as Map<Row<T, I, M>[typeof field], Row<T, K, M>[]>
     },
     all() {
-      return project(state.rows, state.keys) as Pick<T, K>[]
+      return project(state.rows, state.keys) as Row<T, K, M>[]
     },
     first() {
       const [row] = state.rows
-      return row === undefined ? undefined : (project([row], state.keys)[0] as Pick<T, K>)
+      return row === undefined ? undefined : (project([row], state.keys)[0] as Row<T, K, M>)
     },
     count() {
       return state.rows.length
@@ -142,7 +188,13 @@ function make<T, K extends keyof T, I extends keyof T>(state: State<T>): Query<T
       return state.rows.map(idOf)
     },
     async load(id) {
-      const loader = state.modules[id]
+      // Own keys only. `modules` is a plain object, so a bare lookup found
+      // Object.prototype members: load('constructor') called Object itself.
+      // Not Object.hasOwn: that is ES2022, and this file has to run on
+      // whatever engine a React Native app ships.
+      const loader = Object.prototype.hasOwnProperty.call(state.modules, id)
+        ? state.modules[id]
+        : undefined
       if (loader) return (await loader()).default
       // `bundle` output inlines whole documents into the index instead of
       // emitting a module per document, so resolve from there. Keeping one
@@ -163,5 +215,5 @@ export function collection<T>(
   index: readonly Record<string, unknown>[],
   modules: Record<string, ModuleLoader<T>>
 ): Query<T> {
-  return make<T, keyof T, keyof T>({ index, modules, keys: null, rows: index })
+  return make<T, keyof T, keyof T, IndexMeta>({ index, modules, keys: null, rows: index })
 }

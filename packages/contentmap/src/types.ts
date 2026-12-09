@@ -481,8 +481,11 @@ export interface OutputOptions {
  * `name` is optional on the way in and guaranteed on the way out, so the
  * builder never has to re-derive it and a user never has to repeat the key
  * they just wrote.
+ *
+ * `key` is where the definition sits in the user's `collections`. It is not
+ * always `name`, and the generated `.d.ts` looks the definition up by it.
  */
-export type ResolvedCollection = CollectionDefinition & { name: string }
+export type ResolvedCollection = CollectionDefinition & { name: string; key: string }
 
 /**
  * What an `afterBuild` hook receives.
