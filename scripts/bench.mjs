@@ -1,13 +1,14 @@
 // Cold + incremental build benchmark. Corpus and hardware are printed so the
 // numbers are reproducible — the three incumbents publish either nothing or
 // figures whose corpus does not match the claim.
-import { mkdtemp, mkdir, rm, writeFile, utimes } from 'node:fs/promises'
+import { mkdir, rm, writeFile, utimes } from 'node:fs/promises'
 import { availableParallelism, cpus, loadavg, totalmem } from 'node:os'
 import { join } from 'node:path'
+import { tempDir } from './temp-dir.mjs'
 import { createBuilder } from '../packages/contentmap/dist/index.js'
 
 const N = Number(process.argv[2] ?? 10_000)
-const root = await mkdtemp(join(process.cwd(), '.bench-'))
+const root = tempDir('.bench-')
 
 try {
   await mkdir(join(root, 'content'), { recursive: true })

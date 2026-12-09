@@ -1,15 +1,16 @@
 // What does a page that renders 10 cards from a large collection actually ship?
 // content-collections' single-array output makes the answer "the whole corpus":
 // reading one title from 5,000 posts bundles 17,141,241 bytes.
-import { mkdtemp, mkdir, rm, writeFile, readFile } from 'node:fs/promises'
+import { mkdir, rm, writeFile, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { tempDir } from './temp-dir.mjs'
 import { fileURLToPath } from 'node:url'
 import { gzipSync } from 'node:zlib'
 import { rolldown } from 'rolldown'
 import { createBuilder } from '../packages/contentmap/dist/index.js'
 
 const N = 5000
-const root = await mkdtemp(join(process.cwd(), '.bundle-'))
+const root = tempDir('.bundle-')
 try {
   await mkdir(join(root, 'content'), { recursive: true })
   const body = 'Real prose paragraph for a realistic body size.\n\n'.repeat(30)
