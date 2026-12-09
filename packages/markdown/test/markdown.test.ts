@@ -77,4 +77,14 @@ describe('table of contents', () => {
     expect(ids).toContain('setext-section')
     expect(ids).toContain('setext-section-1')
   })
+
+  it('never gives two headings the same id', async () => {
+    // The second `Intro` is `intro-1`, which is also what `Intro 1` slugs
+    // to. Counting repeats of the base alone gave both of them `intro-1`.
+    const c = ctx(['## Intro', '## Intro', '## Intro 1', '## Intro', ''].join('\n\n'))
+    const ids = anchors(await c.markdown())
+
+    expect(ids).toEqual(['intro', 'intro-1', 'intro-1-1', 'intro-2'])
+    expect(flat(await c.toc()).map(entry => entry.id)).toEqual(ids)
+  })
 })
