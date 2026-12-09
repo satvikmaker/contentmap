@@ -1292,7 +1292,8 @@ export class Builder {
    * collection's transformed output — the collection would depend on itself —
    * but the validated form is well defined and non-circular. Computed by
    * re-reading the collection independently of the incremental path, because
-   * cached entries only retain their POST-transform data.
+   * cached entries only retain their POST-transform data. Without
+   * `_meta.digest`, which never leaves the build.
    */
   #validatedDocuments(
     collection: ResolvedCollection,
@@ -1314,7 +1315,10 @@ export class Builder {
           if (record.body !== undefined && !(BODY_FIELD in raw)) raw[BODY_FIELD] = record.body
           const result = await this.#time('validate', () => validate(collection.schema, raw))
           if (!result.ok) return undefined
-          return { ...result.value, _meta: metaForRecord(record, collection) } as AnyDocument
+          return withoutDigest({
+            ...result.value,
+            _meta: metaForRecord(record, collection)
+          } as AnyDocument)
         })
         return docs
           .filter((d): d is AnyDocument => d !== undefined)
@@ -1326,7 +1330,7 @@ export class Builder {
       )
       return groups
         .flat()
-        .map(p => ({ ...p.validated, _meta: p.meta }) as AnyDocument)
+        .map(p => withoutDigest({ ...p.validated, _meta: p.meta } as AnyDocument))
         .sort((a, b) => (a._meta.id < b._meta.id ? -1 : a._meta.id > b._meta.id ? 1 : 0))
     })()
     this.#validated.set(collection.name, promise)
@@ -1385,7 +1389,7 @@ export class Builder {
           id,
           digest: mode === 'embed' ? selfDigest(own) : 'exists'
         })
-        return withoutDigest(own)
+        return own
       }
       const { name, result } = await targetOf(ref)
       const found = result.entries.find(e => e.id === id)
@@ -1948,7 +1952,9 @@ export function applySort(
   entries: StoreEntry[],
   compare: (a: AnyDocument, b: AnyDocument) => number
 ): void {
-  const docs = entries.map(e => ({ ...e.data, _meta: e.meta }) as AnyDocument)
+  // As a transform sees them: `digest` is build-internal, and a comparator
+  // was handed it while every other API had it stripped.
+  const docs = entries.map(toDocument)
   const order = entries.map((_, i) => i)
   order.sort((x, y) => compare(docs[x]!, docs[y]!))
   // Written back by index. `splice(0, n, ...sorted)` passed every entry as an
@@ -1973,7 +1979,12 @@ function selfDigest(doc: AnyDocument): string {
   return cacheKey(stableStringify(doc))
 }
 
-/** A validated document without its build-internal digest, as toDocument strips it. */
+/**
+ * A validated document without its build-internal digest, as toDocument
+ * strips it. Everything `#validatedDocuments` returns goes through here:
+ * `siblings()` hands those documents to transforms, and a transform that
+ * embedded one wrote `_meta.digest` into the generated module.
+ */
 function withoutDigest(doc: AnyDocument): AnyDocument {
   const { digest: _digest, ...meta } = doc._meta as DocumentMeta
   return { ...doc, _meta: meta }
