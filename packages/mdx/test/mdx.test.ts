@@ -170,6 +170,14 @@ describe('output carries nothing from the build machine', () => {
       expect(error.hint).toContain("compat: 'mdx-bundler'")
     }
   )
+
+  it('names the line of the relative import, not of the first import above it', async () => {
+    // Consecutive import lines are one ESM node in MDX, and the node's line is
+    // where the first of them starts. Reported from the node, every import in
+    // the block was "line 1".
+    const source = "import { sep } from 'node:path'\nimport { Note } from './note.js'\n\n<Note />"
+    await expect(mdx().compile(input(source))).rejects.toThrow(/"\.\/note\.js" \(line 2\)/)
+  })
 })
 
 describe('development', () => {
