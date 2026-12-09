@@ -69,12 +69,15 @@ export async function startWatch(
   const debounceMs = options.debounce ?? 50
   const owned = options.watcher === undefined
 
+  // The config events are judged against: replaced by every sync(), so a
+  // dependency the config gained in a reload counts as config, not content.
+  let active = config
   const watchPaths = collectWatchPaths(config)
   const watcher =
     options.watcher ??
     chokidarWatch(watchPaths, {
       ignoreInitial: true,
-      ignored: (path: string) => isIgnored(path, config)
+      ignored: (path: string) => isIgnored(path, active)
     })
   if (options.watcher) watcher.add(watchPaths)
 
@@ -155,11 +158,11 @@ export async function startWatch(
     if (closed) return
     if (event === 'addDir' || event === 'unlinkDir') return
     const absolute = resolve(path)
-    if (isIgnored(absolute, config) || hooks.isOutput?.(absolute) === true) return
+    if (isIgnored(absolute, active) || hooks.isOutput?.(absolute) === true) return
     // A host watcher also reports files outside our content and dependencies.
     if (![...current].some(watched => isWithin(watched, absolute))) return
 
-    if (isConfigPath(absolute, config)) pendingConfig = absolute
+    if (isConfigPath(absolute, active)) pendingConfig = absolute
     else pendingPaths.add(absolute)
     schedule()
   }
@@ -169,6 +172,7 @@ export async function startWatch(
   let current = new Set(watchPaths)
   const sync = (next: ResolvedConfig, extra: Iterable<string> = []): void => {
     if (closed) return
+    active = next
     const wanted = new Set([...collectWatchPaths(next), ...extra])
     for (const path of wanted) {
       // `add` returns before the OS watch is live. On macOS especially, a file
