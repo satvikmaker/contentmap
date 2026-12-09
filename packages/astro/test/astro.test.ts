@@ -1,0 +1,366 @@
+import { EventEmitter } from 'node:events'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { afterEach, beforeEach, describe, expect } from 'vitest'
+import { fixtureTest, type Fixture } from '../../contentmap/test/helpers.ts'
+import { contentmapLoader } from '../src/index.ts'
+
+/*
+ * Astro's dev server is not started here. The loader is driven the way
+ * Astro's content layer drives it — `load()` once per collection on every
+ * sync, with a watcher only in dev — and the watcher is a stand-in shaped
+ * like the one Astro hands loaders: Vite's chokidar instance behind a proxy
+ * that tracks `on`/`off`, and drops every tracked listener on a full re-sync
+ * (`createWatcherWrapper` in astro/dist/content/watcher.js).
+ */
+
+const SRC = pathToFileURL(join(import.meta.dirname, '../../contentmap/src/index.ts')).href
+
+const config = (transform = '') => `import { defineConfig, defineCollection } from ${JSON.stringify(SRC)}
+import { z } from 'zod'
+const posts = defineCollection({
+  name: 'posts', directory: 'content', include: '**/*.md',
+  schema: z.object({ title: z.string() })${transform}
+})
+export default defineConfig({ collections: { posts }, onValidationError: 'skip' })
+`
+
+async function seed(fixture: Fixture) {
+  await fixture.write('contentmap.config.ts', config())
+  await fixture.write('content/a.md', '---\ntitle: A\n---\nbody')
+}
+
+class FakeWatcher extends EventEmitter {
+  added: string[] = []
+  add(paths: string | string[]) {
+    this.added.push(...(Array.isArray(paths) ? paths : [paths]))
+    return this
+  }
+  /** What Astro does before a full sync. */
+  removeAllTrackedListeners() {
+    this.removeAllListeners()
+  }
+}
+
+/** A loader context for one collection, recording what reaches its store. */
+function contextFor(collection: string, options: { watcher?: FakeWatcher; root?: string } = {}) {
+  const store = new Map<string, Record<string, unknown>>()
+  const logged: string[] = []
+  return {
+    store,
+    logged,
+    context: {
+      collection,
+      store: {
+        clear: () => store.clear(),
+        set: (entry: { id: string; data: Record<string, unknown> }) => void store.set(entry.id, entry.data)
+      },
+      logger: {
+        info: (message: string) => void logged.push(message),
+        warn: (message: string) => void logged.push(message),
+        error: (message: string) => void logged.push(message)
+      },
+      parseData: async ({ data }: { data: Record<string, unknown> }) => data,
+      generateDigest: () => 'digest',
+      ...(options.root ? { config: { root: pathToFileURL(`${options.root}/`) } } : {}),
+      ...(options.watcher ? { watcher: options.watcher } : {})
+    }
+  }
+}
+
+async function until(check: () => boolean, ms = 10_000): Promise<boolean> {
+  const end = Date.now() + ms
+  while (Date.now() < end) {
+    if (check()) return true
+    await new Promise(resolve => setTimeout(resolve, 50))
+  }
+  return false
+}
+
+describe('the project directory', () => {
+  let cwd: string
+  beforeEach(() => {
+    cwd = process.cwd()
+  })
+  afterEach(() => process.chdir(cwd))
+
+  fixtureTest("is Astro's root, not the current directory", async ({ fixture }) => {
+    // `astro build --root site` runs with cwd elsewhere; contentmap looked for
+    // its config in cwd.
+    await seed(fixture)
+    await fixture.write('elsewhere/.keep', '')
+    process.chdir(join(fixture.dir, 'elsewhere'))
+    const { context, store } = contextFor('posts', { root: fixture.dir })
+    await contentmapLoader().load(context as never)
+    expect([...store.keys()]).toEqual(['a'])
+  })
+})
+
+describe('dev', () => {
+  fixtureTest('a re-sync rebuilds rather than storing the first build again', async ({ fixture }) => {
+    // Every load() reused the first build, so even a full re-sync — Astro
+    // clearing the store and loading again — put back the old documents.
+    await seed(fixture)
+    const watcher = new FakeWatcher()
+    const loader = contentmapLoader({ root: fixture.dir })
+    const first = contextFor('posts', { watcher })
+    await loader.load(first.context as never)
+    expect([...first.store.keys()]).toEqual(['a'])
+
+    await fixture.write('content/b.md', '---\ntitle: B\n---\nbody')
+    watcher.removeAllTrackedListeners()
+    const second = contextFor('posts', { watcher })
+    await loader.load(second.context as never)
+    expect([...second.store.keys()].sort()).toEqual(['a', 'b'])
+  })
+
+  fixtureTest('a content change rebuilds and updates the store, with no re-sync', async ({ fixture }) => {
+    await seed(fixture)
+    const watcher = new FakeWatcher()
+    const { context, store } = contextFor('posts', { watcher })
+    await contentmapLoader({ root: fixture.dir }).load(context as never)
+    expect(watcher.added).toContain(join(fixture.dir, 'content'))
+
+    const path = await fixture.write('content/b.md', '---\ntitle: B\n---\nbody')
+    watcher.emit('add', path)
+    expect(await until(() => store.has('b'))).toBe(true)
+
+    await fixture.write('content/b.md', '---\ntitle: B, edited\n---\nbody')
+    watcher.emit('change', path)
+    expect(await until(() => store.get('b')?.['title'] === 'B, edited')).toBe(true)
+  })
+
+  fixtureTest('a config change is picked up', async ({ fixture }) => {
+    await seed(fixture)
+    const watcher = new FakeWatcher()
+    const { context, store } = contextFor('posts', { watcher })
+    await contentmapLoader({ root: fixture.dir }).load(context as never)
+
+    const path = await fixture.write(
+      'contentmap.config.ts',
+      config(",\n  transform: doc => ({ ...doc, shout: doc.title.toUpperCase() })")
+    )
+    watcher.emit('change', path)
+    expect(await until(() => store.get('a')?.['shout'] === 'A')).toBe(true)
+  })
+
+  fixtureTest('ignores what it writes itself, and files that are not content', async ({ fixture }) => {
+    // The output directory is inside the project Astro watches. Reacting to
+    // it would rebuild on every build, forever.
+    await seed(fixture)
+    const watcher = new FakeWatcher()
+    const loader = contentmapLoader({ root: fixture.dir })
+    const { context } = contextFor('posts', { watcher })
+    await loader.load(context as never)
+    const builds = loader.buildCount
+
+    watcher.emit('change', join(fixture.dir, '.contentmap/posts/index.js'))
+    watcher.emit('change', join(fixture.dir, 'src/pages/index.astro'))
+    await new Promise(resolve => setTimeout(resolve, 400))
+    expect(loader.buildCount).toBe(builds)
+  })
+
+  fixtureTest('a file a transform watches rebuilds, as it does under contentmap dev', async ({ fixture }) => {
+    // `ctx.addWatchFile()` names a file only the builder knows about. The
+    // loader rebuilt on collection directories and the config alone, so
+    // editing that file changed nothing in `astro dev`.
+    const author = await fixture.write('data/author.json', '{"name":"Jane"}')
+    await fixture.write(
+      'contentmap.config.ts',
+      config(`,
+  transform: (doc, ctx) => {
+    ctx.addWatchFile(${JSON.stringify(author)})
+    return { ...doc, author: JSON.parse(readFileSync(${JSON.stringify(author)}, 'utf8')).name }
+  }`).replace('import { z }', "import { readFileSync } from 'node:fs'\nimport { z }")
+    )
+    await fixture.write('content/a.md', '---\ntitle: A\n---\nbody')
+    const watcher = new FakeWatcher()
+    const { context, store } = contextFor('posts', { watcher })
+    await contentmapLoader({ root: fixture.dir }).load(context as never)
+    expect(store.get('a')?.['author']).toBe('Jane')
+    // Watched even when it sits outside the directory Vite watches.
+    expect(await until(() => watcher.added.includes(author))).toBe(true)
+
+    await fixture.write('data/author.json', '{"name":"Bob"}')
+    watcher.emit('change', author)
+    expect(await until(() => store.get('a')?.['author'] === 'Bob')).toBe(true)
+  })
+
+  fixtureTest("ignores Astro's .astro and node_modules inside a collection directory", async ({ fixture }) => {
+    // Astro rewrites .astro/data-store.json after every sync. With a
+    // collection directory of '.', that write rebuilt, the rebuild updated the
+    // store, and the store was written again: a loop. contentmap's own
+    // watcher ignores dot directories and node_modules, and so does this.
+    await fixture.write('contentmap.config.ts', config().replace("directory: 'content', include: '**/*.md'", "directory: '.', include: 'content/**/*.md'"))
+    await fixture.write('content/a.md', '---\ntitle: A\n---\nbody')
+    const watcher = new FakeWatcher()
+    const loader = contentmapLoader({ root: fixture.dir })
+    const { context, store } = contextFor('posts', { watcher })
+    await loader.load(context as never)
+    const builds = loader.buildCount
+
+    watcher.emit('change', join(fixture.dir, '.astro/data-store.json'))
+    watcher.emit('change', join(fixture.dir, 'node_modules/.vite/deps/_metadata.json'))
+    await new Promise(resolve => setTimeout(resolve, 400))
+    expect(loader.buildCount).toBe(builds)
+
+    // Content in it still rebuilds. Ids are relative to the directory.
+    watcher.emit('add', await fixture.write('content/b.md', '---\ntitle: B\n---\nbody'))
+    expect(await until(() => store.has('content/b'))).toBe(true)
+  })
+
+  fixtureTest('ignores what an afterBuild hook wrote into a collection directory', async ({ fixture }) => {
+    // Only the builder knows which files its hooks wrote. The loader's copy
+    // of the watch rule did not, so a hook writing into a collection
+    // directory rebuilt from every build: 31 to 81 builds in 5 seconds under
+    // astro dev, where contentmap dev built once.
+    await fixture.write(
+      'contentmap.config.ts',
+      config().replace(
+        "onValidationError: 'skip' })",
+        "onValidationError: 'skip', afterBuild: async ctx => { await ctx.writeFile('content/built.json', String(Date.now())) } })"
+      )
+    )
+    await fixture.write('content/a.md', '---\ntitle: A\n---\nbody')
+    const watcher = new FakeWatcher()
+    const loader = contentmapLoader({ root: fixture.dir })
+    const { context, store } = contextFor('posts', { watcher })
+    await loader.load(context as never)
+    const builds = loader.buildCount
+
+    watcher.emit('change', join(fixture.dir, 'content/built.json'))
+    await new Promise(resolve => setTimeout(resolve, 400))
+    expect(loader.buildCount).toBe(builds)
+
+    // The collection directory still rebuilds on content.
+    watcher.emit('add', await fixture.write('content/b.md', '---\ntitle: B\n---\nbody'))
+    expect(await until(() => store.has('b'))).toBe(true)
+  })
+
+  fixtureTest('rebuilds in hidden folders the scan reads, as contentmap dev does', async ({ fixture }) => {
+    // The scan reads a collection directory that is itself under a dot
+    // folder, and a hidden folder its `include` names. contentmap's watcher
+    // skips a dot folder only where the scan would; the loader skipped every
+    // one below the project root, so these built and never rebuilt.
+    await fixture.write(
+      'contentmap.config.ts',
+      config()
+        .replace("directory: 'content', include: '**/*.md'", "directory: '.content/posts', include: '**/*.md'")
+        .replace(
+          'export default defineConfig({ collections: { posts }',
+          "const drafts = defineCollection({ name: 'drafts', directory: 'content', include: '.drafts/*.md', schema: z.object({ title: z.string() }) })\n" +
+            'export default defineConfig({ collections: { posts, drafts }'
+        )
+    )
+    await fixture.write('.content/posts/a.md', '---\ntitle: A\n---\nbody')
+    await fixture.write('content/.drafts/one.md', '---\ntitle: One\n---\nbody')
+    const watcher = new FakeWatcher()
+    const loader = contentmapLoader({ root: fixture.dir })
+    const posts = contextFor('posts', { watcher })
+    const drafts = contextFor('drafts', { watcher })
+    await Promise.all([loader.load(posts.context as never), loader.load(drafts.context as never)])
+    expect([...drafts.store.keys()]).toEqual(['.drafts/one'])
+
+    watcher.emit('add', await fixture.write('.content/posts/b.md', '---\ntitle: B\n---\nbody'))
+    expect(await until(() => posts.store.has('b'))).toBe(true)
+    watcher.emit('add', await fixture.write('content/.drafts/two.md', '---\ntitle: Two\n---\nbody'))
+    expect(await until(() => drafts.store.has('.drafts/two'))).toBe(true)
+
+    // A hidden folder the include does not name is still not content.
+    const builds = loader.buildCount
+    watcher.emit('change', await fixture.write('content/.obsidian/workspace.json', '{}'))
+    await new Promise(resolve => setTimeout(resolve, 400))
+    expect(loader.buildCount).toBe(builds)
+  })
+
+  fixtureTest('loading again replaces its listener rather than adding one', async ({ fixture }) => {
+    // A refresh that names this loader re-runs load() without Astro removing
+    // the listeners first.
+    await seed(fixture)
+    const watcher = new FakeWatcher()
+    const loader = contentmapLoader({ root: fixture.dir })
+    await loader.load(contextFor('posts', { watcher }).context as never)
+    await loader.load(contextFor('posts', { watcher }).context as never)
+    expect(watcher.listenerCount('change')).toBe(1)
+  })
+})
+
+describe('production', () => {
+  fixtureTest('collections loaded together share one build', async ({ fixture }) => {
+    await seed(fixture)
+    const loader = contentmapLoader({ root: fixture.dir })
+    await Promise.all([
+      loader.load(contextFor('posts').context as never),
+      loader.load(contextFor('posts').context as never)
+    ])
+    expect(loader.buildCount).toBe(1)
+  })
+})
+
+// A misspelt key, kept with a warning under `onValidationError: 'skip'`.
+// `contentmap build` prints the warning; the integration printed nothing.
+const TYPO = '---\ntitel: Typo\n---\nbody'
+// The misspelt key as the did-you-mean hint quotes it. Matching the key rather
+// than the sentence keeps these tests about whether the warning is printed,
+// not about the hint's wording, which core corrects separately.
+const HINT = '"titel"'
+
+describe('warnings', () => {
+  fixtureTest('astro build prints them, once for several collections', async ({ fixture }) => {
+    await seed(fixture)
+    await fixture.write('content/typo.md', TYPO)
+    const loader = contentmapLoader({ root: fixture.dir })
+    const first = contextFor('posts')
+    const second = contextFor('posts')
+    await Promise.all([loader.load(first.context as never), loader.load(second.context as never)])
+    const reports = [...first.logged, ...second.logged].filter(line => line.includes(HINT))
+    expect(reports).toHaveLength(1)
+    expect(reports[0]).toContain('typo.md')
+  })
+
+  fixtureTest('astro dev prints them on a rebuild', async ({ fixture }) => {
+    await seed(fixture)
+    const watcher = new FakeWatcher()
+    const { context, logged } = contextFor('posts', { watcher })
+    await contentmapLoader({ root: fixture.dir }).load(context as never)
+    watcher.emit('add', await fixture.write('content/typo.md', TYPO))
+    expect(await until(() => logged.some(line => line.includes(HINT)))).toBe(true)
+  })
+})
+
+describe("the builder's own warnings", () => {
+  // A remote collection whose fetch fails and is allowed to: the build goes
+  // on with no records and the builder warns. Port 9 is discard, so the
+  // connection is refused at once.
+  const DEGRADED = config()
+    .replace('{ defineConfig, defineCollection }', '{ defineConfig, defineCollection, http }')
+    .replace(
+      'export default defineConfig({ collections: { posts }',
+      "const feed = defineCollection({ name: 'feed', schema: z.object({ title: z.string() }), " +
+        "loader: http({ url: 'http://127.0.0.1:9/feed.json', onError: 'empty' }) })\n" +
+        'export default defineConfig({ collections: { posts, feed }'
+    )
+  const FAILED = 'feed: fetch failed'
+
+  fixtureTest('reach the logger once, for collections sharing a build', async ({ fixture }) => {
+    await seed(fixture)
+    await fixture.write('contentmap.config.ts', DEGRADED)
+    const loader = contentmapLoader({ root: fixture.dir })
+    const first = contextFor('posts')
+    const second = contextFor('feed')
+    await Promise.all([loader.load(first.context as never), loader.load(second.context as never)])
+    const reports = [...first.logged, ...second.logged].filter(line => line.includes(FAILED))
+    expect(reports).toEqual([expect.stringMatching(/^contentmap: feed: fetch failed/)])
+  })
+
+  fixtureTest('still reach it after a config edit in dev', async ({ fixture }) => {
+    // A config edit replaces the builder, since a builder keeps the config it
+    // resolved. The replacement's warnings went nowhere.
+    await seed(fixture)
+    const watcher = new FakeWatcher()
+    const { context, logged } = contextFor('posts', { watcher })
+    await contentmapLoader({ root: fixture.dir }).load(context as never)
+    watcher.emit('change', await fixture.write('contentmap.config.ts', DEGRADED))
+    expect(await until(() => logged.some(line => line.includes(FAILED)))).toBe(true)
+  })
+})

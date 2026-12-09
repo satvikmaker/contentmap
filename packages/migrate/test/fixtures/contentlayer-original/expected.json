@@ -1,0 +1,10 @@
+{
+  "posts": {
+    "posts/hello": {
+      "title": "Hello",
+      "slug": "posts/hello",
+      "type": "Post",
+      "body": { "html": { "$contains": "Written for contentlayer, before the fork." } }
+    }
+  }
+}

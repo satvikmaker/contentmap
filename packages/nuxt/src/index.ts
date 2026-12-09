@@ -2,6 +2,7 @@ import {
   BuildFailedError,
   createBuilder,
   formatDiagnostics,
+  type BuildResult,
   type Builder,
   type BuilderEvent,
   type BuilderOptions
@@ -104,17 +105,16 @@ export function contentmapModule(options: NuxtModuleOptions = {}): ContentmapNux
       nitroCompiler.paths = { ...nitroCompiler.paths, ...paths }
 
       const result = await builder.build()
-      if (result.errors > 0) {
-        // `nuxt build` fails on exactly what makes `contentmap build` exit 1.
-        // `nuxt prepare` only generates types — failing it would break every
-        // install that runs it — and dev reports and carries on, as
-        // `contentmap dev` does.
-        if (!nuxt.options.dev && !nuxt.options._prepare) {
-          await builder.close()
-          throw new BuildFailedError(result)
-        }
-        process.stderr.write(`${formatDiagnostics(result)}\n`)
+      // `nuxt build` fails on exactly what makes `contentmap build` exit 1.
+      // `nuxt prepare` only generates types — failing it would break every
+      // install that runs it — and dev reports and carries on, as
+      // `contentmap dev` does.
+      if (result.errors > 0 && !nuxt.options.dev && !nuxt.options._prepare) {
+        await builder.close()
+        throw new BuildFailedError(result)
       }
+      // Warnings as well as errors, as `contentmap build` prints them.
+      report(result)
 
       // `nuxt prepare` exists to produce types without building. Starting a
       // watcher there leaves the command hanging.
@@ -123,16 +123,16 @@ export function contentmapModule(options: NuxtModuleOptions = {}): ContentmapNux
         return
       }
 
-      if (watch) {
+      // Only under `nuxt dev`. Checking `watch` alone, which defaults to true,
+      // had `nuxt build` watch the content for as long as the process lived.
+      if (watch && nuxt.options.dev) {
         nuxt.hook('close', (async () => {
           await builder.close()
         }) as never)
         // A late subscriber is replayed the first build, reported above.
         let live = false
         builder.on(event => {
-          if (live && event.type === 'build:end' && event.result.errors > 0) {
-            process.stderr.write(`${formatDiagnostics(event.result)}\n`)
-          }
+          if (live && event.type === 'build:end') report(event.result)
         })
         live = true
         await builder.watch()
@@ -172,3 +172,9 @@ function warnOnStderr(event: BuilderEvent): void {
  */
 const module: ContentmapNuxtModule = contentmapModule()
 export default module
+
+/** A build's errors and warnings, in the CLI's format. Nothing when it had none. */
+function report(result: BuildResult): void {
+  const text = formatDiagnostics(result)
+  if (text) process.stderr.write(`${text}\n`)
+}

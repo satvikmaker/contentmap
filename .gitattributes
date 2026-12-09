@@ -1,0 +1,4 @@
+# Check text out with LF everywhere. Fixtures, READMEs and expected outputs
+# are compared byte for byte, and Git on Windows would otherwise check them
+# out with CRLF. Code that must accept CRLF is tested with explicit strings.
+* text=auto eol=lf

@@ -150,6 +150,8 @@ interface Sink {
   notes: Note[]
   carry: ts.Node[]
   install: Set<string>
+  /** The document type being translated, to recognise a reference to itself. */
+  self?: ts.ObjectLiteralExpression
 }
 
 /** Names the generated transform declares, kept clear of the user's own. */
@@ -220,7 +222,7 @@ export function migrateContentlayer(file: ts.SourceFile): EmitPlan {
     const key = collectionKey(typeName)
     const plan: CollectionPlan = { key, name: key, typeName, directory: contentDir, fields: [] }
     exported.push([exportName(typeName), key])
-    const sink: Sink = { key, notes, carry, install }
+    const sink: Sink = { key, notes, carry, install, self: object }
 
     const pattern = prop(object, 'filePathPattern')
     const include = stringOf(pattern)
@@ -500,17 +502,31 @@ function fieldType(
       })
       return 'z.unknown()'
     }
-    case 'reference':
+    case 'reference': {
+      // `of: Post` inside Post. `ctx.documents()` on a transform's own
+      // collection is a cycle the build aborts on, so the general hint sent
+      // a self-reference straight into a failed build.
+      const target = resolveObject(file, prop(def, 'of'))
+      const own = target !== undefined && target === sink.self
+      const field = name.replace(/\[\]$/, '')
+      // contentlayer stored a reference as the target's `_id`, its path
+      // under the content directory, which is `_meta.filePath` here.
+      const lookup = name.endsWith('[]')
+        ? `(await ctx.siblings()).filter(other => doc.${field}?.includes(other._meta.filePath))`
+        : `(await ctx.siblings()).find(other => other._meta.filePath === doc.${field})`
       sink.notes.push({
         kind: 'review',
         collection: sink.key,
         subject: name,
         message: 'became z.string() holding the referenced id',
-        hint:
-          'Resolve it in a transform with `ctx.documents("<collection>")`, which is how ' +
-          'contentmap does cross-collection references.'
+        hint: own
+          ? `It refers to this same type. Look it up among the other documents in transform: \`${lookup}\`. ` +
+            'Reading the collection itself through `ctx.documents()` is a cycle.'
+          : 'Resolve it in a transform with `ctx.documents("<collection>")`, which is how ' +
+            'contentmap does cross-collection references.'
       })
       return 'z.string()'
+    }
     case 'image':
       sink.install.add('@contentmap/image')
       sink.notes.push({
@@ -661,7 +677,10 @@ function buildTransform(
     props.push(`${propertyKey(entry.name)}: ${moved.text}`)
     sink.notes.push({ kind: 'review', collection: sink.key, subject, ...describe(moved) })
   }
-  if (!hasBody && props.length === 0) return undefined
+  // A data type with nothing computed still needs a transform when it carries
+  // contentlayer's `type` field; returning none left the field the report
+  // promised off every document.
+  if (!hasBody && props.length === 0 && !shape.carriesType) return undefined
 
   const { doc, ctx, body } = shape.locals
   const head = `${awaits ? 'async ' : ''}(${doc}, ${ctx}) =>`
@@ -930,10 +949,18 @@ function bodyNote(key: string, shape: Shape): Note {
       subject: shape.bodyField,
       message:
         'rebuilt the way contentlayer shaped it — `raw` and `code` — and compiled by @contentmap/mdx',
+      // `useMDXComponent` lives in next-contentlayer2, which the CLI's Remove
+      // line uninstalls, so "keeps working" held only until the user did
+      // what the same run told them to. Its replacements are not installed
+      // either: mdx-bundler came in with contentlayer and goes out with it.
       hint:
-        "`code` runs under mdx-bundler's `getMDXComponent`, so `useMDXComponent(post.body.code)` " +
-        'keeps working, and so does `run()` from @mdx-js/mdx. Imports inside .mdx files are not ' +
-        'bundled; pass those components when rendering.'
+        '`useMDXComponent` comes from next-contentlayer2 (or next-contentlayer), which stops ' +
+        "working once you uninstall it. `compat: 'mdx-bundler'` keeps `code` in the shape " +
+        'mdx-bundler reads, so replace ' +
+        'it with `getMDXComponent` from `mdx-bundler/client` (`npm i mdx-bundler`), or render ' +
+        'with `run()` from @mdx-js/mdx (`npm i @mdx-js/mdx`). Neither is a dependency of your ' +
+        'project yet: contentlayer brought mdx-bundler with it. Imports inside .mdx files are ' +
+        'not bundled; pass those components when rendering.'
     }
   }
   return {
@@ -1031,16 +1058,24 @@ function policies(options: ts.ObjectLiteralExpression | undefined, notes: Note[]
       hint: "Keep the default and fix what it reports, or set `onValidationError: 'skip'` for contentlayer's behaviour."
     })
   } else {
-    const mapped = (
-      { 'skip-warn': 'skip', skip: 'ignore', fail: 'fail' } as Record<string, string>
+    // The three values contentlayer2's `Flags` type allows. `skip-ignore`
+    // drops the document without a word, which is contentmap's `ignore`.
+    const known = (
+      { 'skip-warn': 'skip', 'skip-ignore': 'ignore', fail: 'fail' } as Record<string, string>
     )[missing]
-    if (mapped && mapped !== 'fail') out.push(`onValidationError: '${mapped}'`)
+    // Any other value, such as `'skip'`, contentlayer2 treats as skip-warn:
+    // it fails only on `'fail'`, stays quiet only on `'skip-ignore'`, and
+    // otherwise prints the problems and leaves the document out (0.5.8,
+    // errors/aggregate.js). Falling back to contentmap's default failed the
+    // build on documents contentlayer had skipped.
+    const mapped = known ?? 'skip'
+    if (mapped !== 'fail') out.push(`onValidationError: '${mapped}'`)
     notes.push({
       kind: 'review',
       subject: 'onMissingOrIncompatibleData',
-      message: mapped
+      message: known
         ? `\`'${missing}'\` became \`onValidationError: '${mapped}'\``
-        : `\`'${missing}'\` has no equivalent, so contentmap's default applies`
+        : `\`'${missing}'\` is not one of contentlayer's values, which it treats as \`'skip-warn'\`, so it became \`onValidationError: 'skip'\``
     })
   }
 

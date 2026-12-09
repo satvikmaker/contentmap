@@ -394,14 +394,15 @@ describe('vite dev server', () => {
 })
 
 describe('next adapter', () => {
-  fixtureTest('looks like a plain config to everything except await', async ({ fixture }) => {
+  fixtureTest('awaits to a plain config, once generation is on disk', async ({ fixture }) => {
     await seed(fixture)
     const config = withContentmap({ reactStrictMode: true }, { root: fixture.dir, watch: false })
 
-    // An enumerable `then` would make the config itself look like a promise.
-    expect(Object.keys(config)).toEqual(['reactStrictMode'])
+    // `then` is an ordinary property, so a plugin that copies the config
+    // (`withMDX(withContentmap(config))`) copies it too. Serialised, it is
+    // still the config alone.
+    expect(Object.keys(config)).toEqual(['reactStrictMode', 'then'])
     expect(JSON.parse(JSON.stringify(config))).toEqual({ reactStrictMode: true })
-    expect(Object.prototype.propertyIsEnumerable.call(config, 'then')).toBe(false)
 
     // Awaiting blocks until generation is on disk, which is how Next avoids
     // compiling against output that does not exist yet.
@@ -672,6 +673,8 @@ describe('every integration fails where the CLI fails, and runs afterBuild alike
     webpack: async (dir, dev) => {
       const taps: (() => Promise<void>)[] = []
       new ContentmapWebpackPlugin({ root: dir, watch: false }).apply({
+        // Dev is webpack watching: `compiler.watch()` sets watchMode.
+        watchMode: dev,
         options: { mode: dev ? 'development' : 'production', resolve: {} },
         hooks: {
           beforeCompile: { tapPromise: (_n: string, fn: () => Promise<void>) => taps.push(fn) }
