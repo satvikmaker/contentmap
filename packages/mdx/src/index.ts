@@ -62,7 +62,7 @@ export interface MdxOptions {
  * import { run } from '@mdx-js/mdx'
  * import * as runtime from 'react/jsx-runtime'
  *
- * const { default: Content } = await run(doc.code, { ...runtime, baseUrl: import.meta.url })
+ * const { default: Content } = await run(doc.code, runtime)
  * ```
  *
  * `run` evaluates JavaScript, which is how every tool in this space renders
@@ -71,20 +71,27 @@ export interface MdxOptions {
  * is unaffected: this is opt-in, lives in its own package, and a project that
  * never imports it never pays for it.
  */
+/** The base every function body is compiled with. See `compile`. */
+const MACHINE_INDEPENDENT_BASE = 'file:///'
+
 export function mdx(options: MdxOptions = {}): MdxCompiler {
   return {
     name: 'mdx',
     async compile(input: RenderInput, callOptions?: unknown): Promise<string> {
       const merged = { ...options, ...(callOptions as MdxOptions | undefined) }
       const imports: Import[] = []
-      // No `baseUrl`, ever. Given one, MDX bakes it into the output to resolve
-      // relative imports against, and that is a `file://` URL naming a
-      // directory on the machine that ran the build — shipped in every
-      // document that imports anything, and pointing nowhere once the page
-      // renders anywhere else. Without it, the output reads the base from
-      // `run()`'s options, and only a document that imports needs one.
+      // MDX bakes `baseUrl` into a function body that imports anything, and
+      // without one `run()` must be given it or throws. The document's own
+      // URL, as 1.2.1 used, put the build machine's directory into every such
+      // document. A fixed `file:///` names no machine and keeps `run(code,
+      // runtime)` working with no `baseUrl`. It never resolves anything that
+      // matters: MDX leaves bare and `node:` specifiers and full URLs as
+      // written, and the relative ones it would resolve against it are
+      // refused below. Not for `program`, where MDX would resolve
+      // `./note.jsx` against it before esbuild could bundle the real file.
       const settings = (outputFormat: 'function-body' | 'program') => ({
         outputFormat,
+        ...(outputFormat === 'function-body' ? { baseUrl: MACHINE_INDEPENDENT_BASE } : {}),
         development: merged.development ?? false,
         ...(merged.remarkPlugins ? { remarkPlugins: merged.remarkPlugins as never } : {}),
         // Last, so it also sees an import a user's plugin added.
