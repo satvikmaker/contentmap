@@ -1,0 +1,141 @@
+---
+title: contentmap vs Nuxt Content
+description: Nuxt Content against contentmap on Nuxt. Validation, dates and types, what reaches the browser, and where Nuxt Content's Vue integration wins.
+sidebar:
+  order: 16
+  label: Nuxt Content
+---
+
+import { LinkCard } from '@astrojs/starlight/components'
+import BenchmarkVs from '~/components/BenchmarkVs.astro'
+
+[Nuxt Content](https://content.nuxt.com) is the Nuxt team's content module. Version 3 reads Markdown, YAML, JSON and CSV from `content/`, stores each collection in an SQL database, and gives you `queryCollection()` to query it from pages and server routes, with `<ContentRenderer>` to render Markdown that can contain Vue components. It had 1.3 million npm downloads in the month to 9 December 2026. As of that date it is actively maintained, and its latest release is 3.17.0, from 17 November 2026.
+
+The difference is what happens before a page runs. Nuxt Content stores frontmatter as it finds it and leaves the checking to you. contentmap validates every document in the build, fails it on invalid content, and hands your pages values whose types are true. It also works outside Nuxt.
+
+## At a glance
+
+|                              | contentmap 1.2                                              | Nuxt Content 3.17                                                             |
+| ---------------------------- | ----------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| Tied to                      | nothing: a CLI, plus integrations for Vite, Next.js, Nuxt, Astro and webpack | Nuxt                                                                          |
+| Content                      | Markdown, MDX, YAML, JSON, JSONC and TOML files, custom parsers, and remote JSON | Markdown with MDC syntax, YAML, JSON and CSV, from local files or a Git repository |
+| Schema                       | any [Standard Schema](https://standardschema.dev) validator: zod, valibot, arktype, effect | zod or valibot out of the box, turned into JSON Schema for the database columns and the types |
+| Invalid frontmatter          | the build fails, naming the file, line and field            | stored as written; the build succeeds                                         |
+| Unknown frontmatter keys     | reported, with a did-you-mean hint                          | kept under `meta`, without a message                                          |
+| Dates                        | `z.coerce.date()` gives a `Date`, typed as one              | stored and typed as strings                                                   |
+| Output                       | ES modules in `.contentmap`: an index of light fields and one module per document | an SQLite database at build time, and a compressed dump of each collection for the browser |
+| Querying                     | typed `select`, `where`, `sortBy`, `groupBy`, `limit`; synchronous | `queryCollection()`, an SQL query builder; asynchronous                       |
+| Rendering                    | opt-in: an HTML string from marked or unified, compiled MDX from `@contentmap/mdx` | `<ContentRenderer>`, with Vue components in Markdown                          |
+| A query in the browser       | reads the index the page imported; `load()` imports one document | downloads the collection's dump, bodies included, into SQLite compiled to WebAssembly |
+| Activity, as of 9 Dec 2026   | 1.2.1 released 9 Dec 2026                                   | 3.17.0 released 17 Nov 2026                                                   |
+
+The Nuxt Content column was read from the published 3.17.0 package, its source and its documentation. The validation, date and unknown-key rows were checked by running `nuxt generate` on Nuxt 4.7.1 with Nuxt Content 3.17.0 on 9 December 2026.
+
+## Measured
+
+<BenchmarkVs tool="nuxt-content" reason="Nuxt Content runs inside a Nuxt build, so it isn't benchmarked standalone." />
+
+## Where contentmap is better
+
+### Invalid content fails the build
+
+Nuxt Content's documentation says a collection schema enforces data consistency. In 3.17.0 the schema shapes the database and the types; it does not reject a document. With this schema:
+
+```ts title="content.config.ts"
+import { defineCollection, defineContentConfig } from '@nuxt/content'
+import { z } from 'zod'
+
+export default defineContentConfig({
+  collections: {
+    blog: defineCollection({
+      type: 'page',
+      source: 'blog/*.md',
+      schema: z.object({ date: z.coerce.date(), category: z.string(), draft: z.boolean().default(false) })
+    })
+  }
+})
+```
+
+three posts, one with `category: 5`, one with neither `date` nor `category`, and one with a misspelt `catgeory: typo` beside its `category`, all built. `nuxt generate` exited 0. The page received `category` as the string `"5"`, `date` and `category` as `null` for the second post, and `catgeory` in the third post's `meta`.
+
+contentmap, given the same files and the same schema, stops the build. For the first and third posts:
+
+```txt
+✖ contentmap — 1 error, 1 warning in 2 documents (0 ok)
+
+  Validation (1)
+  └─ bad.md:4:1
+     category     Invalid input: expected string, received number
+                    2 | title: Bad
+                    3 | date: 2026-01-03
+                  > 4 | category: 5
+                      | ^
+                    5 | ---
+                    6 |
+
+  Unknown field (1, warn)
+  └─ good.md:5:1
+     catgeory     "catgeory" is not in the schema and was discarded
+                  Did you mean "category"?
+                    3 | date: 2026-01-01
+                    4 | category: news
+                  > 5 | catgeory: typo
+                      | ^
+                    6 | ---
+                    7 |
+
+✖ Build failed — 1 error. Run with --on-validation-error=warn to build anyway.
+```
+
+The post without a category fails on that field too. `nuxt build` through [`@contentmap/nuxt`](/contentmap/docs/frameworks/nuxt/) fails on exactly what makes the CLI exit 1, and `npx contentmap check` runs the same checks in CI without building the site. See [schemas](/contentmap/docs/guides/schemas/).
+
+### Types that match the values
+
+The type Nuxt Content generated for that collection was:
+
+```ts
+interface BlogCollectionItem extends PageCollectionItemBase {
+  date: string
+  category: string
+  draft: boolean
+}
+```
+
+`date` is a string even though the schema says `z.coerce.date()`, because dates are stored as text. `category` is a `string`, and the post without one returned `null`. Code that trusts the type, `post.category.toUpperCase()`, fails at runtime.
+
+In contentmap the document type is inferred from the schema after validation, and nothing that fails validation reaches your code. `date` is a `Date` in the type and at runtime, so `post.date.getFullYear()` needs no parsing.
+
+### Listing doesn't download bodies
+
+When `queryCollection()` runs in the browser, on client-side navigation for example, Nuxt Content downloads that collection's database dump and loads it into SQLite compiled to WebAssembly. The dump holds every document, bodies included, so a blog index that shows titles still fetches every post once. It is compressed and cached in `localStorage`, and later queries run locally.
+
+contentmap splits each collection into an index of light fields and one module per document. A listing imports the index; a post page's `load()` imports that one post:
+
+```vue title="app/pages/blog/index.vue"
+<script setup lang="ts">
+import { blog } from 'contentmap/generated'
+
+const posts = blog.select('title', 'path', 'date').sortBy('date', 'desc').all()
+</script>
+```
+
+The query is synchronous and typed: `posts` is an array of exactly `title`, `path` and `date`. See [querying](/contentmap/docs/guides/querying/).
+
+### Any validator, and no database
+
+Nuxt Content takes zod or valibot out of the box. contentmap takes any Standard Schema validator: zod, valibot, arktype and effect are tested for parity. And there is no database to install: at build time Nuxt Content 3.17.0 uses the native `better-sqlite3` module unless you opt into Node's built-in SQLite with `experimental.sqliteConnector: 'native'`, and serverless deployments need a database service. contentmap writes files, and your pages import them.
+
+### Not tied to Nuxt
+
+`contentmap build` writes plain ES modules, so the collections a Nuxt site reads can also feed a Next.js app, an Astro site, or a Node script that writes a feed, with the same types and checks. `@contentmap/nuxt` registers the import for the app and for Nitro's server routes ([details](/contentmap/docs/frameworks/nuxt/)).
+
+## Where Nuxt Content is the better choice
+
+- **Vue components in Markdown.** MDC syntax and `<ContentRenderer>` let an author write `::alert` in a Markdown file and get your Vue component. contentmap renders Markdown to an HTML string for `v-html`, or compiles MDX that you evaluate yourself; there is no equivalent of MDC.
+- **Nuxt Studio**, for editing content visually and committing it back to Git.
+- **Helpers for docs and blogs**: `queryCollectionNavigation()`, `queryCollectionItemSurroundings()` for previous and next links, `queryCollectionSearchSections()` for search, and titles and descriptions taken from the first heading and paragraph when the frontmatter has none.
+- **Content outside the repository at runtime.** A collection can read from a Git repository, and a deployment can query PostgreSQL, Cloudflare D1 or LibSQL on the server. contentmap builds from what it can read during the build.
+
+## Moving over
+
+<LinkCard title="Migrating from Nuxt Content" href="/contentmap/docs/migrate/from-nuxt-content/" description="Replace content.config.ts and queryCollection() with a contentmap config and typed queries, on the same Nuxt app." />

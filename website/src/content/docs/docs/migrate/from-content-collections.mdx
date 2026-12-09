@@ -1,0 +1,148 @@
+---
+title: From Content Collections
+description: 'Move a Content Collections project to contentmap: the schema lifted as-is, _meta on the context, onSuccess as afterBuild, and what to fix by hand.'
+sidebar:
+  order: 4
+---
+import { Steps } from '@astrojs/starlight/components'
+
+Content Collections is actively maintained (its latest release was on 2026-12-02, as of 2026-12-09), and it is the closest of the three incumbents to contentmap. Both validate with a [Standard Schema](https://standardschema.dev) library and spell a collection almost the same way, so the codemod lifts your schema rather than rebuilding it.
+
+What changes when you move: contentmap writes each collection as a small index plus one module per document rather than one array, ships integrations for Nuxt and webpack as well as Vite and Next, and builds a referenced collection on demand, so relations do not depend on the order collections are declared in. The [comparison](/contentmap/docs/compare/alternatives/) goes further.
+
+```sh
+npx @contentmap/migrate --dry-run
+```
+
+The [overview](/contentmap/docs/migrate/) covers the options and the report.
+
+## What converts
+
+| Content Collections | contentmap |
+| --- | --- |
+| `defineConfig({ content: [posts] })` or `collections: [...]` | `collections: { posts }`, keyed by the variable name |
+| `schema` | lifted verbatim, with any shared schema or helper it names |
+| `directory`, `include`, `exclude`, `parser`, `typeName` | kept |
+| `defineSingleton` | `single: true` |
+| `doc._meta.path` in a transform | `ctx.meta.path` |
+| a transform with no context parameter | gains one |
+| method syntax, `transform(doc) { … }` | an arrow function |
+| per-collection `onSuccess(docs)` | an entry in the `afterBuild` array |
+| config-level `cache` | dropped, with a note |
+| `hooks` | reported as having no equivalent |
+
+Your context parameter keeps the name you gave it. Given `(document, context) => …`, the codemod writes `context.meta`, not `ctx.meta`. (An earlier version always wrote `ctx`, which the svgl migration below caught.)
+
+## _meta moves to the context
+
+contentmap validates first and hands the transform only what the schema produced, so provenance lives on the context rather than on the document:
+
+```ts del={1} ins={2}
+transform: doc => ({ ...doc, slug: doc._meta.path })
+transform: (doc, ctx) => ({ ...doc, slug: ctx.meta.path })
+```
+
+The field names are the same (`path`, `filePath`, `fileName`, `directory`, `extension`); contentmap adds `id` and `slug`. The generated documents still carry them, as `_meta` on each document.
+
+## What to fix by hand
+
+These are carried over as written and need editing before they run. The report flags the transform, but not each of these:
+
+- **A destructured `_meta`.** `({ _meta, ...post }, context) => …` is left as it is, and `_meta` is then undefined. Read it from the context: `context.meta.path`.
+- **`documents()` is async, and its documents are transformed.** Content Collections returns an array of documents as the other collection's schema shaped them; contentmap returns a promise of fully transformed documents, because the other collection is built on demand. Add `await`, and check any code that relied on the untransformed shape:
+
+  ```ts del={1} ins={2}
+  const author = documents(authors).find(a => a.ref === post.author)
+  const author = (await ctx.documents(authors)).find(a => a.ref === post.author)
+  ```
+
+  Or use `await ctx.resolve(authors, id)`, which fails the build with the file named when the id does not exist. See [references](/contentmap/docs/guides/references/).
+- **`collection.documents()`**, for the other documents in the same collection, becomes `await ctx.siblings()`. It returns the schema-validated documents, without the current one.
+- **`cache()` takes a function of no arguments.** The report says `cache()` has no equivalent; it does. `ctx.cache(input, fn, { key })` runs `fn` once and reuses the result until `input` or the config changes, but `fn` receives nothing, so close over the value instead:
+
+  ```ts del={1} ins={2}
+  const html = await cache(doc.content, async content => render(content))
+  const html = await ctx.cache(doc.content, () => render(doc.content))
+  ```
+
+  The result is stored under `.contentmap/.cache`, keyed on the input, the optional `key` and a digest of the config, so it survives between runs of `contentmap build`.
+- **`compileMarkdown` and `compileMDX`.** Calls into `@content-collections/markdown` or `@content-collections/mdx` are carried over and reported, because the migration replaces those packages. Use `await ctx.markdown()` with a renderer such as `@contentmap/markdown` or `@contentmap/unified`, or `await ctx.mdx()` with `@contentmap/mdx`. See [rendering](/contentmap/docs/guides/rendering/).
+
+A finished transform for a post with an author reference and rendered HTML:
+
+```ts title="contentmap.config.ts"
+import { defineCollection, defineConfig } from 'contentmap'
+import { markdown } from '@contentmap/markdown'
+import { z } from 'zod'
+
+const authors = defineCollection({
+  directory: 'content/authors',
+  include: '*.yaml',
+  schema: z.object({ name: z.string() })
+})
+
+const posts = defineCollection({
+  directory: 'content/posts',
+  include: '*.md',
+  schema: z.object({ title: z.string(), author: z.string(), content: z.string() }),
+  transform: async (post, context) => ({
+    ...post,
+    slug: context.meta.path,
+    author: await context.resolve(authors, post.author),
+    html: await context.markdown()
+  })
+})
+
+export default defineConfig({ collections: { authors, posts }, renderer: markdown() })
+```
+
+## onSuccess to afterBuild
+
+Each collection's `onSuccess(docs)` becomes one hook in `afterBuild`, given the same documents:
+
+```ts
+afterBuild: async ctx => {
+  // the posts documents content-collections passed to onSuccess
+  const docs = ctx.documents('posts')
+  console.log(`${docs.length} posts`)
+}
+```
+
+The difference is timing: it runs once every collection is written, not when that one collection finishes. It runs after every successful build, under the CLI and every integration, and is skipped by `contentmap check`.
+
+## Swap the integration
+
+<Steps>
+
+1. Replace the adapter: `withContentCollections` from `@content-collections/next` with [`withContentmap`](/contentmap/docs/frameworks/next/), or the `@content-collections/vite` plugin with [`@contentmap/vite`](/contentmap/docs/frameworks/vite/).
+2. In `tsconfig.json`, replace `"content-collections": ["./.content-collections/generated"]` with `"contentmap/generated": ["./.contentmap"]`.
+3. Update imports. Content Collections generates an array per collection; contentmap generates a query:
+
+   ```ts del={1} ins={2-3}
+   import { allPosts } from 'content-collections'
+   import { posts } from 'contentmap/generated'
+   const allPosts = posts.all()
+   ```
+
+   `all()` returns the index, which leaves out heavy fields (`content`, `html`, `mdx`, `body`, `raw` by default). For a page that renders one document, use `await posts.load(id)`. See [querying](/contentmap/docs/guides/querying/).
+4. Remove `@content-collections/*` once `npx contentmap build` passes, and delete `content-collections.ts`.
+
+</Steps>
+
+## A real migration: svgl
+
+[svgl](https://github.com/pheralb/svgl) at [`b496499`](https://github.com/pheralb/svgl/commit/b49649915224db817b89ff400b940a2a93bdb3d3): a SvelteKit site whose docs run through shiki, autolinked headings, external-link rewriting and two rehype plugins of its own. It goes through `@contentmap/vite`, and its markdown through `@contentmap/unified` because of those plugins.
+
+| | content-collections | contentmap |
+| --- | --- | --- |
+| Install, added to a Svelte + Vite baseline | +122 packages, +56.4 MB | +116 packages, +11.9 MB |
+| Generated data | 196 kB | 116 kB |
+| Application code changed | — | 6 files, +19 −14 |
+| Whole `node_modules` | 341.6 MB | 333.5 MB |
+
+Every field the two tools derive from content came out identical: `html` (shiki highlighting included), `content`, `tableOfContents`, `title`, `description` and both URL fields. The only two that differ, `createdAt` and `updatedAt`, are read with `fs.stat` from the source file, and the two checkouts were written to disk four seconds apart.
+
+What is worth saying plainly:
+
+- **The package count barely moves**, because `@contentmap/unified` brings the remark and rehype tree with it; that renderer is the heavy option, and [its page](/contentmap/docs/packages/unified/) says so. The size is what changes, 56.4 MB to 11.9 MB. A project that does not need rehype plugins can use `@contentmap/markdown` and install far less than either.
+- **Two bugs came out of it**, both found by building rather than reading. The codemod spelled the context `ctx` whatever the config called it, so svgl's `(document, context) => …` produced a config referring to a parameter that did not exist. And `@contentmap/unified` did not accept `[plugin, options]`, the way the remark and rehype ecosystem configures plugins, so every document failed on the first real config that used one. Both are fixed.

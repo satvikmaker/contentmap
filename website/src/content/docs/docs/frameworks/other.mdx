@@ -1,0 +1,146 @@
+---
+title: Other setups
+description: Run contentmap without an integration, from package scripts, Eleventy, Remix, plain Node and CI, or drive the builder from your own code with createBuilder.
+sidebar:
+  order: 6
+---
+import Install from '~/components/Install.astro'
+
+No integration is required. `contentmap build` writes plain ES modules to disk, and anything that can import a file can use them. This is the route for static site generators without a Vite or webpack pipeline, for Node scripts, for CI, and for any framework whose integration you would rather not depend on.
+
+<Install pkg="contentmap zod" />
+
+## In package scripts
+
+Build content before your framework builds, and run the watcher beside its dev server:
+
+```json title="package.json"
+{
+  "scripts": {
+    "build": "contentmap build && your-framework build",
+    "dev:content": "contentmap dev",
+    "dev:site": "your-framework dev"
+  }
+}
+```
+
+Run `dev:content` and `dev:site` in two terminals, or with whatever process runner you already use. `contentmap build` exits 1 when the build has errors, so `&&` stops the framework build on invalid content, the same failure an integration would raise.
+
+`contentmap dev` builds, prints the report, then watches your content and config. A failed build does not exit; it keeps watching and rebuilds on the next change. Stop it with Ctrl-C.
+
+## Importing without an alias
+
+`contentmap/generated` is an alias that the integrations and your `tsconfig.json` paths provide. Without either, import the output directory by path. The directory carries its own `package.json` with `"type": "module"`, so Node loads it as ESM whatever your project's own setting:
+
+```js title="scripts/rss.mjs"
+import { writeFile } from 'node:fs/promises'
+import { posts } from '../.contentmap/index.js'
+
+const items = posts.select('title', 'slug', 'date').sortBy('date', 'desc').limit(20).all()
+await writeFile('public/feed.json', JSON.stringify(items))
+```
+
+The migrated tailwind-nextjs-starter-blog generates its RSS feed exactly like this. The generated modules import `contentmap/runtime`, so `contentmap` must be installed in the project. TypeScript picks up the `index.d.ts` written beside `index.js`.
+
+For work that needs every document at once, such as a feed, a search index or tag counts, an [`afterBuild` hook](/contentmap/docs/guides/after-build/) is usually better than a separate script. It runs inside every build, under the CLI and every integration alike, with every document in hand.
+
+## Eleventy
+
+Eleventy has no Vite or webpack step to hook into, so build content first and hand it over as data. The least fragile way is a JSON data file written by `afterBuild`, because Eleventy reads data files from its input directory on every build:
+
+```ts title="contentmap.config.ts"
+import { defineCollection, defineConfig } from 'contentmap'
+import { z } from 'zod'
+
+const posts = defineCollection({
+  directory: 'content/posts',
+  include: '**/*.md',
+  schema: z.object({ title: z.string(), date: z.coerce.date(), content: z.string() }),
+  transform: (doc, ctx) => ({ ...doc, slug: ctx.meta.slug })
+})
+
+export default defineConfig({
+  collections: { posts },
+  afterBuild: ctx =>
+    ctx.writeFile('_data/posts.json', JSON.stringify(ctx.documents(posts)))
+})
+```
+
+```json title="package.json"
+{
+  "scripts": {
+    "build": "contentmap build && eleventy",
+    "dev:content": "contentmap dev",
+    "dev:site": "eleventy --serve"
+  }
+}
+```
+
+`ctx.writeFile` skips the write when the bytes have not changed, writes atomically, and is ignored by contentmap's own watcher, so it never triggers a second build. JSON turns `Date` values into ISO strings; format them in your templates.
+
+Eleventy 3 also loads ESM data files, so a `_data/posts.js` that does `export default posts.all()` after importing `../.contentmap/index.js` works for builds too.
+
+## Remix and other Vite-based frameworks
+
+Remix on Vite, and React Router 7 which succeeds it, take [`@contentmap/vite`](/contentmap/docs/frameworks/vite/). A project still on the classic Remix compiler has no Vite config; use the package scripts above and a `tsconfig.json` path for `contentmap/generated`.
+
+## In CI
+
+```sh
+npx contentmap check --json > contentmap-report.json
+```
+
+`check` validates everything without writing anything and skips `afterBuild`. It exits 1 when there are errors. `--json` prints a stable, versioned report to stdout for annotations or dashboards; see the [CLI reference](/contentmap/docs/reference/cli/#json) for its shape.
+
+For builds that read remote content, `--frozen` refuses to touch the network and fails if a remote collection has no cached copy, so CI builds from exactly the data you cached or committed:
+
+```sh
+npx contentmap build --clean --frozen
+```
+
+`--clean` removes the previous output first but keeps the cache, so the two flags work together. [Diagnostics and CI](/contentmap/docs/guides/diagnostics-and-ci/) covers caching the output directory between runs.
+
+## From your own code
+
+`createBuilder` is the builder every integration and the CLI use. It does no I/O until you call a method.
+
+```ts title="scripts/build-content.ts"
+import { BuildFailedError, createBuilder, formatDiagnostics } from 'contentmap'
+
+const builder = createBuilder({ root: process.cwd() })
+
+const result = await builder.build()
+if (result.errors > 0) {
+  console.error(formatDiagnostics(result))
+  throw new BuildFailedError(result)
+}
+
+console.log(`${result.documents} documents in ${Math.round(result.durationMs)}ms`)
+const posts = builder.documentsOf('posts')
+
+await builder.close()
+```
+
+`build()` never throws on content errors. It returns a `BuildResult` with counts and every diagnostic, and you decide what an error means. Config errors (no config found, an invalid collection) do throw, as a `ConfigError` with a `hint`.
+
+To write your own integration, follow what the five official ones do: build once before the host resolves modules; in a production build, throw `BuildFailedError` when `result.errors > 0`; in development, print `formatDiagnostics(result)` and call `watch()`.
+
+```ts title="dev-content.ts"
+import { createBuilder, formatDiagnostics } from 'contentmap'
+
+const builder = createBuilder()
+
+builder.on(event => {
+  if (event.type === 'build:end' && event.result.errors > 0) {
+    console.error(formatDiagnostics(event.result))
+  }
+})
+
+await builder.build()
+const watcher = await builder.watch({ debounce: 100 })
+console.log(`watching ${watcher.paths.length} path(s)`)
+
+process.once('SIGINT', () => void builder.close())
+```
+
+A listener added with `on()` first receives every event already emitted, in order, so subscribe before the first build if you do not want it reported twice. The full surface (`build`, `watch`, `refreshContent`, `documentsOf`, `collectionNames`, `resolve`, `on`, `close`) is in the [configuration reference](/contentmap/docs/reference/configuration/#the-builder).

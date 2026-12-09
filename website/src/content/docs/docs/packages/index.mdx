@@ -1,0 +1,94 @@
+---
+title: Packages
+description: The 13 packages contentmap publishes, what each one is for, how to install it, and how to tell which ones your project needs.
+sidebar:
+  order: 0
+  label: Overview
+---
+import { CardGrid, LinkCard, Badge } from '@astrojs/starlight/components'
+import Install from '~/components/Install.astro'
+
+contentmap is one core package and twelve optional ones. The core reads, validates, transforms and emits your content; everything that renders, compiles, measures or indexes it is a separate package you add only when a collection needs it.
+
+<Install pkg="contentmap zod" />
+
+That is a complete install for JSON, YAML, TOML and Markdown frontmatter. zod is there as the validator; any [Standard Schema](https://standardschema.dev) library works instead.
+
+## One version, released together
+
+All 13 packages share a version number and are published in the same release: `@contentmap/shiki@1.2.1` is built and tested against `contentmap@1.2.1`. Every `@contentmap/*` package takes `contentmap` as a peer dependency, so upgrade them together and keep them on the same version. Changes are listed per release in the [release history](/contentmap/docs/project/release-history/).
+
+## Opt-in by design
+
+Core ships no Markdown renderer, no MDX compiler, no image decoder and no search engine. Each would be a dependency most projects do not use: a site of YAML data files should not install a Markdown parser, and a site rendering `.md` should never pay for the MDX toolchain. If a transform calls something you have not installed, the build says which package to add:
+
+```txt
+✖ contentmap — 1 error, 0 warnings in 1 document (0 ok)
+
+  Transform (1)
+  └─ a.md
+                  No renderer configured, but ctx.markdown() was called
+                  Install a renderer and set it in your config: `import markdown from "@contentmap/markdown"` then `renderer: markdown()`.
+```
+
+## Core
+
+| Package | What it is for | Install |
+| --- | --- | --- |
+| [`contentmap`](/contentmap/docs/packages/contentmap/) | The builder, the CLI and the 684-byte runtime. Parsers, validation, transforms, caching, watch mode, remote sources. | `contentmap` plus a validator |
+
+## Frameworks
+
+Each adapter runs the same build as `contentmap build`, inside your framework's own build and dev server. Pick the one for your framework, or none: a script that runs `contentmap build` works anywhere.
+
+| Package | What it is for | Install |
+| --- | --- | --- |
+| [`@contentmap/vite`](/contentmap/docs/frameworks/vite/) | One plugin for Vite, SvelteKit, SolidStart, Qwik, React Router, TanStack Start and Analog. | `@contentmap/vite` <Badge text="dev" variant="note" /> |
+| [`@contentmap/next`](/contentmap/docs/frameworks/next/) | Next.js on Turbopack and webpack alike. A build fails on exactly what fails `contentmap build`. | `@contentmap/next` <Badge text="dev" variant="note" /> |
+| [`@contentmap/nuxt`](/contentmap/docs/frameworks/nuxt/) | A Nuxt module that builds content before Nitro and reloads it in dev. | `@contentmap/nuxt` <Badge text="dev" variant="note" /> |
+| [`@contentmap/astro`](/contentmap/docs/frameworks/astro/) | A loader for Astro's content layer, so `getCollection()` serves contentmap collections. | `@contentmap/astro` |
+| [`@contentmap/webpack`](/contentmap/docs/frameworks/webpack/) | A plugin for webpack and Rspack. | `@contentmap/webpack` <Badge text="dev" variant="note" /> |
+
+## Rendering
+
+| Package | What it is for | Install |
+| --- | --- | --- |
+| [`@contentmap/markdown`](/contentmap/docs/packages/markdown/) | The light Markdown renderer, built on marked. One package, no transitive dependencies. | `@contentmap/markdown` |
+| [`@contentmap/unified`](/contentmap/docs/packages/unified/) | The remark and rehype pipeline, for projects that need its plugin ecosystem. | `@contentmap/unified` |
+| [`@contentmap/mdx`](/contentmap/docs/packages/mdx/) | MDX compiled at build time, components in and values out, with an mdx-bundler compatibility mode. | `@contentmap/mdx` |
+| [`@contentmap/shiki`](/contentmap/docs/packages/shiki/) | Syntax highlighting with VS Code grammars and themes, light and dark, for `@contentmap/markdown`. | `@contentmap/shiki` |
+
+## Assets and search
+
+| Package | What it is for | Install |
+| --- | --- | --- |
+| [`@contentmap/image`](/contentmap/docs/packages/image/) | Image dimensions read at build time, and thumbhash placeholders, so pages stop jumping. | `@contentmap/image` |
+| [`@contentmap/search`](/contentmap/docs/packages/search/) | Pagefind, Orama and MiniSearch indexes built from your collections after every build. | `@contentmap/search` plus one engine |
+
+## Tooling
+
+| Package | What it is for | Install |
+| --- | --- | --- |
+| [`@contentmap/migrate`](/contentmap/docs/migrate/) | A codemod from Contentlayer, Velite and Content Collections. Your original config is never touched. | Nothing: run `npx @contentmap/migrate` |
+
+## Which do I need?
+
+- **Only data files** (JSON, YAML, TOML, frontmatter fields) → `contentmap` and a validator. Nothing else.
+- **Markdown rendered to HTML** → [`@contentmap/markdown`](/contentmap/docs/packages/markdown/).
+- **Markdown with remark or rehype plugins** (math, directives, autolinked headings, `rehype-pretty-code`) → [`@contentmap/unified`](/contentmap/docs/packages/unified/), not markdown. marked has no remark or rehype support.
+- **Raw HTML in Markdown that must be stripped** → `@contentmap/unified`, which drops it by default. `@contentmap/markdown` passes it through. See [rendering safely](/contentmap/docs/guides/rendering/#rendering-on-the-page-safely).
+- **`.mdx` files with JSX and components** → [`@contentmap/mdx`](/contentmap/docs/packages/mdx/). It takes remark and rehype plugins itself, so you do not need unified as well.
+- **Highlighted code blocks** → with markdown, [`@contentmap/shiki`](/contentmap/docs/packages/shiki/). With unified or MDX, a rehype plugin such as `@shikijs/rehype` in `rehypePlugins` instead.
+- **Images referenced from content** → copying and URL rewriting are built into core. Add [`@contentmap/image`](/contentmap/docs/packages/image/) when you also want `width`, `height` and a placeholder.
+- **Search** → [`@contentmap/search`](/contentmap/docs/packages/search/) plus one engine: `minisearch`, `@orama/orama` with `@orama/plugin-data-persistence`, or `pagefind`.
+- **A framework** → its adapter from the table above. Anything not listed: run `contentmap build` before your own build, as described in [other frameworks](/contentmap/docs/frameworks/other/).
+- **Moving from another tool** → `npx @contentmap/migrate`. It installs nothing into your project.
+
+## Guides that combine them
+
+<CardGrid>
+  <LinkCard title="Rendering content" href="/contentmap/docs/guides/rendering/" description="Choosing a renderer, adding highlighting, headings, tables of contents and excerpts." />
+  <LinkCard title="Images and assets" href="/contentmap/docs/guides/images-and-assets/" description="Copying files, rewriting URLs, image dimensions and placeholders." />
+  <LinkCard title="Search" href="/contentmap/docs/guides/search/" description="A build-time index, the client code that loads it, and choosing an engine." />
+  <LinkCard title="Frameworks" href="/contentmap/docs/frameworks/" description="Wiring contentmap into Vite, Next.js, Nuxt, Astro and webpack." />
+</CardGrid>

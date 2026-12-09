@@ -1,0 +1,431 @@
+---
+/**
+ * Every benchmark run the project has published, newest first, and how each
+ * tool's numbers moved between the first and the latest. A new file in
+ * content/benchmarks/ adds a row; nothing is ever edited or removed.
+ */
+import { bundleOf, runId, runs, sourceUrl, toolIn, whereRan, type Run } from '~/lib/benchmarks'
+import { longDate, shortDate } from '~/lib/format'
+
+const TOOLS = [
+  { id: 'contentmap', label: 'contentmap' },
+  { id: 'content-collections', label: 'Content Collections' },
+  { id: 'velite', label: 'Velite' },
+  { id: 'contentlayer2', label: 'Contentlayer2' },
+  { id: 'contentlayer', label: 'Contentlayer' }
+].filter(t => runs.some(r => toolIn(r, t.id)?.installBytes !== undefined))
+
+const mb = (bytes: number) => (bytes / 1024 / 1024).toFixed(1)
+const oldest = runs[runs.length - 1]!
+const newest = runs[0]!
+
+/**
+ * Runs made the same way. Some packages ship a native binary per platform, so
+ * an install measured on Linux in the container and one measured on a laptop
+ * differ for reasons that have nothing to do with the tools.
+ */
+const kindOf = (r: Run): 'container' | 'host' => (r.environment?.image ? 'container' : 'host')
+const KIND_LABEL = { container: 'in the pinned container', host: 'on the host, outside a container' }
+const comparable = (['container', 'host'] as const)
+  .map(kind => ({ kind, runs: runs.filter(r => kindOf(r) === kind) }))
+  .find(g => g.runs.length >= 2)
+
+/** First and latest installed size of a tool, across the comparable runs. */
+function change(id: string) {
+  if (!comparable) return undefined
+  const measured = comparable.runs.filter(r => toolIn(r, id)?.installBytes !== undefined)
+  const last = measured[0]
+  const first = measured[measured.length - 1]
+  if (!first || !last || first === last) return undefined
+  const a = toolIn(first, id)!
+  const b = toolIn(last, id)!
+  return {
+    from: { run: first, bytes: a.installBytes!, packages: a.packages, version: a.version },
+    to: { run: last, bytes: b.installBytes!, packages: b.packages, version: b.version }
+  }
+}
+const changes = TOOLS.map(t => ({ ...t, change: change(t.id) })).filter(c => c.change)
+
+// The sparkline: installed size of each tool in every run, oldest on the left.
+const chronological = [...runs].reverse()
+const W = 560
+const H = 150
+const PAD = { left: 44, right: 12, top: 12, bottom: 26 }
+const maxBytes = Math.max(...runs.flatMap(r => r.tools.map(t => t.installBytes ?? 0)))
+const x = (i: number) =>
+  PAD.left + (chronological.length === 1 ? 0 : (i / (chronological.length - 1)) * (W - PAD.left - PAD.right))
+const y = (bytes: number) => PAD.top + (1 - bytes / maxBytes) * (H - PAD.top - PAD.bottom)
+type Point = { i: number; bytes: number; kind: 'container' | 'host' }
+const lines = TOOLS.map(t => {
+  const points = chronological
+    .map((r, i) => ({ i, bytes: toolIn(r, t.id)?.installBytes, kind: kindOf(r) }))
+    .filter((p): p is Point => p.bytes !== undefined)
+  // A line joins consecutive runs of the same kind only.
+  const segments = (['host', 'container'] as const)
+    .map(kind => ({ kind, points: points.filter(p => p.kind === kind) }))
+    .filter(seg => seg.points.length >= 2)
+  return { ...t, points, segments }
+})
+const ticks = [0, 0.5, 1].map(f => Math.round((maxBytes * f) / 1024 / 1024))
+const timings = (r: Run) =>
+  r.source === 'readme' ? 'not published' : r.timingsReliable ? 'published' : 'orientation only'
+---
+
+<div class="cm-history not-content">
+  <p class="lede">
+    {runs.length} runs, from {longDate(new Date(oldest.date))} to {longDate(new Date(newest.date))}. Every run is a
+    file in <a href="https://github.com/satvikmaker/contentmap/tree/main/website/content/benchmarks"
+      ><code>website/content/benchmarks/</code></a
+    >, published as it came out and never edited afterwards.
+  </p>
+
+  <figure class="chart">
+    <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-labelledby="cm-history-title">
+      <title id="cm-history-title">Installed size of each tool in every run, in MB</title>
+      {
+        ticks.map(t => (
+          <g>
+            <line x1={PAD.left} x2={W - PAD.right} y1={y(t * 1024 * 1024)} y2={y(t * 1024 * 1024)} class="grid" />
+            <text x={PAD.left - 8} y={y(t * 1024 * 1024) + 4} class="tick" text-anchor="end">
+              {t}
+            </text>
+          </g>
+        ))
+      }
+      {
+        chronological.map((r, i) => (
+          <text x={x(i)} y={H - 6} class="tick" text-anchor={i === 0 ? 'start' : i === chronological.length - 1 ? 'end' : 'middle'}>
+            {shortDate(new Date(r.date))}
+          </text>
+        ))
+      }
+      {
+        lines.map(l => (
+          <g class:list={['series', l.id]}>
+            {l.segments.map(seg => (
+              <polyline class={seg.kind} points={seg.points.map(p => `${x(p.i)},${y(p.bytes)}`).join(' ')} />
+            ))}
+            {l.points.map(p => (
+              <circle cx={x(p.i)} cy={y(p.bytes)} r="3.5" class={p.kind}>
+                <title>
+                  {l.label}: {mb(p.bytes)} MB
+                </title>
+              </circle>
+            ))}
+          </g>
+        ))
+      }
+    </svg>
+    <figcaption>
+      <span class="kind">Installed size, MB. Solid dots: runs in the container; hollow: runs on the host. Lines join runs made the same way, because native binaries differ between platforms.</span>
+      {
+        lines.map(l => (
+          <span class:list={['key', l.id]}>
+            <i />
+            {l.label}
+          </span>
+        ))
+      }
+    </figcaption>
+  </figure>
+
+  {
+    changes.length > 0 && comparable && (
+      <h3 class="changes-title">
+        What changed between the runs {KIND_LABEL[comparable.kind]}
+      </h3>
+    )
+  }
+  {
+    changes.length > 0 && (
+      <ul class="changes">
+        {changes.map(({ label, id, change: c }) => (
+          <li class:list={{ ours: id === 'contentmap' }}>
+            <strong>{label}</strong>
+            <span>
+              {mb(c!.from.bytes)} MB → {mb(c!.to.bytes)} MB
+              {c!.from.packages !== undefined && c!.to.packages !== undefined && c!.from.packages !== c!.to.packages && (
+                <>
+                  , {c!.from.packages} → {c!.to.packages} packages
+                </>
+              )}
+            </span>
+            <span class="muted">
+              {c!.from.version === c!.to.version ? c!.to.version : `${c!.from.version} → ${c!.to.version}`} ·{' '}
+              {shortDate(new Date(c!.from.run.date))} to {shortDate(new Date(c!.to.run.date))}
+            </span>
+          </li>
+        ))}
+      </ul>
+    )
+  }
+
+  <ol class="runs">
+    {
+      runs.map(r => {
+        const ours = bundleOf(r, 'contentmap')
+        const cc = bundleOf(r, 'content-collections')
+        return (
+          <li id={`run-${runId(r)}`}>
+            <header>
+              <a class="date" href={sourceUrl(r)}>
+                <time datetime={r.startedAt ?? r.date}>{longDate(new Date(r.date))}</time>
+              </a>
+              <span class:list={['tag', kindOf(r)]}>{kindOf(r) === 'container' ? 'container' : 'host'}</span>
+              {r.source === 'readme' && <span class="tag">from the README</span>}
+              <span class="where">
+                {whereRan(r)}
+                {r.commit && (
+                  <>
+                    {' '}
+                    · <code>{r.commit}</code>
+                  </>
+                )}
+              </span>
+              <span class="timings">timings {timings(r)}</span>
+            </header>
+            <dl>
+              {TOOLS.map(t => {
+                const result = toolIn(r, t.id)
+                return (
+                  <div class:list={{ ours: t.id === 'contentmap' }}>
+                    <dt>{t.label}</dt>
+                    <dd>
+                      {result?.installBytes !== undefined ? (
+                        <>
+                          {mb(result.installBytes)} MB
+                          <span class="sub">
+                            {result.packages} pkgs · {result.version}
+                          </span>
+                        </>
+                      ) : (
+                        <span class="sub">{result?.error ? 'failed' : 'not measured'}</span>
+                      )}
+                    </dd>
+                  </div>
+                )
+              })}
+              <div class="bundle">
+                <dt>Page with 10 of 5,000</dt>
+                <dd>
+                  {ours ? (
+                    <>
+                      {(ours.kb / 1024).toFixed(1)} MB
+                      <span class="sub">
+                        {cc ? `vs ${(cc.kb / 1024).toFixed(1)} MB` : 'Content Collections not measured'}
+                        {r.schema >= 2 ? ', minified' : ', unminified'}
+                      </span>
+                    </>
+                  ) : (
+                    <span class="sub">not measured</span>
+                  )}
+                </dd>
+              </div>
+            </dl>
+          </li>
+        )
+      })
+    }
+  </ol>
+  <p class="footnote">
+    Sizes are MB of 1,048,576 bytes. "Page with 10 of 5,000" is contentmap's bundle against Content Collections'.
+    Runs in the container measure it minified with each runtime included; earlier runs measured it unminified. Select a
+    date for the run's raw data.
+  </p>
+</div>
+
+<style>
+  .cm-history {
+    margin-top: 1.25rem;
+  }
+  .lede {
+    color: var(--sl-color-gray-2);
+    margin: 0 0 1rem;
+  }
+  .chart {
+    margin: 0 0 1.25rem;
+    padding: 1rem 1rem 0.75rem;
+    border: 1px solid var(--cm-border);
+    border-radius: var(--cm-radius-sm);
+    background: var(--cm-surface);
+  }
+  .chart svg {
+    width: 100%;
+    height: auto;
+    display: block;
+  }
+  .grid {
+    stroke: var(--cm-border);
+    stroke-width: 1;
+  }
+  .tick {
+    fill: var(--sl-color-gray-3);
+    font-size: 10px;
+    font-family: var(--sl-font);
+  }
+  .series polyline {
+    fill: none;
+    stroke: var(--c);
+    stroke-width: 2;
+    stroke-linejoin: round;
+  }
+  .series polyline.host {
+    stroke-dasharray: 4 4;
+  }
+  .series circle {
+    fill: var(--c);
+    stroke: var(--c);
+    stroke-width: 1.5;
+  }
+  .series circle.host {
+    fill: var(--cm-surface);
+  }
+  .series,
+  .key {
+    --c: var(--sl-color-gray-4);
+  }
+  .contentmap {
+    --c: var(--cm-teal);
+  }
+  .content-collections {
+    --c: #8b7cf6;
+  }
+  .velite {
+    --c: #e5a03a;
+  }
+  .contentlayer2 {
+    --c: #e0607e;
+  }
+  .contentlayer {
+    --c: #6b8fb3;
+  }
+  figcaption {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem 1rem;
+    margin-top: 0.5rem;
+    font-size: var(--sl-text-xs);
+    color: var(--sl-color-gray-2);
+  }
+  .key i {
+    display: inline-block;
+    width: 0.65rem;
+    height: 0.65rem;
+    margin-right: 0.35rem;
+    border-radius: 99px;
+    background: var(--c);
+    vertical-align: -0.05rem;
+  }
+  .changes {
+    list-style: none;
+    padding: 0;
+    margin: 0 0 1.25rem;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
+    gap: 0.6rem;
+  }
+  .changes li {
+    display: grid;
+    gap: 0.15rem;
+    margin: 0;
+    padding: 0.7rem 0.9rem;
+    border: 1px solid var(--cm-border);
+    border-radius: var(--cm-radius-sm);
+    font-size: var(--sl-text-sm);
+  }
+  .changes li.ours {
+    border-color: color-mix(in srgb, var(--cm-teal) 45%, transparent);
+  }
+  .changes strong {
+    color: var(--sl-color-white);
+  }
+  .runs {
+    list-style: none;
+    padding: 0;
+    margin: 1.5rem 0 0;
+    display: grid;
+    gap: 0.75rem;
+  }
+  .runs > li {
+    margin: 0;
+    padding: 0.9rem 1rem 1rem;
+    border: 1px solid var(--cm-border);
+    border-radius: var(--cm-radius-sm);
+    background: var(--cm-surface);
+  }
+  .runs > li:target {
+    border-color: color-mix(in srgb, var(--cm-teal) 55%, transparent);
+  }
+  .runs header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.35rem 0.6rem;
+    font-size: var(--sl-text-sm);
+  }
+  .runs .date {
+    font-weight: 700;
+    color: var(--sl-color-white);
+  }
+  .runs .where {
+    color: var(--sl-color-gray-2);
+  }
+  .runs .timings {
+    margin-left: auto;
+    color: var(--sl-color-gray-3);
+    font-size: var(--sl-text-xs);
+  }
+  .runs dl {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr));
+    gap: 0.5rem 1rem;
+    margin: 0.75rem 0 0;
+  }
+  .runs dl div {
+    min-width: 0;
+  }
+  .runs dt {
+    font-size: var(--sl-text-xs);
+    color: var(--sl-color-gray-3);
+  }
+  .runs dd {
+    margin: 0.1rem 0 0;
+    color: var(--sl-color-white);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+  .runs .ours dd {
+    color: var(--sl-color-text-accent);
+  }
+  .sub {
+    display: block;
+    color: var(--sl-color-gray-3);
+    font-weight: 400;
+    font-size: 0.7rem;
+  }
+  .kind {
+    flex-basis: 100%;
+    color: var(--sl-color-gray-3);
+  }
+  .changes-title {
+    margin: 0 0 0.6rem;
+    font-size: var(--sl-text-sm);
+    color: var(--sl-color-white);
+  }
+  .tag {
+    display: inline-block;
+    padding: 0 0.45rem;
+    border-radius: 99px;
+    border: 1px solid var(--cm-border);
+    color: var(--sl-color-gray-2);
+    font-size: 0.7rem;
+  }
+  .tag.container {
+    border-color: color-mix(in srgb, var(--cm-teal) 45%, transparent);
+  }
+  .footnote {
+    margin: 0.6rem 0 0;
+    font-size: var(--sl-text-xs);
+    color: var(--sl-color-gray-3);
+  }
+</style>

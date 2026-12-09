@@ -1,0 +1,317 @@
+---
+title: Diagnostics and CI
+description: Read contentmap's grouped error report, parse its --json output, rely on its exit codes, and gate CI with contentmap check and --frozen.
+sidebar:
+  order: 10
+---
+
+import { Aside } from '@astrojs/starlight/components'
+
+A document that violates its schema stops the build by default, and every problem in the corpus is reported in one pass. Here is a real build of a small blog with four broken posts out of six documents:
+
+```
+✖ contentmap — 3 errors, 1 warning in 6 documents (2 ok)
+
+  Parse (1)
+  └─ broken-yaml.md:5:1
+                  unexpected end of the stream within a flow collection
+                  Parsed with the "frontmatter" parser.
+                    3 | date: 2026-01-05
+                    4 | author: [jane
+                  > 5 | ---
+                      | ^
+                    6 |
+                    7 | Body.
+
+  Transform (1)
+  └─ ghost.md
+                  "jame" not found in collection "authors"
+                  Did you mean "jane"?
+
+  Validation (1)
+  └─ wrong-type.md:2:1
+     title        Invalid input: expected string, received number
+                    1 | ---
+                  > 2 | title: 42
+                      | ^
+                    3 | date: 2026-01-03
+                    4 | author: jane
+
+  Unknown field (1, warn)
+  └─ typo.md:5:1
+     tagz         "tagz" is not in the schema and was discarded
+                  Did you mean "tags"?
+                    3 | date: 2026-01-04
+                    4 | author: jane
+                  > 5 | tagz: [x]
+                      | ^
+                    6 | ---
+                    7 |
+
+✖ Build failed — 3 errors. Run with --on-validation-error=warn to build anyway.
+```
+
+## Reading the report
+
+- **The first line counts the corpus**, not the survivors: 6 documents were scanned and 2 had no problems.
+- **Problems are grouped by kind**, errors first, then **by file**. A group with more than 10 files shows the first 10 and `…and N more file(s)`, so 300 identical mistakes do not flood the terminal.
+- **Each entry** has the file (relative to its collection's directory) with a line and column where one is known, the field path for schema problems, the message, a hint, and a code frame around the line.
+- **Hints are specific.** Misspelled fields, ids and collection names get a did-you-mean suggestion.
+
+Unknown fields deserve a word. Many validators strip keys they do not know without saying anything, so `catgeory: news` vanishes and the author never learns their typo did nothing. contentmap compares what was parsed with what the schema returned and reports the difference, without asking you to make the schema strict.
+
+The report goes to stderr; the final `✔ built …` line goes to stdout. `--silent` drops the success line, but diagnostics, warnings included, are still printed.
+
+## Diagnostic codes
+
+| Code                  | Shown as             | Severity                    | Raised when                                                                  |
+| --------------------- | -------------------- | --------------------------- | ---------------------------------------------------------------------------- |
+| `CM_VALIDATION`       | Validation           | error, or warning (see below) | A document violates its schema                                             |
+| `CM_UNKNOWN_FIELD`    | Unknown field        | warning (see below)         | A key in the source was discarded by the schema                              |
+| `CM_PARSE`            | Parse                | error                       | A file could not be parsed, or no parser handles its extension               |
+| `CM_READ`             | Read                 | error                       | A file matched the collection but could not be read                          |
+| `CM_NO_MATCH`         | No matching files    | warning                     | A collection's `include` matched nothing                                     |
+| `CM_DUPLICATE_ID`     | Duplicate id         | error                       | Two files (`a.md` and `a/index.md`) or two loader records share an id        |
+| `CM_SINGLETON`        | Singleton            | error                       | A `single: true` collection matched zero or several documents                |
+| `CM_TRANSFORM`        | Transform            | error                       | A transform threw, including a missing reference or renderer, or returned something other than an object |
+| `CM_SKIPPED`          | Skipped              | info                        | A transform called `ctx.skip()`                                              |
+| `CM_LOADER`           | `CM_LOADER`          | error                       | A loader failed: a fetch, a `--frozen` build without a snapshot, a thrown error |
+| `CM_SERIALIZE`        | Not serializable     | error                       | A document holds a value that cannot be written as JavaScript                |
+| `CM_MODULE_COLLISION` | `CM_MODULE_COLLISION` | error                      | Two documents would be written to the same module file                       |
+| `CM_AFTER_BUILD`      | `CM_AFTER_BUILD`     | error                       | An [`afterBuild` hook](/contentmap/docs/guides/after-build/) threw           |
+
+A `CM_READ` error is deliberately never a skip. A build that runs out of file descriptors and quietly emits whatever it managed to read reports success with data missing; here it fails, naming the files.
+
+### Choosing what fails
+
+Two config options decide how schema problems count:
+
+| `onValidationError` | Diagnostic | The document       | The build                  |
+| ------------------- | ---------- | ------------------ | -------------------------- |
+| `'fail'` (default)  | error      | dropped            | fails                      |
+| `'warn'`            | warning    | **kept as written** | succeeds                  |
+| `'skip'`            | warning    | dropped            | succeeds                   |
+| `'ignore'`          | none       | dropped            | succeeds                   |
+
+`--on-validation-error <fail|warn|skip|ignore>` overrides the config for one run. Be careful with `'warn'`: it keeps a document that failed validation, so its data may not match the type the generated module declares.
+
+`onUnknownField` takes the same values and defaults to `'warn'`. `'fail'` makes an unknown field an error, so the build fails; `'ignore'` silences it; `'warn'` and `'skip'` both report a warning and keep the document, minus the discarded key.
+
+## Fatal errors
+
+Some problems are not about a document, so they stop the command before or during the build instead of joining the report:
+
+- config errors: no config file, no default export, a collection missing `directory` or `include`, two collections with the same name or type name, an `afterBuild` that is not a function;
+- a [reference cycle](/contentmap/docs/guides/references/#cycles) between collections;
+- a [`SecretLeakError`](/contentmap/docs/guides/remote-content/#credentials), when a credential would be written to the remote cache;
+- an unknown parser name in a collection's `parser`;
+- an unknown command or flag, or a non-numeric `--concurrency` or `--debounce`.
+
+They print one message with a location and hint where there is one, and exit 1:
+
+```
+✖ No contentmap config found in /my-site
+  Create one of: contentmap.config.ts, contentmap.config.mts, contentmap.config.js, contentmap.config.mjs — or pass --config <path>.
+```
+
+Under `--json`, a fatal error writes **nothing to stdout**: the message goes to stderr as above. A CI script parsing stdout should treat empty output with a non-zero exit as a fatal error, and print stderr.
+
+## `--json`
+
+`build --json` and `check --json` print one JSON document to stdout instead of the human report. This is the real output for the build above:
+
+```json
+{
+  "version": 1,
+  "ok": false,
+  "command": "build",
+  "collections": 2,
+  "documents": 3,
+  "scanned": 6,
+  "errors": 3,
+  "warnings": 1,
+  "cacheHits": 0,
+  "durationMs": 79,
+  "phases": {
+    "config": 51,
+    "read": 6,
+    "parse": 2,
+    "validate": 2,
+    "transform": 27,
+    "emit": 5
+  },
+  "diagnostics": [
+    {
+      "code": "CM_PARSE",
+      "severity": "error",
+      "message": "unexpected end of the stream within a flow collection",
+      "file": "broken-yaml.md",
+      "line": 5,
+      "column": 1,
+      "hint": "Parsed with the \"frontmatter\" parser.",
+      "collection": "posts"
+    },
+    {
+      "code": "CM_UNKNOWN_FIELD",
+      "severity": "warning",
+      "message": "\"tagz\" is not in the schema and was discarded",
+      "file": "typo.md",
+      "line": 5,
+      "column": 1,
+      "field": "tagz",
+      "hint": "Did you mean \"tags\"?",
+      "collection": "posts",
+      "documentId": "typo"
+    },
+    {
+      "code": "CM_VALIDATION",
+      "severity": "error",
+      "message": "Invalid input: expected string, received number",
+      "file": "wrong-type.md",
+      "line": 2,
+      "column": 1,
+      "field": "title",
+      "collection": "posts",
+      "documentId": "wrong-type"
+    },
+    {
+      "code": "CM_TRANSFORM",
+      "severity": "error",
+      "message": "\"jame\" not found in collection \"authors\"",
+      "file": "ghost.md",
+      "hint": "Did you mean \"jane\"?",
+      "collection": "posts",
+      "documentId": "ghost"
+    }
+  ]
+}
+```
+
+| Field          | Meaning                                                                                     |
+| -------------- | ------------------------------------------------------------------------------------------- |
+| `version`      | The shape's version, `1`. Fields such as `phases` have been added within it, so ignore any you do not recognise. |
+| `ok`           | `true` when there are no errors.                                                            |
+| `command`      | `"build"` or `"check"`.                                                                     |
+| `collections`  | Collections in the config.                                                                  |
+| `documents`    | Documents emitted (or, under `check`, that would have been).                                |
+| `scanned`      | Documents considered, including the ones errors dropped.                                    |
+| `errors`, `warnings` | Diagnostic counts. Notes such as `CM_SKIPPED` count as neither.                       |
+| `cacheHits`    | Documents reused without being processed again; always `0` in a fresh process.              |
+| `durationMs`   | Wall-clock time, rounded.                                                                   |
+| `phases`       | Cumulative milliseconds per phase, rounded; see [`--verbose`](#--verbose).                    |
+| `diagnostics`  | Every diagnostic, in the order found.                                                        |
+
+Each diagnostic always has `code`, `severity` (`"error"`, `"warning"` or `"info"`) and `message`, and has `file`, `line`, `column`, `field`, `hint`, `collection` and `documentId` when they apply. Code frames are never included: they are drawings for humans, and they would make messages multi-line. `file` is relative to its **collection's** directory, so combine it with the collection's `directory` to get a path from the repository root; for a loader's records it is `<loader>:<id>`. `field` is a dot path into the document, such as `author.name` or `tags[0]`.
+
+The exit code is the same with or without `--json`.
+
+## Exit codes
+
+| Exit | When                                                                                         |
+| ---- | -------------------------------------------------------------------------------------------- |
+| `0`  | `build` or `check` finished with no errors (warnings and notes allowed); `--help`; `--version`; `dev` stopped with `Ctrl+C` |
+| `1`  | Any error diagnostic; any fatal error; an unknown command or flag; `contentmap` with no command |
+
+`contentmap dev` keeps running when a build fails, so its exit code says nothing about your content.
+
+## `contentmap check`
+
+```sh
+npx contentmap check
+```
+
+`check` runs the whole pipeline (reading, parsing, validating, transforms, references) and writes nothing: no modules, no assets, no cache, and no `afterBuild` hooks. An existing build is left exactly as it was, as long as you do not also pass `--clean`, which still empties the output directory first. It exits 1 on the same errors `build` does, which makes it a fast gate for a pull request, or a pre-commit hook.
+
+Two things it still does, because the pipeline needs them: transforms run, so a slow transform makes `check` slow; and remote collections are fetched unless you pass `--frozen`.
+
+## `--frozen`
+
+```sh
+npx contentmap check --frozen
+npx contentmap build --frozen
+```
+
+`--frozen` forbids the network. Remote collections are served from their last snapshot, and a collection without one is an error rather than a different build. Use it wherever a build must be reproducible from the repository and its cache alone. [Remote content](/contentmap/docs/guides/remote-content/#offline-and-reproducible-builds---frozen) covers where snapshots live and how to get them into CI.
+
+## `--verbose`
+
+```sh
+npx contentmap build --verbose
+```
+
+After a successful build, `--verbose` prints where the time went, to stderr:
+
+```
+  phase      cumulative
+  config     54ms
+  transform  7ms
+  read       6ms
+  emit       4ms
+  parse      2ms
+  validate   <1ms
+  wall clock 76ms — phases run concurrently and do not sum to it
+✔ built 2 documents in 2 collections (76ms)
+```
+
+The phases are `config`, `read`, `load` (loaders), `parse`, `validate`, `transform`, `emit` and `afterBuild`; only the ones that ran appear, and one that ran in under a millisecond shows `<1ms`. The numbers are **cumulative** across concurrent work. Many files are read and parsed at once, so phases overlap each other and can add up to more than the wall clock. They answer "which phase dominates", not "where did each millisecond go". The same numbers are in `--json` as `phases`, so you can record them per commit.
+
+`--verbose` also prints the stack of a fatal error. Under `dev`, it prints the phase table after every build, and the `debug` messages that loaders, transforms and hooks send to their logger.
+
+## A GitHub Actions job
+
+```yaml title=".github/workflows/content.yml"
+name: Content
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  content:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+
+      # ctx.cache() results and remote snapshots, kept between runs
+      - uses: actions/cache@v4
+        with:
+          path: .contentmap/.cache
+          key: contentmap-${{ runner.os }}-${{ github.run_id }}
+          restore-keys: contentmap-${{ runner.os }}-
+
+      # Fails the job on any content error, with the grouped report in the log
+      - run: npx contentmap check
+
+      # Your framework's build runs contentmap through its integration
+      - run: npm run build
+```
+
+`check` is the quick gate: it fails on a schema violation before a slow framework build starts. The framework build fails on the same errors, because every integration stops the build where `contentmap build` would exit 1, so the gate is about speed, not coverage.
+
+With remote collections, add `--frozen` to `check` once snapshots are available in the restored cache or committed to the repository; on a cache miss it fails rather than fetching, which is the point. Persisting the cache needs no extra care: `clean` and `--clean` never remove it, and its entries are invalidated by digest, not by age.
+
+<Aside type="tip">
+To act on the report in a script, run `npx contentmap check --json > report.json` and read `ok`, `errors` and `diagnostics`. Check the exit code too: a fatal error leaves `report.json` empty.
+</Aside>
+
+## From code
+
+Integrations and scripts get the same information from the builder:
+
+```ts
+import { createBuilder, formatDiagnostics } from 'contentmap'
+
+const result = await createBuilder().build()
+if (result.errors > 0) {
+  console.error(formatDiagnostics(result))
+  process.exitCode = 1
+}
+```
+
+`result` is a `BuildResult` with the counts, `phases` and every `Diagnostic` (including `frame`, which `--json` drops). `formatDiagnostics()` renders its grouped report as the CLI prints it, and `BuildFailedError` is what the integrations throw to stop a framework build, carrying the result and the rendered report in its message.

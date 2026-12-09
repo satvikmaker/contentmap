@@ -1,0 +1,194 @@
+---
+title: contentmap vs next-mdx-remote and gray-matter
+description: A content layer against the one you write yourself with fs, gray-matter and next-mdx-remote. Validation, listing, when MDX compiles, and maintenance.
+sidebar:
+  order: 17
+  label: next-mdx-remote and gray-matter
+---
+
+import { LinkCard } from '@astrojs/starlight/components'
+import BenchmarkVs from '~/components/BenchmarkVs.astro'
+
+The most common way to put MDX on a Next.js site is not a content tool at all. You read the files with `fs`, split off the frontmatter with [gray-matter](https://github.com/jonschlinkert/gray-matter), and compile the body with [next-mdx-remote](https://github.com/hashicorp/next-mdx-remote), which had 7.4 million npm downloads in the month to 9 December 2026. As of that date, next-mdx-remote's latest release is 6.0.0 (12 February 2026); its GitHub repository is archived, and since 27 February 2026 its README has said the project is no longer supported. gray-matter's latest release is 4.0.3, from April 2021.
+
+The difference is who writes the content layer. next-mdx-remote compiles MDX and gray-matter parses frontmatter; finding the files, checking them, listing them and typing them is code in your app. contentmap is that code, written once, tested on three operating systems, and run before any page renders.
+
+## At a glance
+
+|                              | contentmap 1.2                                              | next-mdx-remote 6 with gray-matter 4                                          |
+| ---------------------------- | ----------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| What it does                 | collects, validates, transforms and emits every document    | compiles one MDX string (next-mdx-remote) and parses one file's frontmatter (gray-matter) |
+| Tied to                      | nothing: a CLI, plus integrations for Vite, Next.js, Nuxt, Astro and webpack | React; written for Next.js, with `serialize` for the pages router and `next-mdx-remote/rsc` for server components |
+| Schema                       | any [Standard Schema](https://standardschema.dev) validator | none; frontmatter is whatever the file says, typed by a cast or a type parameter |
+| A document has bad frontmatter | the build fails, naming the file, line and field          | nothing happens until a page uses the value                                   |
+| Finding and listing documents | generated, typed queries over an index of light fields     | your own `readdirSync`, filter and sort                                       |
+| When MDX compiles            | once per document, during the content build                 | when `MDXRemote` renders: at static generation, or on every request for a dynamic page |
+| JavaScript expressions in MDX | compiled, as MDX defines them                              | removed by default since 6.0 (`blockJS: true`)                                |
+| `import` and `export` in MDX | exports kept; imports become a runtime `import()`, server only | removed before compiling                                                  |
+| Frontmatter YAML             | YAML 1.2                                                    | gray-matter: YAML 1.1, through js-yaml 3                                      |
+| Images, excerpts, tables of contents | `ctx.image()`, `ctx.excerpt()`, `ctx.toc()`, `ctx.readingTime()` | yours to write                                                    |
+| Activity, as of 9 Dec 2026   | 1.2.1 released 9 Dec 2026                                   | next-mdx-remote archived; gray-matter last released April 2021                |
+
+The rows for next-mdx-remote were read from the published 6.0.0 package and its source; the frontmatter behaviour was checked by running both libraries on 9 December 2026.
+
+## Measured
+
+<BenchmarkVs tool="next-mdx-remote" reason="next-mdx-remote does a different job: it compiles MDX, but it doesn't collect or validate content, so there is no equivalent build to measure against contentmap's." />
+
+## Where contentmap is better
+
+### Frontmatter is validated, not cast
+
+The hand-rolled version types its frontmatter with a cast, because gray-matter returns `data` as an untyped object:
+
+```ts title="lib/posts.ts"
+import fs from 'node:fs'
+import path from 'node:path'
+import matter from 'gray-matter'
+
+export interface Post {
+  slug: string
+  title: string
+  date: string
+  draft?: boolean
+  content: string
+}
+
+const dir = path.join(process.cwd(), 'content/posts')
+
+export function getPost(slug: string): Post {
+  const { data, content } = matter(fs.readFileSync(path.join(dir, `${slug}.mdx`), 'utf8'))
+  return { ...(data as Omit<Post, 'slug' | 'content'>), slug, content }
+}
+```
+
+Nothing checks that cast. `title: 5` arrives as the number 5, a missing title as `undefined`, and `date: 2026-01-05` as a `Date` object while the type says `string`, because gray-matter's YAML parser reads an unquoted date as a timestamp. next-mdx-remote's own frontmatter parsing is no different: in `compileMDX<{ title: string }>({ source, options: { parseFrontmatter: true } })`, the type parameter is only an annotation, and on 9 December 2026 it returned `title: 5` as a number. Each mistake surfaces wherever a page first uses the value, if one does.
+
+contentmap checks every document against a schema before anything renders:
+
+```ts title="contentmap.config.ts"
+import { defineCollection, defineConfig } from 'contentmap'
+import { mdx } from '@contentmap/mdx'
+import { z } from 'zod'
+
+const posts = defineCollection({
+  directory: 'content/posts',
+  include: '*.mdx',
+  schema: z.object({
+    title: z.string(),
+    date: z.coerce.date(),
+    draft: z.boolean().default(false),
+    content: z.string()
+  }),
+  transform: async (doc, ctx) => ({ ...doc, slug: ctx.meta.slug, mdx: await ctx.mdx() })
+})
+
+export default defineConfig({ mdx: mdx(), collections: { posts } })
+```
+
+With one post titled `5` and another with no title, the build stops and says where:
+
+```txt
+✖ contentmap — 2 errors, 0 warnings in 3 documents (1 ok)
+
+  Validation (2)
+  ├─ second-post.mdx:2:1
+  │  title        Invalid input: expected string, received number
+  │                 1 | ---
+  │               > 2 | title: 5
+  │                   | ^
+  │                 3 | date: 2026-01-12
+  │                 4 | ---
+  └─ third-post.mdx
+     title        Invalid input: expected string, received undefined
+
+✖ Build failed — 2 errors. Run with --on-validation-error=warn to build anyway.
+```
+
+It exits 1, and so does `next build` through [`@contentmap/next`](/contentmap/docs/frameworks/next/), on exactly the same documents. The type of every post comes from the schema, so `post.date` is a `Date` in the editor because it is a `Date` at runtime. zod is one choice; valibot, arktype and effect work the same way. See [schemas](/contentmap/docs/guides/schemas/).
+
+### Listing is a query, not a directory walk
+
+A listing page in the hand-rolled version reads and parses every file, bodies included:
+
+```ts title="lib/posts.ts"
+export function getAllPosts(): Post[] {
+  return fs
+    .readdirSync(dir)
+    .filter(file => file.endsWith('.mdx'))
+    .map(file => getPost(file.replace(/\.mdx$/, '')))
+    .filter(post => !post.draft)
+    .sort((a, b) => (a.date < b.date ? 1 : -1))
+}
+```
+
+and does it again each time something calls it: the blog index, `generateStaticParams`, the feed, the sitemap. On a dynamically rendered page, that is every request.
+
+contentmap reads the files once, in the build, and generates an index of each document's light fields. Bodies, rendered HTML and compiled MDX stay in one module per document, which only `load()` imports:
+
+```ts
+import { posts } from 'contentmap/generated'
+
+const recent = posts
+  .select('title', 'slug', 'date') // the row type is exactly these three fields
+  .where(post => !post.draft)
+  .sortBy('date', 'desc')
+  .limit(10)
+  .all()
+
+const post = await posts.load('hello-world') // one document, body included
+```
+
+`where` and `sortBy` reach every indexed field, not only the selected ones, and the whole chain is typed. See [querying](/contentmap/docs/guides/querying/).
+
+### MDX compiles in the build, not in the page
+
+`MDXRemote` from `next-mdx-remote/rsc` compiles its `source` when it renders: the component calls `@mdx-js/mdx`'s `compile`, then evaluates the result with `new Function`. On a statically generated page that happens once per page during `next build`; on a dynamically rendered page, on every request, and a syntax error in one file is found by whichever request first renders it.
+
+With [`@contentmap/mdx`](/contentmap/docs/packages/mdx/), `ctx.mdx()` compiles each document once during the content build, and in watch mode only the documents that changed compile again. A broken file fails the build with its name and the position the MDX compiler reports, and the page only evaluates code that is already compiled:
+
+```tsx
+import { run } from '@mdx-js/mdx'
+import * as runtime from 'react/jsx-runtime'
+import { posts } from 'contentmap/generated'
+
+const post = await posts.load('hello-world')
+const { default: Content } = await run(post.mdx, { ...runtime, baseUrl: import.meta.url })
+// <Content components={{ Callout }} />
+```
+
+If you would rather keep `MDXRemote` for now, it renders contentmap's `content` field unchanged: `<MDXRemote source={post.content} />`. The [migration guide](/contentmap/docs/migrate/from-next-mdx-remote/) takes that route first.
+
+### The helpers you would otherwise write
+
+A hand-rolled content layer grows its own reading-time function, excerpt cutter, table of contents and image-size lookup. contentmap has them on the transform context, run once per document in the build:
+
+```ts
+transform: async (doc, ctx) => ({
+  ...doc,
+  slug: ctx.meta.slug,
+  excerpt: await ctx.excerpt({ length: 160 }),
+  readingTime: await ctx.readingTime(),
+  cover: await ctx.image(doc.cover) // width, height and a thumbhash placeholder
+})
+```
+
+`ctx.excerpt()` and `ctx.readingTime()` need nothing configured; `ctx.toc()` needs a Markdown [renderer](/contentmap/docs/guides/rendering/) on the config, and `ctx.image()` measures only with [`@contentmap/image`](/contentmap/docs/packages/image/) configured. [References](/contentmap/docs/guides/references/) between collections, [search indexes](/contentmap/docs/guides/search/) and an [`afterBuild`](/contentmap/docs/guides/after-build/) hook for feeds and tag counts are there too, each something a hand-rolled layer would add one script at a time.
+
+### YAML that keeps what you wrote
+
+gray-matter 4.0.3 parses frontmatter with js-yaml 3, a YAML 1.1 parser. Run on 9 December 2026, it read `time: 12:30` as the number 750 (base 60) and `zip: 01234` as 668 (octal). contentmap parses YAML 1.2: `time: 12:30` stays the string `"12:30"`. `zip: 01234` becomes the number 1234 there, so quote any value whose leading zeros matter, whichever parser reads it.
+
+### Maintained, and not tied to Next
+
+next-mdx-remote is archived, so the next React or Next.js change that breaks it stays broken. contentmap follows semver since 1.0, records every exported symbol under [`api/`](https://github.com/satvikmaker/contentmap/tree/main/api) so a signature cannot change by accident, and runs CI on Linux, macOS and Windows. Its output is ordinary ES modules written by `contentmap build`, so the same collections work on Next.js, any Vite framework, Nuxt or Astro. See [stability](/contentmap/docs/project/stability/).
+
+## Where next-mdx-remote and gray-matter are the better choice
+
+- **Content that only exists at request time.** A CMS response, a database row or a draft someone is previewing: next-mdx-remote compiles any string whenever you call it. contentmap builds from what it can read during the build, local files or [`http()` loaders](/contentmap/docs/guides/remote-content/). Request-time collections are an idea on the [roadmap](/contentmap/roadmap/), not a feature.
+- **MDX from people you don't fully trust.** next-mdx-remote 6 removes JavaScript expressions by default and offers `blockDangerousJS` when you turn them back on. `@contentmap/mdx` compiles MDX as written; only use it for content from people you would let commit to your repository.
+- **Three pages and no listing.** If a site has a handful of MDX files and nothing that lists or filters them, twenty lines of `fs` and gray-matter are less to learn than a content layer.
+
+## Moving over
+
+<LinkCard title="Migrating from next-mdx-remote and gray-matter" href="/contentmap/docs/migrate/from-next-mdx-remote/" description="Replace the fs and gray-matter half first and keep MDXRemote, then compile MDX in the build when you are ready." />

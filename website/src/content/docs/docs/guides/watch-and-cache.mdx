@@ -1,0 +1,145 @@
+---
+title: Watch mode and caching
+description: How contentmap dev rebuilds, what it watches, what a rebuild skips, and how the persistent cache, ctx.cache() and --cache-dir work.
+sidebar:
+  order: 9
+---
+
+import { Aside, FileTree } from '@astrojs/starlight/components'
+
+```sh
+npx contentmap dev
+```
+
+`contentmap dev` builds once, then watches your content and config and rebuilds on every change:
+
+```
+✔ 2 documents (57ms)
+watching 2 path(s)
+changed /my-site/content/posts/second.md
+✔ 2 documents (16ms)
+```
+
+Framework integrations do the same inside their dev servers. The Vite plugin hands contentmap the watcher Vite already runs, rather than starting a second one over the same files.
+
+## What is watched
+
+- the config file, and every file it imports with a **relative** specifier: static `import`, side-effect `import './x'`, `require()` and dynamic `import()`. Only the config's direct imports are tracked, not what those files import in turn;
+- each collection's `directory`;
+- every file a transform declared with [`ctx.addWatchFile()`](/contentmap/docs/guides/transforms/#build-control-addwatchfile-cache-skip-logger), added after the build that declared it.
+
+Never watched: the output directory, the assets directory, `node_modules`, and any path under the project root with a segment starting with `.`. That last rule keeps editor and VCS directories quiet, and it also means content kept in a dot-directory (`.content/`) builds but does not rebuild on change. Collections with a [loader](/contentmap/docs/guides/remote-content/) have no files to watch; restart, or call `refreshContent()` from a long-lived process.
+
+When a host watcher reports a file outside all of these, the event is ignored, so editing application code does not rebuild content.
+
+## How rebuilds are scheduled
+
+**Debounced.** Events are collected on a trailing-edge timer, 50 ms by default (`--debounce <ms>` to change it). A burst of writes, such as an editor saving, a `git checkout` or a formatter sweeping a directory, becomes one rebuild.
+
+**One build at a time.** A change that arrives while a build is running sets a single pending flag, and its paths join the next pass. The queue can never grow beyond "something changed while we were busy", so a slow transform cannot pile up concurrent builds all writing the same files.
+
+**Config changes reload the config.** Editing `contentmap.config.ts` or one of its tracked imports reloads it, drops everything held in memory, and rebuilds every collection. A new collection's directory is watched from then on.
+
+**A broken config keeps the last good build.** A config saved mid-edit is usually a syntax error the next keystroke fixes, so a failed reload logs a warning and leaves the previous config and output in place:
+
+```
+config changed, reloading
+config reload failed, keeping the previous one: ParseError: Unexpected token
+ /my-site/contentmap.config.ts:2:0
+```
+
+**Failures never stop the watcher.** A build with errors is reported and the watcher waits for the next save. `contentmap dev` does not exit non-zero because a build failed; that is a normal part of editing. On `Ctrl+C` it waits for a build in progress to finish writing, then exits.
+
+## What a rebuild skips
+
+Within one process, contentmap keeps every built document in memory and redoes only what changed:
+
+1. **Source files.** The watcher names the files that changed, and only those are read again. Every other document is reused as built, and counted in `cacheHits`.
+2. **Dependencies.** A reused document is still redone when something it depends on changed: an asset it references, a file it declared with `addWatchFile()`, or a document it read through `resolve()`, `documents()` or `siblings()` (the rules are in [References](/contentmap/docs/guides/references/#what-rebuilds-when)).
+3. **Output.** Every module is compared byte for byte with what is on disk before it is written. An unchanged file is not touched, so your bundler's own watcher sees nothing and reloads nothing.
+
+Those decisions rest on content digests, not on modification times alone. An asset or watched file whose modification time or size moved is read and hashed, and only a different digest counts as a change, so `touch` does not rebuild anything that depends on it. Without the watcher's word for a source file (a programmatic rebuild that passes no changed paths), its modification time **and** size are compared, which narrows but cannot close one gap: an edit in the same millisecond that keeps the byte count identical. In watch mode the watcher names the file, so it is always read.
+
+<Aside type="note">
+A **fresh process**, such as `contentmap build` in CI, has nothing in memory: it reads, validates and transforms every document, and `cacheHits` is `0`. What it can reuse is on disk: `ctx.cache()` results and remote snapshots. Put slow work behind `ctx.cache()` if cold builds matter.
+</Aside>
+
+## The persistent cache
+
+The cache directory defaults to `.cache` inside the output directory:
+
+<FileTree>
+- .contentmap/ generated output
+  - .cache/
+    - transforms/
+      - posts.json ctx.cache() results, one file per collection
+    - remote/
+      - releases.json a loader's snapshot and revalidation metadata
+    - assets.json the manifest of copied assets, for orphan cleanup
+  - posts/
+  - index.js
+  - index.d.ts
+  - package.json
+</FileTree>
+
+Remote snapshots are covered in [Remote content](/contentmap/docs/guides/remote-content/#offline-and-reproducible-builds---frozen). The rest of this section is about `ctx.cache()`.
+
+### `ctx.cache(input, fn, options?)`
+
+```ts
+transform: async (post, ctx) => ({
+  ...post,
+  // `highlight` stands for any slow function of your own
+  html: await ctx.cache({ body: ctx.body, theme: 'github-dark' }, () => highlight(ctx.body, 'github-dark'))
+})
+```
+
+`fn` runs once. Its result is stored under a key made of three parts, and reused on any later build, in any process, while all three match:
+
+- **the config digest**: a hash of the config file and the files it imports directly. Any edit to either, even a comment, invalidates every cached value, so editing a transform never serves results the old one computed;
+- **`input`**, serialised with stable key order. Make it everything the result depends on;
+- **`options.key`**, a string to tell two computations over the same input apart.
+
+Entries belong to one document in one collection. Each build keeps only the entries it used, plus those of documents it reused unchanged, so deleting a document deletes its entries and removing a collection deletes its file. Values round-trip through a structured codec, so `Date`, `Map`, `Set`, `BigInt`, `RegExp`, `URL` and `undefined` come back as themselves, not as the strings plain JSON would leave. `contentmap check` reads the cache but never writes it.
+
+<Aside type="caution">
+The digest covers your config, not `node_modules`. Upgrading a highlighter or renderer does not invalidate values computed by the old version, and neither does an environment variable `fn` reads. Put anything like that in `input` or `key` (`{ key: 'shiki-3' }`), or delete the cache directory.
+</Aside>
+
+### Moving the cache: `--cache-dir`
+
+```sh
+npx contentmap build --cache-dir .cache/contentmap
+```
+
+Or set `output.cacheDir` in the config. Relative paths resolve against the project root. Move it when CI mounts a cache volume somewhere specific, or when a bundler cleans the output directory and would take the cache with it. It cannot be the output directory itself: that is a config error, because `clean` could then neither remove the output nor keep the cache.
+
+In CI, persist the cache directory between runs to keep `ctx.cache()` results and remote snapshots warm; [Diagnostics and CI](/contentmap/docs/guides/diagnostics-and-ci/#a-github-actions-job) has an example.
+
+## `clean` keeps the cache
+
+```sh
+npx contentmap clean
+```
+
+`clean` removes generated output and nothing else. When the cache is inside the output directory (the default), everything beside it is removed and the cache stays; when it is elsewhere, the whole output directory goes. The `--clean` flag (or `output.clean: true`) does the same at the start of every build, which under `dev` means every rebuild.
+
+Keeping the cache is safe because its correctness comes from digests, not from the directory being fresh. It is also what lets `build --clean --frozen` work in CI: a clean that took the cache would throw away the only copy of the remote content, and `--frozen` would then forbid fetching it again.
+
+`clean` does not touch the assets directory (`public/_content` by default), whose stale files are removed by the next build from the manifest, or files your `afterBuild` hooks wrote. To start completely from scratch, delete the output directory and the cache directory yourself.
+
+## Watching from code
+
+```ts
+import { createBuilder } from 'contentmap'
+
+const builder = createBuilder({ root: process.cwd() })
+await builder.build()
+const handle = await builder.watch({ debounce: 100 })
+console.log(handle.paths) // every path currently watched
+
+// later
+await builder.close()
+```
+
+When contentmap starts its own watcher, `watch()` resolves only once the initial scan has finished, so an edit made right after it is not dropped. Pass `watcher` to reuse a chokidar instance you already run; contentmap adds its paths to it and never closes it. `close()` cancels loader requests in progress, stops the watcher, and waits for a rebuild in flight to finish writing before it returns, so whatever you do next does not race with contentmap's writes.

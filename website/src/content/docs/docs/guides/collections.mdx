@@ -1,0 +1,301 @@
+---
+title: Collections
+description: Every option defineCollection accepts, from where documents come from and how they are parsed to what goes in the index and how output is written.
+sidebar:
+  order: 1
+---
+import { Aside } from '@astrojs/starlight/components'
+
+A collection is a set of documents with one schema. You declare it with `defineCollection`, add it to `collections` in your config, and it becomes an export of `contentmap/generated` with the same name.
+
+```ts title="contentmap.config.ts"
+import { defineCollection, defineConfig } from 'contentmap'
+import { z } from 'zod'
+
+const posts = defineCollection({
+  directory: 'content/posts',
+  include: '**/*.md',
+  schema: z.object({
+    title: z.string(),
+    date: z.coerce.date(),
+    content: z.string()
+  })
+})
+
+export default defineConfig({ collections: { posts } })
+```
+
+`defineCollection` and `defineConfig` do nothing at runtime. They exist so TypeScript can infer the document type at the definition site, and so a misspelt option is a compile error: `defineConfig` rejects keys it does not know.
+
+## Where documents come from
+
+### `directory`, `include` and `exclude`
+
+`directory` is resolved against the folder your config file is in, or against `root` if your config sets one. `include` and `exclude` are globs relative to `directory`, each a string or an array of strings.
+
+```ts
+const docs = defineCollection({
+  directory: 'content/docs',
+  include: ['**/*.md', '**/*.mdx'],
+  exclude: ['drafts/**', '**/_*.md'],
+  schema: z.object({ title: z.string() })
+})
+```
+
+Only files match. Wildcards skip dotfiles and dot-directories. Matches are sorted, so every machine builds the same documents in the same order.
+
+A collection whose patterns match no files gets a `CM_NO_MATCH` warning, not an error, so a new collection with no content yet still builds.
+
+### `loader`
+
+For content that is not local files, give the collection a `loader` instead: the built-in `http()` for a JSON API, or your own written with `defineLoader`. A collection has one source, so setting `loader` together with `directory` or `include` is a config error. See [Remote content](/contentmap/docs/guides/remote-content/).
+
+## How files are parsed
+
+Each file is parsed according to its extension:
+
+| Extension | Parser name | What becomes the document |
+| --- | --- | --- |
+| `.md`, `.mdx`, `.markdown` | `frontmatter` | The frontmatter, plus the body as `content` |
+| `.yaml`, `.yml` | `yaml` | The whole file |
+| `.json` | `json` | The whole file, read leniently as JSON5 |
+| `.jsonc` | `jsonc` | The whole file, comments allowed |
+| `.toml` | `toml` | The whole file |
+
+Frontmatter can be YAML between `---` lines, TOML between `+++` lines, or JSON between `;;;` lines. The body is trimmed and handed to your schema as `content`. Declare `content: z.string()` to keep it in the document; leave it out and it is dropped without a warning, while `ctx.body` still holds it for your transform.
+
+Dispatch is per file, so one collection can mix `.md` and `.yaml` files and each is parsed correctly. An extension with no parser is a `CM_PARSE` error naming the file.
+
+### `parser`
+
+Set `parser` to override the extension for every file in the collection, by name or with a parser object:
+
+| Name | Behaviour |
+| --- | --- |
+| `'frontmatter'`, `'yaml'`, `'json'`, `'jsonc'`, `'toml'` | As in the table above, whatever the extension |
+| `'frontmatter-only'` | Reads the frontmatter and discards the body, for when your bundler compiles the file itself |
+| `'raw'` | No frontmatter: the whole file becomes `content` |
+
+```ts
+const snippets = defineCollection({
+  directory: 'content/snippets',
+  include: '**/*.txt',
+  parser: 'raw',
+  schema: z.object({ content: z.string() })
+})
+```
+
+For a format contentmap does not read, write a parser with `defineParser` and register it in the config's `parsers` array; yours are tried before the built-in ones. See [Custom parsers](/contentmap/docs/guides/custom-parsers/).
+
+### One file, many documents
+
+A YAML, JSON or JSONC file whose root is an array yields one document per item. Every item must be an object. (A TOML file's root is always a table, so it is always one document.)
+
+```yaml title="content/authors/team.yaml"
+- id: ada
+  name: Ada Lovelace
+- id: grace
+  name: Grace Hopper
+```
+
+```ts title="contentmap.config.ts"
+import { defineCollection, defineConfig } from 'contentmap'
+import { z } from 'zod'
+
+const authors = defineCollection({
+  directory: 'content/authors',
+  include: '*.yaml',
+  schema: z.object({ id: z.string(), name: z.string() })
+})
+
+export default defineConfig({ collections: { authors } })
+```
+
+The documents get the file's id with the item's position appended, `team[0]` and `team[1]`. A validation error names the file and the field; the item's id is in the `documentId` of `--json` output. They share the file's `_meta.path` and `_meta.slug`, so give each item an identifier of its own, as `id` does above.
+
+<Aside type="caution">
+A file whose array has exactly one item keeps the plain file id, `team`, not `team[0]`. Adding a second item renames the first document to `team[0]`. If anything refers to these documents by `_meta.id`, refer to them by a field of your own instead.
+</Aside>
+
+## Identity: ids and `_meta`
+
+Every document carries `_meta`, which says where it came from. For `content/posts/guides/intro.md` in a collection whose `directory` is `content/posts`:
+
+| Field | Value | Meaning |
+| --- | --- | --- |
+| `id` | `guides/intro` | Path relative to `directory`, extension removed, trailing `/index` removed |
+| `filePath` | `guides/intro.md` | Path relative to `directory`, always with `/` |
+| `fileName` | `intro.md` | |
+| `directory` | `guides` | Folder relative to `directory`; `.` at the top level |
+| `extension` | `.md` | |
+| `path` | `guides/intro` | URL-style path; for files, the same as `id` |
+| `slug` | `intro` | The last segment of `id` |
+| `digest` | | Content digest. Build-internal: it is on the `DocumentMeta` type but never written to output |
+
+`id` is what `load()` takes and what `ids()` returns. It is unique within a collection: `a.md` and `a/index.md` both resolve to `a`, and that is a `CM_DUPLICATE_ID` error rather than one silently overwriting the other. An `index.md` at the top of `directory` gets the empty id `''`.
+
+The absolute path of the source file is deliberately not in `_meta`, because `_meta` is written into every module and an absolute path would put your machine's directory layout into the output. A transform that needs it reads `ctx.sourcePath`.
+
+<Aside type="caution">
+The index carries a trimmed `_meta`: `id`, `path`, `slug` and `filePath`. `fileName`, `directory` and `extension` are only in the full document that `load()` returns, and in a `bundle`-format index. The generated types describe every row's `_meta` as the full `DocumentMeta`, so `_meta.fileName` on a row from `all()` type-checks and is `undefined` at runtime. Read those three after `load()`, or derive them from `filePath`.
+</Aside>
+
+## Naming
+
+### `name`
+
+`name` defaults to the collection's key in `collections`. It becomes the export name in `contentmap/generated` and the output directory under `.contentmap/`, so it must be a valid JavaScript identifier, must not be a reserved word such as `default`, `import` or `collection`, and must be unique. Each of those is a config error before anything is read.
+
+<Aside type="caution">
+Leave `name` out, or set it to the same string as its key. In 1.2.1 the generated declarations look the collection up by `name` among your config's keys, so `collections: { people }` with `name: 'authors'` builds correctly but types `Author` as `never`. Rename the key instead.
+</Aside>
+
+### `typeName`
+
+The generated types are named after the collection: `posts` exports `Post` for a document and `PostIndex` for an index row. The default is the collection name in PascalCase with its last word made singular, so `blogPosts` becomes `BlogPost` and `caseStudies` becomes `CaseStudy`. Two collections that would produce the same type name are a config error.
+
+Set `typeName` when the guess is wrong for your word. In 1.2.1 it gets some wrong: `releases` becomes `Releas`, `series` becomes `Sery`, and `news` becomes `New`.
+
+```ts
+const releases = defineCollection({
+  directory: 'content/releases',
+  include: '*.md',
+  typeName: 'Release',
+  schema: z.object({ version: z.string(), content: z.string() })
+})
+```
+
+```ts
+import type { Release, ReleaseIndex } from 'contentmap/generated'
+```
+
+## `single`: one document, not a list
+
+A collection with `single: true` must match exactly one document, and exports that document rather than a query. It suits site settings, a navigation file, a home page.
+
+```ts title="contentmap.config.ts"
+import { defineCollection, defineConfig } from 'contentmap'
+import { z } from 'zod'
+
+const site = defineCollection({
+  directory: 'content',
+  include: 'site.yaml',
+  single: true,
+  schema: z.object({ title: z.string(), nav: z.array(z.string()) })
+})
+
+export default defineConfig({ collections: { site } })
+```
+
+```ts
+import { site } from 'contentmap/generated'
+
+site.title // string
+```
+
+There is no index and no per-document module: the whole document, heavy fields included, is written into `.contentmap/site/index.js`. Matching no file, or more than one, is a `CM_SINGLETON` error; when more than one matched, it lists them.
+
+## What goes in the index
+
+In the default `modules` format, a collection is written twice: once as a full module per document, and once as an index with a row per document. Everything a list page does (`select`, `where`, `sortBy`, `count`) reads the index, so the index is what any module importing the collection ships. Keeping it lean is the single biggest lever on bundle size.
+
+### `heavy`
+
+Fields named in `heavy` are never put in the index; they exist only in the document module that `load()` imports. The default is `['content', 'html', 'mdx', 'body', 'raw']`, which covers a Markdown body and the usual names for whatever you render from it.
+
+Setting `heavy` replaces that list rather than adding to it. To keep a large `toc` out of the index as well, repeat the defaults you rely on:
+
+```ts
+const posts = defineCollection({
+  directory: 'content/posts',
+  include: '**/*.md',
+  heavy: ['content', 'html', 'toc'],
+  schema: z.object({ title: z.string(), content: z.string() }),
+  // ctx.markdown() and ctx.toc() need a `renderer` in your config
+  transform: async (doc, ctx) => ({ ...doc, html: await ctx.markdown(), toc: await ctx.toc() })
+})
+```
+
+### `index`
+
+`index` is the opposite approach: list the fields the index keeps, and nothing else goes in. A heavy field can never be in the index, so listing one in `index` (including a default such as `content`) is a config error. The index's `_meta` is always carried, because `load()` and `ids()` need it.
+
+```ts
+const posts = defineCollection({
+  directory: 'content/posts',
+  include: '**/*.md',
+  index: ['title', 'date', 'tags'],
+  schema: z.object({
+    title: z.string(),
+    date: z.coerce.date(),
+    tags: z.array(z.string()).default([]),
+    summary: z.string(),
+    content: z.string()
+  })
+})
+```
+
+<Aside type="caution">
+In 1.2.1 the generated index type does not follow a custom `index` or `heavy`. `PostIndex` is always the document minus the default heavy fields. With the `index` above, `posts.where({ summary: '…' })` type-checks but sees `undefined` for every row, because `summary` is not in the index. With a custom `heavy`, the type still treats `content` as heavy and your extra fields as present. Query only on fields that are really in the index.
+</Aside>
+
+## `sort`
+
+Documents are ordered by id, in code-unit order, so output is byte-for-byte reproducible. `sort` reorders them once at build time, so every query starts in that order without sorting at runtime.
+
+```ts
+const posts = defineCollection({
+  directory: 'content/posts',
+  include: '**/*.md',
+  schema: z.object({ title: z.string(), date: z.coerce.date() }),
+  sort: (a, b) => Number(b.date) - Number(a.date) // newest first
+})
+```
+
+The comparator receives documents after the transform, with `_meta`, typed loosely as `AnyDocument` (`Record<string, unknown>` plus `_meta`), so convert fields before comparing them. The sort is stable: documents that compare equal keep their id order. A `sortBy()` in a query still overrides it.
+
+## `format`
+
+| Format | What is written | Use it for |
+| --- | --- | --- |
+| `'modules'` (default) | A module per document, plus an index of light rows that imports them lazily | Anything a client might import, and any collection of real size |
+| `'bundle'` | One index holding every whole document, and no per-document modules | Small collections you always need in full: authors, tags, a glossary |
+| `'both'` | In 1.2.1, the same as `'modules'` | |
+
+```ts
+const authors = defineCollection({
+  directory: 'content/authors',
+  include: '*.yaml',
+  format: 'bundle',
+  schema: z.object({ id: z.string(), name: z.string(), bio: z.string() })
+})
+```
+
+The query API is the same in every format. Under `bundle`, `load()` resolves from the index instead of importing a module, so switching a collection between formats needs no change to your code. What changes is cost: a `bundle` index carries every field of every document, including the heavy ones, to every module that imports it.
+
+`format` on a collection overrides `output.format` in the config and the `--format` flag, which set the default for every collection.
+
+## `transform`
+
+`transform(doc, ctx)` receives the validated document and returns the document to write. Its return type becomes the document type, so fields you derive are typed like the ones you declared. It must return a plain object, and every value in it must be serialisable: see [Schemas](/contentmap/docs/guides/schemas/#unserialisable-values) for what that means and how it is enforced. Everything `ctx` offers is in [Transforms](/contentmap/docs/guides/transforms/).
+
+## Every option
+
+| Option | Type | Default |
+| --- | --- | --- |
+| `directory` | `string` | Required, unless `loader` is set |
+| `include` | `string \| readonly string[]` | Required, unless `loader` is set |
+| `exclude` | `string \| readonly string[]` | None |
+| `loader` | `Loader` | None |
+| `parser` | `string \| Parser` | Chosen by extension |
+| `schema` | A Standard Schema | Required |
+| `transform` | `(doc, ctx) => object \| Promise<object>` | None: the validated document is written as is |
+| `name` | `string` | The key in `collections` |
+| `typeName` | `string` | Singular PascalCase of `name` |
+| `single` | `boolean` | Off |
+| `index` | `readonly string[]` | Every field that is not heavy |
+| `heavy` | `readonly string[]` | `['content', 'html', 'mdx', 'body', 'raw']` |
+| `sort` | `(a: AnyDocument, b: AnyDocument) => number` | Id order |
+| `format` | `'modules' \| 'bundle' \| 'both'` | `output.format`, which defaults to `'modules'` |
+
+The exact signatures are in the [configuration reference](/contentmap/docs/reference/configuration/).

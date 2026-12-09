@@ -1,0 +1,322 @@
+---
+title: Schemas
+description: Validate content with zod, valibot, arktype or effect; choose what a failure does; catch typos; and reuse the inferred types in your own code.
+sidebar:
+  order: 2
+---
+import { Tabs, TabItem, Aside } from '@astrojs/starlight/components'
+
+Every collection has a `schema`, and every document is checked against it before anything else happens. The schema decides what a document must contain, fills in defaults, coerces values, and gives the document its type.
+
+## Any Standard Schema validator
+
+contentmap does not ship a validator and does not depend on one. It calls the [Standard Schema](https://standardschema.dev) interface, the `~standard.validate` function that zod, valibot, arktype and effect all implement, so the validator in your `package.json` is the one that runs. All four are tested for parity: they must report the same fields, with the same paths, for the same broken document.
+
+The same collection in each:
+
+<Tabs syncKey="validator">
+  <TabItem label="zod">
+
+```ts title="contentmap.config.ts"
+import { defineCollection, defineConfig } from 'contentmap'
+import { z } from 'zod'
+
+const posts = defineCollection({
+  directory: 'content/posts',
+  include: '**/*.md',
+  schema: z.object({
+    title: z.string(),
+    summary: z.string().optional(),
+    tags: z.array(z.string()),
+    content: z.string()
+  })
+})
+
+export default defineConfig({ collections: { posts } })
+```
+
+  </TabItem>
+  <TabItem label="valibot">
+
+```ts title="contentmap.config.ts"
+import { defineCollection, defineConfig } from 'contentmap'
+import * as v from 'valibot'
+
+const posts = defineCollection({
+  directory: 'content/posts',
+  include: '**/*.md',
+  schema: v.object({
+    title: v.string(),
+    summary: v.optional(v.string()),
+    tags: v.array(v.string()),
+    content: v.string()
+  })
+})
+
+export default defineConfig({ collections: { posts } })
+```
+
+  </TabItem>
+  <TabItem label="arktype">
+
+```ts title="contentmap.config.ts"
+import { defineCollection, defineConfig } from 'contentmap'
+import { type } from 'arktype'
+
+const posts = defineCollection({
+  directory: 'content/posts',
+  include: '**/*.md',
+  schema: type({
+    '+': 'delete',
+    title: 'string',
+    'summary?': 'string',
+    tags: 'string[]',
+    content: 'string'
+  })
+})
+
+export default defineConfig({ collections: { posts } })
+```
+
+arktype keeps keys a schema does not declare unless told otherwise. `'+': 'delete'` strips them, which is what lets contentmap [report unknown fields](#unknown-fields). Without it, a misspelt key is written into the document instead.
+
+  </TabItem>
+  <TabItem label="effect">
+
+```ts title="contentmap.config.ts"
+import { defineCollection, defineConfig } from 'contentmap'
+import { Schema } from 'effect'
+
+const posts = defineCollection({
+  directory: 'content/posts',
+  include: '**/*.md',
+  schema: Schema.standardSchemaV1(
+    Schema.Struct({
+      title: Schema.String,
+      summary: Schema.optional(Schema.String),
+      tags: Schema.Array(Schema.String),
+      content: Schema.String
+    })
+  )
+})
+
+export default defineConfig({ collections: { posts } })
+```
+
+An effect `Schema` implements Standard Schema once wrapped in `Schema.standardSchemaV1`. Its inferred types are `readonly`, and so are the generated document types.
+
+  </TabItem>
+</Tabs>
+
+Anything else that implements Standard Schema works too. The check is for the interface, not for a particular library: a schema must have a `~standard` property with a `validate` function, whether the schema itself is an object or, as in arktype, a function.
+
+## What the schema sees
+
+The schema receives what the parser produced: the frontmatter of a Markdown file with its body added as `content`, or the whole of a YAML, JSON or TOML file. What it returns is the document. That output is what your `transform` receives and what is written to disk when there is no transform.
+
+Two things about that input are worth knowing:
+
+- **The body is only kept if you declare it.** A schema without `content` drops the body, and contentmap does not report that as an unknown field, because it put the field there itself. `ctx.body` still holds it inside a transform.
+- **YAML and TOML have dates.** An unquoted `date: 2026-01-01` reaches your schema as a `Date`; a quoted `"2026-01-01"` as a string. `z.coerce.date()` accepts both. A validator's plain date type may accept only one of them.
+
+Defaults and coercion apply as your validator defines them, and their results are what get written: `draft: z.boolean().default(false)` means every emitted document has a boolean `draft`.
+
+## When validation fails
+
+A document that fails its schema produces one `CM_VALIDATION` diagnostic per issue, with the field path and the validator's message. When the key is in the file, a code frame points at its line:
+
+```
+✖ contentmap — 1 error, 0 warnings in 1 document (0 ok)
+
+  Validation (1)
+  └─ hello-world.md:2:1
+     title        Invalid input: expected string, received number
+                    1 | ---
+                  > 2 | title: 5
+                      | ^
+                    3 | ---
+                    4 | Body.
+
+✖ Build failed — 1 error. Run with --on-validation-error=warn to build anyway.
+```
+
+When the key is missing, there is no line to point at, and you get the file and the field:
+
+```
+✖ contentmap — 1 error, 0 warnings in 2 documents (1 ok)
+
+  Validation (1)
+  └─ second-post.md
+     title        Invalid input: expected string, received undefined
+
+✖ Build failed — 1 error. Run with --on-validation-error=warn to build anyway.
+```
+
+Nested paths read as `nested.deep` and `list[0].a` whichever validator produced them. What happens next is decided by `onValidationError` in your config, or `--on-validation-error` on the command line, which overrides it:
+
+| Policy | Reported as | The document | The build |
+| --- | --- | --- | --- |
+| `'fail'` (default) | error | dropped | exits 1 |
+| `'warn'` | warning | **kept, unvalidated** | succeeds |
+| `'skip'` | warning | dropped | succeeds |
+| `'ignore'` | nothing | dropped | succeeds |
+
+```ts title="contentmap.config.ts"
+import { defineCollection, defineConfig } from 'contentmap'
+import { z } from 'zod'
+
+const posts = defineCollection({
+  directory: 'content/posts',
+  include: '**/*.md',
+  schema: z.object({ title: z.string(), content: z.string() })
+})
+
+export default defineConfig({
+  collections: { posts },
+  onValidationError: 'skip'
+})
+```
+
+The policy applies to every collection in the config. Choose by what you can tolerate:
+
+- **`'fail'`** is the default because a content build that quietly loses a page is the failure nobody notices. Keep it in production.
+- **`'warn'`** keeps the document exactly as it was parsed: no defaults filled in, no coercion, misspelt keys still present. Your code can then meet a document that does not match its own type. It exists for migrations, where the last build of the old tool shipped the same content; a config `@contentmap/migrate` converts from Velite starts on it.
+- **`'skip'`** builds without the broken documents and still tells you which they were. It suits a preview deploy.
+- **`'ignore'`** drops them and says nothing. Use it only when something else reports the problem.
+
+`contentmap check` honours the same setting and the same flag, so in CI it fails exactly where `contentmap build` would.
+
+## Unknown fields
+
+Most validators strip keys a schema does not declare, without a word. A frontmatter key like `catgeory: news` would then do nothing, forever, and nobody would know. contentmap compares the keys that went into the schema with the keys that came out, and reports each one that was discarded. Here the schema declares `category`:
+
+```
+⚠ contentmap — 0 errors, 1 warning in 2 documents (1 ok)
+
+  Unknown field (1, warn)
+  └─ second-post.md:4:1
+     catgeory     "catgeory" is not in the schema and was discarded
+                  Did you mean "category"?
+                    2 | title: Second post
+                    3 | date: 2026-02-01
+                  > 4 | catgeory: news
+                      | ^
+                    5 | ---
+                    6 | Body.
+```
+
+`onUnknownField` in the config sets what that does. It takes the same four values, and defaults to `'warn'`:
+
+| Policy | Effect |
+| --- | --- |
+| `'fail'` | An error: the build exits 1 |
+| `'warn'` (default) | A warning; the document is built without the field |
+| `'skip'` | The same as `'warn'`: the field is already gone, and the document is kept |
+| `'ignore'` | Nothing is reported |
+
+```ts title="contentmap.config.ts"
+import { defineCollection, defineConfig } from 'contentmap'
+import { z } from 'zod'
+
+const posts = defineCollection({
+  directory: 'content/posts',
+  include: '**/*.md',
+  schema: z.object({ title: z.string(), content: z.string() })
+})
+
+export default defineConfig({
+  collections: { posts },
+  onUnknownField: 'fail'
+})
+```
+
+There is no command-line flag for it. A schema that keeps unknown keys, such as an arktype type without `'+': 'delete'`, never triggers the report, because nothing was discarded.
+
+## Did-you-mean hints
+
+Typos show up in two shapes, and both get a hint when a close match exists, meaning one or two edits away:
+
+- **A required field is missing, and the file has a key close to it.** `tilte: Hello` fails on `title`, with the hint `Did you mean "tilte"?`, naming the key you actually wrote.
+- **A key was discarded, and the document has a field close to it.** `drafts: true`, next to a schema with `draft: z.boolean().default(false)`, is reported as unknown with the hint `Did you mean "draft"?`.
+
+The second kind is drawn from the fields the validated document actually has. A misspelt optional field that is absent from the document, `sumary` for an optional `summary`, is still reported as unknown, but without a suggestion.
+
+Hints, file, line, column, field and collection are all in `contentmap build --json`, for a CI step that annotates a pull request.
+
+## Unserialisable values
+
+Documents are written to disk as JavaScript modules, so every value in them must be something that can be written as code. `defineCollection` checks this at compile time, against the type your schema and transform produce. A function or a symbol anywhere in it turns the collection's type into an error carrying the reason:
+
+```ts
+const posts = defineCollection({
+  directory: 'content/posts',
+  include: '**/*.md',
+  schema: z.object({ title: z.string() }),
+  transform: doc => ({ ...doc, shout: () => doc.title.toUpperCase() })
+})
+// Passing `posts` to defineConfig now fails with:
+//   Property 'schema' is missing in type 'InvalidType<"Documents are written to disk as
+//   JavaScript, so every field must be serializable. Functions and symbols cannot be
+//   emitted — return plain data from `transform`.", ...>'
+```
+
+The sentence is the `NotSerializable` type, embedded in the error so `tsc` prints guidance instead of a structural mismatch to decode.
+
+| Written as-is | Rejected |
+| --- | --- |
+| strings, numbers, booleans, `bigint`, `null`, `undefined` | functions (compile time) |
+| arrays, plain objects | symbols (compile time) |
+| `Date`, `RegExp`, `URL`, `Map`, `Set` | class instances, circular structures (build time) |
+
+The compile-time check looks six levels deep, and treats `any` and `unknown` as serialisable so a schema using `z.any()` is not rejected. Anything it cannot see is caught when the module is written: a class instance or a circular structure is a `CM_SERIALIZE` error naming the document and the field, and that document is not emitted.
+
+## Type helpers
+
+You rarely need these: the generated `Post` and `PostIndex` types in `contentmap/generated` are built from them, and are what application code should import. They are for code that works with the config directly, such as a script or a shared library.
+
+```ts title="contentmap.config.ts"
+import { defineCollection, defineConfig } from 'contentmap'
+import type { InferDoc, InferIndex, InferSchema } from 'contentmap'
+import { z } from 'zod'
+
+const postSchema = z.object({
+  title: z.string(),
+  date: z.coerce.date(),
+  content: z.string()
+})
+
+const posts = defineCollection({
+  directory: 'content/posts',
+  include: '**/*.md',
+  schema: postSchema,
+  transform: (doc, ctx) => ({ ...doc, slug: ctx.meta.slug })
+})
+
+const config = defineConfig({ collections: { posts } })
+export default config
+
+/** { title: string; date: Date; content: string } */
+export type PostData = InferSchema<typeof postSchema>
+/** PostData, plus slug from the transform, plus _meta */
+export type Post = InferDoc<typeof config, 'posts'>
+/** Post without its heavy fields: here, without content */
+export type PostIndex = InferIndex<typeof config, 'posts'>
+```
+
+| Helper | What it gives you |
+| --- | --- |
+| `InferSchema<S>` | The output type of any Standard Schema |
+| `InferDoc<Config, 'name'>` | A full document: the transform's return type if there is a transform, otherwise the schema's output, plus `_meta: DocumentMeta` |
+| `InferIndex<Config, 'name'>` | An index row: the document minus `content`, `html`, `mdx`, `body` and `raw` |
+
+<Aside type="caution">
+`InferIndex` assumes the default heavy fields. In 1.2.1 it does not yet follow a collection's own `index` or `heavy` list, so for such a collection it describes fields the index does not carry. See [What goes in the index](/contentmap/docs/guides/collections/#what-goes-in-the-index).
+</Aside>
+
+In application code, import the generated names:
+
+```ts
+import type { Post, PostIndex } from 'contentmap/generated'
+```
+
+Inside a transform, `ctx.resolve(authors, id)` and `ctx.documents(authors)` are typed from the definition you pass, including whatever its own transform adds. Passing a collection's name as a string instead works, but returns a loosely typed `AnyDocument`. See [References](/contentmap/docs/guides/references/).

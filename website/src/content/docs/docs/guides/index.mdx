@@ -1,0 +1,81 @@
+---
+title: Guides
+description: Task-focused guides to contentmap, from defining collections and schemas to transforms, references, remote content, hooks, caching and CI.
+sidebar:
+  order: 0
+  label: Overview
+---
+
+import { CardGrid, LinkCard } from '@astrojs/starlight/components'
+
+Each guide covers one part of contentmap in full: what it does, the options it takes, working examples, and the pitfalls. If you are new, read the first three in order, since every other guide builds on a collection with a schema that you query. After that, read whichever matches the job in front of you.
+
+If you have not built anything yet, start with the [quick start](/contentmap/docs/start/quick-start/). For exact signatures, see the [reference](/contentmap/docs/reference/).
+
+<CardGrid>
+  <LinkCard
+    title="Collections"
+    href="/contentmap/docs/guides/collections/"
+    description="Point a collection at your files: directories, include patterns, ids, sorting and single-document collections."
+  />
+  <LinkCard
+    title="Schemas"
+    href="/contentmap/docs/guides/schemas/"
+    description="Validate every document with zod, valibot, arktype or effect, and decide what happens when one fails."
+  />
+  <LinkCard
+    title="Querying"
+    href="/contentmap/docs/guides/querying/"
+    description="Import typed collections and use select, where, sortBy, groupBy and load without shipping every body."
+  />
+  <LinkCard
+    title="Transforms"
+    href="/contentmap/docs/guides/transforms/"
+    description="Derive HTML, excerpts, tables of contents and reading time with transform(doc, ctx), and every member of the context."
+  />
+  <LinkCard
+    title="References"
+    href="/contentmap/docs/guides/references/"
+    description="Link documents across collections, with missing ids caught at build time, cycles detected and rebuilds that follow the links."
+  />
+  <LinkCard
+    title="Remote content"
+    href="/contentmap/docs/guides/remote-content/"
+    description="Load collections from HTTP APIs with http(), build offline with --frozen, keep credentials out of the cache, or write a loader."
+  />
+  <LinkCard
+    title="Custom parsers"
+    href="/contentmap/docs/guides/custom-parsers/"
+    description="The built-in parsers for Markdown, YAML, JSON, JSONC, TOML and raw text, and defineParser for anything else."
+  />
+  <LinkCard
+    title="After the build"
+    href="/contentmap/docs/guides/after-build/"
+    description="Write search indexes, feeds, sitemaps and tag counts from afterBuild hooks that see every document."
+  />
+  <LinkCard
+    title="Watch mode and caching"
+    href="/contentmap/docs/guides/watch-and-cache/"
+    description="What contentmap dev watches and rebuilds, what it skips, and how ctx.cache() and --cache-dir work."
+  />
+  <LinkCard
+    title="Diagnostics and CI"
+    href="/contentmap/docs/guides/diagnostics-and-ci/"
+    description="Read the grouped error report, parse --json, rely on exit codes, and gate CI with contentmap check."
+  />
+  <LinkCard
+    title="Rendering"
+    href="/contentmap/docs/guides/rendering/"
+    description="Render Markdown and MDX at build time, highlight code, and choose or write a renderer."
+  />
+  <LinkCard
+    title="Images and assets"
+    href="/contentmap/docs/guides/images-and-assets/"
+    description="Copy referenced files with content-hashed names, measure images, and generate placeholders with no client JavaScript."
+  />
+  <LinkCard
+    title="Search"
+    href="/contentmap/docs/guides/search/"
+    description="Build Pagefind, Orama or MiniSearch indexes from your collections, keeping bodies searchable without shipping them."
+  />
+</CardGrid>

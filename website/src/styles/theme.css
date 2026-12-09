@@ -1,0 +1,131 @@
+/*
+ * contentmap's design tokens, layered onto Starlight's.
+ *
+ * Ink, teal and indigo come from the mark: raw content (ink) becoming a typed
+ * module (the teal-to-indigo block). Dark is the default; light inverts the
+ * gray scale and deepens the accents to keep AA contrast on white.
+ */
+:root {
+  --sl-font: 'Inter Variable', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --sl-font-mono: 'JetBrains Mono Variable', ui-monospace, 'SF Mono', Menlo, monospace;
+
+  --cm-teal: #14b8a6;
+  --cm-indigo: #6366f1;
+  --cm-ink: #0b0b0f;
+  --cm-gradient: linear-gradient(100deg, #2dd4bf 0%, #60a5fa 50%, #818cf8 100%);
+  --cm-gradient-solid: linear-gradient(135deg, #14b8a6 0%, #6366f1 100%);
+  --cm-radius: 14px;
+  --cm-radius-sm: 9px;
+
+  --sl-color-accent-low: #0c2a2a;
+  --sl-color-accent: #2dd4bf;
+  --sl-color-accent-high: #ccfbf1;
+  --sl-color-white: #ffffff;
+  --sl-color-gray-1: #eceef3;
+  --sl-color-gray-2: #c3c6cf;
+  --sl-color-gray-3: #8d919d;
+  --sl-color-gray-4: #5a5e69;
+  --sl-color-gray-5: #383b44;
+  --sl-color-gray-6: #1b1d24;
+  --sl-color-black: #0b0b0f;
+
+  --cm-surface: #111319;
+  --cm-surface-2: #161922;
+  --cm-border: rgba(255, 255, 255, 0.08);
+  --cm-border-strong: rgba(255, 255, 255, 0.14);
+  --cm-glow-a: rgba(20, 184, 166, 0.18);
+  --cm-glow-b: rgba(99, 102, 241, 0.16);
+  --cm-muted: #9ba0ad;
+}
+
+:root[data-theme='light'] {
+  --sl-color-accent-low: #d5f6f0;
+  --sl-color-accent: #0f766e;
+  --sl-color-accent-high: #0b3d39;
+  --sl-color-white: #0b0b0f;
+  --sl-color-gray-1: #1b1d24;
+  --sl-color-gray-2: #383b44;
+  --sl-color-gray-3: #5a5e69;
+  --sl-color-gray-4: #8d919d;
+  --sl-color-gray-5: #c9ccd4;
+  --sl-color-gray-6: #eceef3;
+  --sl-color-gray-7: #f6f7f9;
+  --sl-color-black: #ffffff;
+
+  --cm-surface: #ffffff;
+  --cm-surface-2: #f6f7f9;
+  --cm-border: rgba(11, 11, 15, 0.09);
+  --cm-border-strong: rgba(11, 11, 15, 0.16);
+  --cm-glow-a: rgba(20, 184, 166, 0.14);
+  --cm-glow-b: rgba(99, 102, 241, 0.12);
+  --cm-muted: #5a5e69;
+  --cm-gradient: linear-gradient(100deg, #0d9488 0%, #2563eb 55%, #4f46e5 100%);
+}
+
+/* Headings: tighter, heavier, the way the hero sets them. */
+.sl-markdown-content :is(h1, h2, h3) {
+  letter-spacing: -0.02em;
+}
+h1#_top {
+  letter-spacing: -0.03em;
+  font-weight: 700;
+}
+
+/* The site title sits beside the mark in the wordmark weight. */
+.site-title {
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  gap: 0.55rem;
+}
+.site-title img {
+  height: 1.9rem;
+  width: auto;
+}
+
+/* Sidebar links that leave the docs for the web app get a small arrow. */
+.sidebar-app-link::after {
+  content: '↗';
+  margin-inline-start: 0.35em;
+  opacity: 0.6;
+  font-size: 0.85em;
+}
+
+/* Cards and link cards: quieter borders, a lift on hover. */
+.card,
+.sl-link-card {
+  border-radius: var(--cm-radius-sm) !important;
+  border-color: var(--cm-border-strong) !important;
+  transition: border-color 0.2s ease, transform 0.2s ease;
+}
+.sl-link-card:hover {
+  border-color: var(--sl-color-accent) !important;
+  transform: translateY(-1px);
+}
+
+/* Tables in prose read better with a little air and zebra rows. */
+.sl-markdown-content table {
+  border-radius: var(--cm-radius-sm);
+}
+.sl-markdown-content tbody tr:nth-child(even) {
+  background: color-mix(in srgb, var(--sl-color-gray-6) 50%, transparent);
+}
+
+/* Inline code: a hint of the brand instead of a gray block. */
+.sl-markdown-content :not(pre) > code {
+  border-radius: 5px;
+  padding: 0.1em 0.35em;
+}
+
+::selection {
+  background: color-mix(in srgb, var(--cm-teal) 35%, transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+}
