@@ -46,7 +46,16 @@ import { posts } from 'contentmap/generated'
 
 ## Options
 
-Every [`BuilderOptions`](https://github.com/satvikmaker/contentmap#configuration) field is accepted alongside your Next config.
+Options go in the second argument, not in the Next config:
+
+```ts
+export default withContentmap(nextConfig, { root: '..', watch: false })
+```
+
+- `watch` rebuilds content on changes during `next dev`. Default `true`.
+- `logging` prints a line per build. Default `true`.
+
+Every [`BuilderOptions`](https://github.com/satvikmaker/contentmap#configuration) field is accepted too, such as `root`, `config` and `onValidationError`.
 
 ## Links
 
