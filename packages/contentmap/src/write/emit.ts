@@ -343,7 +343,7 @@ export async function emitTypes(config: ResolvedConfig, stats: EmitStats): Promi
   for (const [name, def] of Object.entries(config.collections)) {
     const type = def.typeName ?? name
     lines.push(`export type ${type} = InferDoc<typeof __config, ${JSON.stringify(name)}>\n`)
-    // Before 1.2.2 some names were singularised wrongly — `releases` became
+    // Before 1.3.0 some names were singularised wrongly — `releases` became
     // `Releas`. Code written against the old name keeps compiling.
     const legacy = legacyPascalSingular(name)
     const renamed = type === pascalSingular(name) && legacy !== type && !declared.has(legacy)
@@ -363,7 +363,7 @@ export async function emitTypes(config: ResolvedConfig, stats: EmitStats): Promi
 
 function deprecatedAlias(alias: string, type: string, collection: string): string {
   return (
-    `/** @deprecated Renamed to \`${type}\`. Versions before 1.2.2 singularised "${collection}" as "${alias}". */\n` +
+    `/** @deprecated Renamed to \`${type}\`. Versions before 1.3.0 singularised "${collection}" as "${alias}". */\n` +
     `export type ${alias} = ${type}\n`
   )
 }

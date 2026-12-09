@@ -9,7 +9,7 @@ export function pascalSingular(name: string): string {
 }
 
 /**
- * What versions before 1.2.2 called the type.
+ * What versions before 1.3.0 called the type.
  *
  * Those versions stripped "es" from anything ending in "ses", so `releases`
  * was exported as `Releas`, `cases` as `Cas` and `courses` as `Cours`; and
@@ -72,7 +72,7 @@ function singular(word: string): string {
   return word
 }
 
-/** The rule set before 1.2.2, kept only to name the deprecated aliases. */
+/** The rule set before 1.3.0, kept only to name the deprecated aliases. */
 function legacySingular(word: string): string {
   if (/(ss|us|is|s's)$/i.test(word)) return word
   if (/ies$/i.test(word)) return word.slice(0, -3) + 'y'
