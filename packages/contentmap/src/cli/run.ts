@@ -224,7 +224,8 @@ async function reportFatal(error: unknown, verbose: boolean): Promise<void> {
     'SerializeError',
     'MissingRendererError',
     'MissingImageProcessorError',
-    'OutsideRootError'
+    'OutsideRootError',
+    'SecretLeakError'
   ])
   const ours = err instanceof ConfigError || OURS.has(err?.name)
 

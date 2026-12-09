@@ -90,6 +90,9 @@ export function http<T = unknown>(options: HttpLoaderOptions<T>): Loader {
       const doFetch = options.fetch ?? globalThis.fetch
       const url = typeof options.url === 'function' ? await options.url() : options.url
       const headers: Record<string, string> = { ...(await options.headers?.()) }
+      // The build knows these are secret, so a record or cache entry that
+      // repeats one is a leak, not a lookalike.
+      for (const value of credentialsOf(url, headers)) ctx.secret?.(value)
 
       if (revalidate === 'etag' && cached) {
         const etag = ctx.meta.get('etag')
@@ -166,6 +169,40 @@ export function http<T = unknown>(options: HttpLoaderOptions<T>): Loader {
       return { records, fromCache: false }
     }
   })
+}
+
+/** Header names that carry a credential. */
+const CREDENTIAL_HEADER = /auth|token|secret|key|cookie|session|password|passwd|signature|credential/i
+
+/**
+ * The credentials a request sends: credential-like headers (and the token
+ * after an `Authorization` scheme, and a Basic password), and the password
+ * and credential-like query parameters of the URL.
+ */
+function credentialsOf(url: string, headers: Record<string, string>): string[] {
+  const out: string[] = []
+  for (const [name, value] of Object.entries(headers)) {
+    if (typeof value !== 'string' || !CREDENTIAL_HEADER.test(name)) continue
+    out.push(value)
+    const [, scheme, credential] = /^(\S+)\s+(\S+)$/.exec(value.trim()) ?? []
+    if (credential === undefined) continue
+    out.push(credential)
+    if (scheme?.toLowerCase() === 'basic') {
+      const decoded = Buffer.from(credential, 'base64').toString('utf8')
+      const colon = decoded.indexOf(':')
+      if (colon !== -1) out.push(decoded.slice(colon + 1))
+    }
+  }
+  try {
+    const parsed = new URL(url)
+    if (parsed.password) out.push(decodeURIComponent(parsed.password))
+    for (const [name, value] of parsed.searchParams) {
+      if (CREDENTIAL_HEADER.test(name)) out.push(value)
+    }
+  } catch {
+    // Not an absolute URL: the fetch reports that itself.
+  }
+  return out
 }
 
 function handleFailure(

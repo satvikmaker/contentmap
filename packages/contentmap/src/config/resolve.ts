@@ -8,6 +8,7 @@ import type {
   EmitFormat,
   ResolvedConfig,
   ResolvedOutput,
+  SecretPatternPolicy,
   Severity,
   UserConfig,
   ResolvedCollection
@@ -161,12 +162,19 @@ export async function resolveConfig(options: BuilderOptions = {}): Promise<Resol
       configPath
     ),
     onUnknownField: oneOf('onUnknownField', user.onUnknownField ?? 'warn', SEVERITIES, configPath),
+    onSecretPattern: oneOf(
+      'onSecretPattern',
+      user.onSecretPattern ?? 'warn',
+      SECRET_PATTERN_POLICIES,
+      configPath
+    ),
     afterBuild: afterBuildHooks(user.afterBuild, configPath)
   }
 }
 
 export const SEVERITIES: readonly Severity[] = ['fail', 'warn', 'skip', 'ignore']
 export const FORMATS: readonly EmitFormat[] = ['modules', 'bundle']
+const SECRET_PATTERN_POLICIES: readonly SecretPatternPolicy[] = ['fail', 'warn', 'ignore']
 const TYPES = ['trampoline', 'explicit'] as const
 
 /**

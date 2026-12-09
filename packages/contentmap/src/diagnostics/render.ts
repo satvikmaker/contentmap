@@ -24,7 +24,8 @@ const TITLES: Record<string, string> = {
   CM_SKIPPED: 'Skipped',
   CM_LOADER: 'Loader',
   CM_MODULE_COLLISION: 'Module name collision',
-  CM_AFTER_BUILD: 'afterBuild hook'
+  CM_AFTER_BUILD: 'afterBuild hook',
+  CM_SECRET_PATTERN: 'Looks like a credential'
 }
 
 /**
