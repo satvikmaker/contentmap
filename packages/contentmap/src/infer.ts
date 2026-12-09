@@ -92,6 +92,9 @@ type IndexKeys<Def, Doc> =
  * not be a member of the document type, breaking `Query<T, K extends keyof T>`.
  * Its `_meta` is IndexMeta, the same as a query row's, so a row from
  * `posts.all()` can be passed to anything typed `PostIndex`.
+ *
+ * This is the index `modules` writes. `bundle` writes whole documents into the
+ * index, so for those collections the generated `PostIndex` is `Post` itself.
  */
 export type InferIndex<C, K extends keyof Collections<C> & string> = IndexRow<
   InferDoc<C, K>,
