@@ -47,13 +47,23 @@ function websiteDocs() {
     .map(f => `website/src/content/docs/${f.split(sep).join('/')}`)
 }
 
-/** ```ts blocks that define a contentmap config. */
+/**
+ * ```ts blocks that define a contentmap config.
+ *
+ * A fence may carry a title or line highlights (```ts title="contentmap.config.ts" {3}),
+ * and may be indented inside a list or a <Steps> block. Matching only a bare
+ * ```ts once skipped 31 of the website's 43 config examples while printing PASS.
+ */
 function configBlocks(markdown) {
   const out = []
-  const fence = /```(ts|typescript)\n([\s\S]*?)```/g
+  const fence = /^([ \t]*)```(?:ts|typescript)(?:[ \t][^\n]*)?\n([\s\S]*?)^\1```/gm
   let m
   while ((m = fence.exec(markdown)) !== null) {
+    const indent = m[1]
     const code = m[2]
+      .split('\n')
+      .map(line => (line.startsWith(indent) ? line.slice(indent.length) : line))
+      .join('\n')
     if (code.includes('defineConfig(') && code.includes("from 'contentmap'")) out.push(code)
   }
   return out
@@ -78,13 +88,16 @@ try {
     JSON.stringify({
       compilerOptions: {
         target: 'ES2022',
-        lib: ['esnext'],
+        // Without the DOM and Node globals, a type in our declarations that
+        // names Response or URL resolves to an error type, which skipLibCheck
+        // hides and which then accepts anything.
+        lib: ['esnext', 'dom'],
         strict: true,
         noEmit: true,
         module: 'esnext',
         moduleResolution: 'bundler',
         skipLibCheck: true,
-        types: []
+        types: ['node']
       },
       include: ['**/*.ts']
     })
@@ -126,7 +139,7 @@ try {
     )
     if (tsc.status === 0) {
       console.log(
-        `PASS  ${n} config example(s) in the READMEs type-check against the built package`
+        `PASS  ${n} config example(s) in the READMEs and docs type-check against the built package`
       )
     } else {
       failures++
