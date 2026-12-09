@@ -1,0 +1,145 @@
+---
+title: Migrating
+description: 'Guides for moving to contentmap from ten tools, and @contentmap/migrate, which converts a Contentlayer, Velite or Content Collections config and never touches the original.'
+sidebar:
+  order: 0
+  label: Overview
+---
+import { CardGrid, LinkCard, Steps } from '@astrojs/starlight/components'
+
+There is a guide for each of the ten tools people most often move from, [listed below](#the-guides). For four of them, the content layers whose config is a file contentmap can read, `@contentmap/migrate` does the first step for you: it reads your existing config and writes a contentmap one beside it, together with a report of everything that needs a human. Run it in the project root:
+
+```sh
+npx @contentmap/migrate --dry-run
+npx @contentmap/migrate
+```
+
+It looks for each tool's config file, and where a file's name and its imports disagree, believes the imports:
+
+| Tool | Files it looks for |
+| --- | --- |
+| Contentlayer and contentlayer2 | `contentlayer.config.ts`, `.js`, `.mjs` |
+| Velite | `velite.config.ts`, `.js`, `.mjs` |
+| Content Collections | `content-collections.ts`, `.js`, `.mjs` |
+
+## The guarantee
+
+**Your original config is never modified**, and an existing `contentmap.config.ts` is never overwritten unless you pass `--force`. The codemod only adds files, so you can run it, read the result, delete it, and run it again.
+
+A config is arbitrary TypeScript, so no tool can convert one completely. This one translates what is mechanical, rewrites what has an exact equivalent, carries across the imports, constants and helpers your config uses, and names everything else in the report. Nothing is dropped silently.
+
+## What it prints
+
+```txt
+Found a contentlayer2 config at contentlayer.config.ts
+Translated 2 collection(s): blogs, authors
+
+  + contentmap.config.ts
+  + CONTENTMAP-MIGRATION.md
+
+  0 unsupported, 1 needing hand-editing, 10 worth reviewing — see CONTENTMAP-MIGRATION.md
+
+  Install: npm i contentmap zod @contentmap/image @contentmap/mdx @contentmap/next
+  Remove:  npm rm contentlayer2 next-contentlayer2
+  Then:    npx contentmap build
+  Finally: delete contentlayer.config.ts once the build passes
+```
+
+The install line adds the framework integration for whatever your `package.json` already has (Next, Nuxt, Astro, Vite or webpack, checked in that order). The remove line lists only the old packages you actually depend on. The last line matters on Next: `next build` type-checks every file in your tsconfig, so the old config fails the build until it is deleted, even though nothing imports it.
+
+## The report
+
+`CONTENTMAP-MIGRATION.md` groups every note by what it asks of you:
+
+| Section | Meaning |
+| --- | --- |
+| **No equivalent in contentmap** | Dropped because nothing in contentmap does it. Each says what to do instead. |
+| **Carried over as-is — check these** | Kept, but it needs editing before it does what it did. Image fields, Velite's `s.markdown()`, a transform whose context changed. |
+| **Converted, but worth a look** | Converted to an exact or near equivalent, with the difference spelled out, such as dates becoming real `Date`s. |
+
+When there is nothing to report, it says "Nothing needs manual attention." `--dry-run` prints the config and the notes without writing either.
+
+## What always needs a human
+
+- **Your application code.** Only the config is translated. Imports in your pages still point at the old package, and the generated shape differs in places (`_meta` instead of `_raw`, `load()` for bodies). Each migration guide lists the usual edits.
+- **Behaviour the old tool had and contentmap deliberately does not.** Contentlayer skipped invalid documents, and Velite reported them and exited 0; contentmap fails the build. The codemod sets a policy that matches the old behaviour where it can and says how to tighten it.
+- **Code it cannot follow without running it.** A spread of an object imported from another module (`...sharedFields`), a spread of a function call (`...makeComputed()`) and a computed key (`[key]: …`) are each named in the report, with what to add by hand.
+- **Velite's `prepare`**, which changed output before it was written. contentmap has no hook at that point.
+- **Imports inside MDX files.** Contentlayer bundled them with mdx-bundler; `@contentmap/mdx` compiles each file on its own, so you pass those components when rendering.
+
+## Options
+
+```txt
+--root <path>      Project directory (default: cwd)
+-o, --out <path>   Where to write (default: contentmap.config.ts)
+--report <path>    Where to write the notes (default: CONTENTMAP-MIGRATION.md)
+--force            Overwrite an existing config
+--dry-run          Print the result, write nothing
+-h, --help         Show this message
+```
+
+It exits 1 when no config is found, when the output exists and `--force` was not passed, or on an unknown flag. A relative `--out` or `--report` is resolved against `--root`; an absolute one is used as given. Before 1.3.0 both were joined onto `--root`, so an absolute path ended up inside it.
+
+## From code
+
+```ts title="migrate.ts"
+import { readFile } from 'node:fs/promises'
+import { migrate, migrateProject } from '@contentmap/migrate'
+
+// Find and convert whatever config the project has.
+const found = await migrateProject('.')
+
+// Or convert a source string you already hold.
+const source = await readFile('contentlayer.config.ts', 'utf8')
+const result = migrate(source, 'contentlayer2', 'contentlayer.config.ts', {
+  // Where the new config will live, so carried relative imports still resolve.
+  outFile: 'contentmap.config.ts'
+})
+
+result.config // the generated contentmap.config.ts
+result.notes // { kind: 'review' | 'manual' | 'unsupported', subject, message, hint? }[]
+result.install // the packages to add
+```
+
+The package also exports `detect(root)`, which returns the tool, path and source of the config it would migrate, and `renderNotes(notes)`, which formats notes as the report does. The source tool is one of `'contentlayer2'`, `'velite'` or `'content-collections'`; original Contentlayer configs count as `'contentlayer2'`.
+
+## How it is tested
+
+Every pattern the codemod handles is a fixture under [`packages/migrate/test/fixtures`](https://github.com/satvikmaker/contentmap/tree/main/packages/migrate/test/fixtures): shared fields, spread computed fields, resolver forms, nested types, dates, plural names, MDX, markdown, completion callbacks, options, and configs it cannot follow. Unit tests check the generated text; [`scripts/verify-migrate.mjs`](https://github.com/satvikmaker/contentmap/blob/main/scripts/verify-migrate.mjs) then builds each result with the real CLI, because only a build proves the text is a working config.
+
+Three real applications have been migrated and built, one per incumbent. Each guide below has its numbers.
+
+## Steps
+
+<Steps>
+
+1. Commit or stash your work, so the diff is easy to read.
+2. Run `npx @contentmap/migrate --dry-run` and read the notes.
+3. Run it for real, then install and remove what it prints.
+4. Run `npx contentmap build` and fix what it reports.
+5. Swap the framework integration and update imports in your application.
+6. Delete the old config once your framework's build passes.
+
+</Steps>
+
+## The guides
+
+With the codemod:
+
+<CardGrid>
+  <LinkCard title="From Contentlayer2" href="/contentmap/docs/migrate/from-contentlayer2/" description="withContentlayer to withContentmap, allPosts to a query, useMDXComponent replaced, and tailwind-nextjs-starter-blog migrated." />
+  <LinkCard title="From Contentlayer" href="/contentmap/docs/migrate/from-contentlayer/" description="The original 0.3.4: field DSL to zod, computedFields to a transform, the body shape kept." />
+  <LinkCard title="From Velite" href="/contentmap/docs/migrate/from-velite/" description="s.* to zod, s.mdx() to @contentmap/mdx, complete to afterBuild, the output block mapped." />
+  <LinkCard title="From Content Collections" href="/contentmap/docs/migrate/from-content-collections/" description="The schema lifted as-is, _meta onto the context, onSuccess to afterBuild." />
+</CardGrid>
+
+By hand, step by step. [Open an issue](https://github.com/satvikmaker/contentmap/issues) if a codemod for one of these would help you; more codemods are on the [roadmap](/contentmap/roadmap/).
+
+<CardGrid>
+  <LinkCard title="From Astro content collections" href="/contentmap/docs/migrate/from-astro-content/" description="Collections in content.config.ts to contentmap, with or without Astro's getCollection()." />
+  <LinkCard title="From Nuxt Content" href="/contentmap/docs/migrate/from-nuxt-content/" description="queryCollection() to typed queries, with every document validated in the build." />
+  <LinkCard title="From Fumadocs MDX" href="/contentmap/docs/migrate/from-fumadocs-mdx/" description="Feed Fumadocs UI from contentmap through a short adapter." />
+  <LinkCard title="From next-mdx-remote" href="/contentmap/docs/migrate/from-next-mdx-remote/" description="Move reading and validation first, then compile MDX in the build." />
+  <LinkCard title="From mdx-bundler" href="/contentmap/docs/migrate/from-mdx-bundler/" description="compat: 'mdx-bundler' keeps getMDXComponent rendering your MDX unchanged." />
+  <LinkCard title="From Keystatic" href="/contentmap/docs/migrate/from-keystatic/" description="Replace the Reader API, and keep the admin UI beside contentmap if you want it." />
+</CardGrid>

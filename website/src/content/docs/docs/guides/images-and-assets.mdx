@@ -1,0 +1,217 @@
+---
+title: Images and assets
+description: How contentmap copies the files your content references, names them by content hash, rewrites URLs in rendered HTML, measures images, and cleans up after itself.
+sidebar:
+  order: 12
+---
+import { Aside, FileTree } from '@astrojs/starlight/components'
+import Install from '~/components/Install.astro'
+
+Content refers to files: a cover image in frontmatter, a screenshot in a post, a PDF linked from a page. contentmap copies each referenced file into your public directory under a name derived from its contents, points the URL at the copy, and removes copies nothing refers to any more. All of that is in core. [`@contentmap/image`](/contentmap/docs/packages/image/) adds one thing on top: measuring images.
+
+## Three ways in
+
+```ts title="contentmap.config.ts"
+import { defineCollection, defineConfig } from 'contentmap'
+import { markdown } from '@contentmap/markdown'
+import { image } from '@contentmap/image'
+import { z } from 'zod'
+
+const posts = defineCollection({
+  directory: 'content/posts',
+  include: '**/*.md',
+  schema: z.object({
+    title: z.string(),
+    cover: z.string(),
+    slides: z.string().optional(),
+    content: z.string()
+  }),
+  transform: async (doc, ctx) => ({
+    ...doc,
+    cover: await ctx.image(doc.cover), // 1. an image, measured
+    slides: doc.slides === undefined ? undefined : await ctx.asset(doc.slides), // 2. any file, as a URL
+    html: await ctx.markdown() // 3. every reference in the body, rewritten
+  })
+})
+
+export default defineConfig({
+  renderer: markdown(),
+  images: image(),
+  collections: { posts }
+})
+```
+
+<FileTree>
+- content/posts/
+  - hello.md
+  - hello/
+    - cover.png
+    - diagram.svg
+    - slides.pdf
+- public/
+  - _content/ written by contentmap
+    - cover-1a2b3c4d.png
+    - diagram-5e6f7a8b.svg
+    - slides-9c0d1e2f.pdf
+</FileTree>
+
+1. **`ctx.image(path)`** copies an image and returns an `Image`: `src`, `size`, `width`, `height`, `format`, `aspectRatio`, and `placeholder` and `color` when [a placeholder can be made](/contentmap/docs/packages/image/#sharp-is-optional).
+2. **`ctx.asset(path)`** copies any file and returns its public URL as a string.
+3. **`ctx.markdown()`** rewrites every relative asset reference in the HTML it returns, and copies those files too.
+
+Paths resolve against **the file that refers to them**, not the collection's directory, because that is how an author reads their own Markdown: in `content/posts/hello.md`, `./hello/cover.png` is `content/posts/hello/cover.png`.
+
+## Where files go
+
+Three `output` options decide where copies are written and how they are named:
+
+| Option | Default | What it is |
+| --- | --- | --- |
+| `output.assets` | `'public/_content'` | The directory copies are written to, relative to the project root. |
+| `output.assetsBase` | `'/_content/'` | The public URL of that directory. Each URL is this plus the file name. |
+| `output.assetsName` | `'[name]-[hash:8].[ext]'` | The file name template. |
+
+The template has three placeholders, each with an optional length:
+
+| Placeholder | Becomes |
+| --- | --- |
+| `[name]` | The source file's name without its extension, reduced to `A–Z a–z 0–9 . _ -` so it is URL-safe on every file system. `[name:12]` keeps the first 12 characters. |
+| `[hash]` | The SHA-1 of the file's contents, in hex. `[hash:8]` keeps the first 8. |
+| `[ext]` | The extension, lowercased, without the dot. |
+
+Because the name comes from the contents, a URL never changes unless the file does, and you can serve the directory with a far-future cache header. Two different files called `cover.png` in different folders get different names. Keep `[hash]` in any template of your own: the guarantees in this section depend on it.
+
+The defaults suit any framework that serves `public/` at the site root: Next.js, Vite and the frameworks built on it, Nuxt and Astro. Change `assetsBase` when the site is not at the root, or the files live on a CDN:
+
+```ts
+// A site served under /blog/:
+output: { assetsBase: '/blog/_content/' }
+
+// Files uploaded to a CDN after the build:
+output: { assets: 'dist-assets', assetsBase: 'https://cdn.example.com/content/' }
+```
+
+`assetsBase` is used as given, so it must include your framework's base path if you have one.
+
+Add the directory to `.gitignore`; every build regenerates it.
+
+```txt title=".gitignore"
+.contentmap
+public/_content
+```
+
+## What the HTML rewrite touches
+
+`ctx.markdown()` runs one pass over the rendered HTML, after the renderer, so it works the same with every renderer. It looks at these attributes on any element: `src`, `href`, `poster`, `data-src`, and each candidate in `srcset`.
+
+```md
+![Diagram](./hello/diagram.svg)
+[Download the slides](./hello/slides.pdf#page=3)
+<video poster="./hello/cover.png" src="https://example.com/clip.mp4"></video>
+[The next post](./second-post.md)
+```
+
+```html
+<img src="/_content/diagram-5e6f7a8b.svg" alt="Diagram" width="640" height="360">
+<a href="/_content/slides-9c0d1e2f.pdf#page=3">Download the slides</a>
+<video poster="/_content/cover-1a2b3c4d.png" src="https://example.com/clip.mp4"></video>
+<a href="./second-post.md">The next post</a>
+```
+
+- **Each attribute is handled on its own.** The `poster` is rewritten and the `src` beside it, an external URL, is left alone.
+- **Only relative references to asset files.** Anchors (`#top`), queries, protocol-relative and absolute URLs, and rooted paths (`/images/logo.png`) are the author addressing something contentmap does not own, and are left as written. So is any file whose extension is not an asset's, such as the `.md` link above.
+- **A query or hash survives**: `slides.pdf#page=3` keeps its `#page=3`.
+- **Percent-encoded paths are decoded** to find the file, so `my%20photo.png` finds `my photo.png`. A malformed escape is left alone rather than failing the document.
+- **`<img>` gets its dimensions** when `images` is configured and the tag sets neither `width` nor `height`. That is what stops a page jumping as images arrive, and it happens for images inside the body, not only the cover.
+
+To turn the rewrite off for one call, use `ctx.markdown({ assets: false })`. The rewrite applies to `ctx.markdown()` output only: not to `ctx.mdx()`, whose output is JavaScript (see the [MDX limits](/contentmap/docs/packages/mdx/#limits-worth-knowing)), and not to HTML you assemble yourself. For a URL in any other field, call `ctx.asset()` on it.
+
+### Which files count as assets
+
+An allowlist, not a guess. The defaults are images (`.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.avif`, `.svg`, `.ico`, `.bmp`, `.tif`, `.tiff`), media (`.mp4`, `.webm`, `.ogv`, `.mp3`, `.wav`, `.m4a`, `.oga`, `.mov`), documents and archives (`.pdf`, `.zip`, `.csv`, `.txt`) and fonts (`.woff`, `.woff2`, `.ttf`, `.otf`).
+
+The direction matters. A tool that treats every relative link as an asset turns `[see](./other.md)` into a failed read, and an ordinary link between two posts breaks the build. Here, anything not on the list is left exactly as written.
+
+To change the list, set `assetExtensions`. It **replaces** the default, so start from it when you only want to add one:
+
+```ts
+import { DEFAULT_ASSET_EXTENSIONS } from 'contentmap'
+
+// in your config:
+assetExtensions: [...DEFAULT_ASSET_EXTENSIONS, '.glb', '.epub']
+```
+
+The leading dot is optional and case does not matter.
+
+## Containment
+
+A relative path that resolves outside the project root is refused. Without that, `../../../etc/x.png` in a piece of content would copy a file nobody meant to publish into the public directory.
+
+The project root is the directory holding your config, or `root` if you set one. What happens depends on where the reference is:
+
+- From **`ctx.image()` or `ctx.asset()`**, the document fails:
+
+  ```txt
+  "../../../shared/logo.png" resolves outside the project root (/home/you/shared/logo.png)
+  Assets must live inside the project. Move the file, or set `root` in your config.
+  ```
+
+- In **rendered HTML**, the reference is left untouched and a warning is logged: `a.md: ignoring "../../../shared/logo.png" — outside the project root`. In 1.2.1 only `contentmap dev` prints log messages, so under `contentmap build` you will not see it; the page will simply point at a path that does not exist.
+
+If your content really does share files with a sibling directory, set `root` to a directory that contains both.
+
+## When a file is missing
+
+A relative reference to an asset file that does not exist fails the document, whether it comes from `ctx.image()`, `ctx.asset()` or the body:
+
+```txt
+  Transform (1)
+  └─ hello.md
+                  ENOENT: no such file or directory, open '/home/you/site/content/posts/hello/missing.pdf'
+```
+
+The build stops rather than publishing a broken link. A reference that is not an asset at all, a rooted path or a link to another page, is not checked.
+
+## Copying, once
+
+Files are registered while documents transform, and copied in one pass at the end of the build. A file referenced by fifty documents is read, hashed and written once. A copy already on disk under the same name and size is skipped, since the name carries the hash of its contents. Nothing is copied by `contentmap check`.
+
+Each document records which files it referenced. Change an image and every document that uses it is rebuilt on the next build, so a page never points at a hash that no longer exists, even when the Markdown file itself did not change. The check compares modification time and size first and hashes only if either moved, so touching a file without changing it rebuilds nothing.
+
+## Cleaning up
+
+contentmap removes copies that nothing refers to any more: delete a post, and its images leave `public/_content` on the next build.
+
+Cleanup is driven by a manifest of what contentmap itself wrote, kept at `<cacheDir>/assets.json` (`.contentmap/.cache/assets.json` by default). It never lists the directory and deletes what it does not recognise, because the asset directory usually sits inside `public/`, which belongs to you: favicons, `robots.txt` and other tools' output live beside it and are never touched.
+
+<Aside type="caution">
+If the cache directory is deleted, the manifest goes with it, and contentmap no longer knows which files in the asset directory it wrote. They are not removed. Clear the asset directory by hand at the same time, or leave the cache alone: `contentmap clean` keeps it.
+</Aside>
+
+## Measuring images
+
+With [`@contentmap/image`](/contentmap/docs/packages/image/) configured as `images: image()`, `ctx.image()` reads each image's dimensions from its header and, if `sharp` is installed, makes a thumbhash placeholder:
+
+<Install pkg="@contentmap/image" />
+
+```tsx
+<img
+  src={post.cover.src}
+  width={post.cover.width}
+  height={post.cover.height}
+  alt={post.title}
+  style={{ backgroundImage: `url(${post.cover.placeholder})`, backgroundSize: 'cover' }}
+/>
+```
+
+The placeholder is a PNG data URI of a few kilobytes. It is part of the field, so if a list page reads `cover` from the index, every cover's placeholder ships with it; the [image page](/contentmap/docs/packages/image/#placeholders) covers how to keep it out.
+
+### Without an image processor
+
+Leave `images` unset and `ctx.image()` fails the document with `MissingImageProcessorError` ("No image processor configured, but ctx.image() was called"), reported as a `CM_TRANSFORM` error with a hint to add `images: image()` from `@contentmap/image`. If you only need the file's URL, call `ctx.asset()` instead. Images in rendered HTML are still copied and rewritten, without dimensions.
+
+Before 1.3.0, `ctx.image()` returned the image with `width`, `height` and `aspectRatio` all `0` and no placeholder, and nothing warned, so every `<img>` that used them shipped as `width="0" height="0"`.
+
+## Not the same as `ctx.emitFile()`
+
+`ctx.emitFile(name, content)` writes a file you generate, not one you reference: it goes into `<output.dir>/files/`, outside `public/`, and returns its path on disk rather than a URL. Use it for build artefacts a later step reads, and `ctx.asset()` for files a browser should load. Both are covered in [transforms](/contentmap/docs/guides/transforms/).

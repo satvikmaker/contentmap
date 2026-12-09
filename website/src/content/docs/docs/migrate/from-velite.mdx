@@ -1,0 +1,253 @@
+---
+title: From Velite
+description: Move a Velite project to contentmap. s.* to zod, s.mdx() to @contentmap/mdx, complete to afterBuild, the output block, and why warn is the starting policy.
+sidebar:
+  order: 3
+---
+import { Steps } from '@astrojs/starlight/components'
+import Install from '~/components/Install.astro'
+
+Velite's latest release is v0.4.0 (2026-06-17), with its last commit in August 2026 (as of 2026-12-09). Its `s` is zod plus about a dozen helpers, so most of a Velite schema passes straight through. The helpers that do build-time work rather than validation become calls in a transform.
+
+```sh
+npx @contentmap/migrate --dry-run
+```
+
+The [overview](/contentmap/docs/migrate/) covers the options and the report.
+
+## Collections
+
+| Velite | contentmap |
+| --- | --- |
+| the key in `collections` | the collection name |
+| `name: 'Post'` | `typeName: 'Post'` |
+| `root` on the config (default `'content'`) | `directory` on each collection |
+| `pattern` | `include` |
+| `single: true` | `single: true` |
+| `s.` anywhere in a schema | `z.` |
+
+Plain zod passes through with its chained methods: `s.string().max(99)` becomes `z.string().max(99)`. Schema fragments declared elsewhere in the file come along too, also rewritten to `z.`.
+
+## Helpers
+
+| Velite | In the schema | What to do |
+| --- | --- | --- |
+| `s.isodate()` | `z.coerce.date()` | Nothing, unless your code expects a string: Velite stored ISO strings, this gives a `Date`. `z.coerce.date().transform(d => d.toISOString())` keeps the string. |
+| `s.slug(...)` | `z.string().optional()` | Use `ctx.meta.slug` in the transform and drop the field, unless frontmatter sets it. |
+| `s.markdown()` | removed; `content: z.string()` added | Add `html: await ctx.markdown()` to the transform and `renderer: markdown()` from `@contentmap/markdown` to the config. |
+| `s.mdx()` | removed; `content: z.string()` added | Add `code: await ctx.mdx()` to the transform and `mdx: mdx({ minify: true })` from `@contentmap/mdx` to the config. |
+| `s.image()` | `z.string()` | Call `ctx.image(doc.cover)` in the transform and set `images: image()` from `@contentmap/image`. |
+| `s.file()` | `z.string()` | Copy it with `ctx.asset()` or `ctx.emitFile()` in the transform. |
+| `s.excerpt()` | removed | Add `excerpt: await ctx.excerpt()`. It takes the same `length` option. |
+| `s.toc()` | removed | Add `toc: await ctx.toc()`. It needs a markdown renderer on the config, even in an MDX collection, because it reads headings from the rendered body. |
+| `s.metadata()` | removed | Velite's metadata is reading time: add `metadata: await ctx.readingTime()`. |
+| `s.raw()` | `z.string()`, and `content: z.string()` added | The body reaches the schema as `content`, not under your field's name, so the field as written receives nothing and fails validation. Remove it from the schema and add `raw: ctx.body` to the transform. |
+| `s.path()` | `z.string().optional()` | Set it from `ctx.meta.path` in the transform. |
+| `s.unique()` | removed | No equivalent. Check uniqueness in a transform that reads `ctx.siblings()`, or in a test. |
+
+The helper replaces the whole field expression, so a chain on a helper is not carried over: `s.image().optional()` becomes `z.string()`, which is required. Re-add `.optional()` by hand where you had it.
+
+A schema with `.transform()` or `.refine()` chained on the object is reported: contentmap runs `transform` on the collection, so move that logic there.
+
+### Values with a different shape
+
+Three helpers produced objects whose fields contentmap names differently. The codemod does not rewrite the components that read them, so either map the value back in the transform, as the finished config below does for `metadata`, or update those components.
+
+| Velite | Velite's shape | contentmap's shape |
+| --- | --- | --- |
+| `s.metadata()` | `{ readingTime, wordCount }` | `ctx.readingTime()`: `{ minutes, words, characters }` |
+| `s.toc()` | entries of `{ title, url, items }` | `ctx.toc()`: entries of `{ depth, text, id, children }`; the URL is `#` plus `id` |
+| `s.image()` | `{ src, width, height, blurDataURL, blurWidth, blurHeight }` | `ctx.image()`: `{ src, size, width, height, format, aspectRatio, placeholder?, color? }` |
+
+contentmap computes reading time by its own rule (265 words a minute, with CJK characters weighted), so the numbers need not match Velite's for the same text.
+
+## An example
+
+Given this Velite config:
+
+```ts title="velite.config.ts"
+import { defineConfig, s } from 'velite'
+
+export default defineConfig({
+  root: 'content',
+  output: {
+    data: '.velite',
+    assets: 'public/static',
+    base: '/static/',
+    name: '[name]-[hash:6].[ext]',
+    clean: true
+  },
+  collections: {
+    posts: {
+      name: 'Post',
+      pattern: 'posts/**/*.mdx',
+      schema: s.object({
+        title: s.string().max(99),
+        slug: s.slug('posts'),
+        date: s.isodate(),
+        cover: s.image(),
+        metadata: s.metadata(),
+        code: s.mdx()
+      })
+    }
+  }
+})
+```
+
+the codemod writes the schema, the policy and the output block, and reports the helpers:
+
+```ts title="contentmap.config.ts"
+import { defineCollection, defineConfig } from 'contentmap'
+import { z } from 'zod'
+
+const posts = defineCollection({
+  name: 'posts',
+  typeName: 'Post',
+  directory: 'content',
+  include: 'posts/**/*.mdx',
+  schema: z.object({
+    content: z.string(),
+    title: z.string().max(99),
+    slug: z.string().optional(),
+    date: z.coerce.date(),
+    cover: z.string()
+  })
+})
+
+export default defineConfig({
+  collections: { posts },
+  onValidationError: 'warn',
+  output: { dir: '.velite', assets: 'public/static', assetsBase: '/static/', assetsName: '[name]-[hash:6].[ext]', clean: true }
+})
+```
+
+Following the notes gives the finished config:
+
+```ts title="contentmap.config.ts" {2-3,16-26,31-32}
+import { defineCollection, defineConfig } from 'contentmap'
+import { image } from '@contentmap/image'
+import { mdx } from '@contentmap/mdx'
+import { z } from 'zod'
+
+const posts = defineCollection({
+  typeName: 'Post',
+  directory: 'content',
+  include: 'posts/**/*.mdx',
+  schema: z.object({
+    content: z.string(),
+    title: z.string().max(99),
+    date: z.coerce.date(),
+    cover: z.string()
+  }),
+  transform: async (doc, ctx) => {
+    const time = await ctx.readingTime()
+    return {
+      ...doc,
+      slug: ctx.meta.slug,
+      cover: await ctx.image(doc.cover),
+      // the shape velite's s.metadata() produced
+      metadata: { readingTime: time.minutes, wordCount: time.words },
+      code: await ctx.mdx()
+    }
+  }
+})
+
+export default defineConfig({
+  collections: { posts },
+  mdx: mdx({ minify: true }),
+  images: image(),
+  onValidationError: 'warn',
+  output: {
+    dir: '.velite',
+    assets: 'public/static',
+    assetsBase: '/static/',
+    assetsName: '[name]-[hash:6].[ext]',
+    clean: true
+  }
+})
+```
+
+<Install pkg="contentmap zod @contentmap/mdx @contentmap/image esbuild" />
+
+`esbuild` is needed only for `minify: true`; it is an optional peer of `@contentmap/mdx`.
+
+## s.mdx() and minify
+
+Velite and `@contentmap/mdx` both produce a JavaScript function body that `run()` from `@mdx-js/mdx` evaluates, so your rendering code does not change. Velite minifies that string with esbuild, and `minify: true` does the same. Leave it off and the generated data grows: in the case study below it was 7.69 MB without it and 3.30 MB with it.
+
+## The output block
+
+| Velite `output` | contentmap `output` |
+| --- | --- |
+| `data` | `dir` |
+| `assets` | `assets` |
+| `base` | `assetsBase` |
+| `name` | `assetsName` (the `[hash:6]` token included) |
+| `clean` | `clean` |
+| anything else | reported as having no equivalent |
+
+These map field for field. An earlier version of the codemod did not read the block at all, which silently moved where documents and assets were written; it is carried now.
+
+## onValidationError: 'warn', and why
+
+Velite reports a schema violation as `info`, keeps the document and exits 0. contentmap fails the build. Migrating a real project, that difference turned a green build red on its first run, on one description three characters longer than the `.max(100)` the project's own schema asked for.
+
+So a migrated config starts with `onValidationError: 'warn'`. The first build after the migration behaves like the last build before it: each violation is reported and the document is kept. Once the content is clean, remove the line (or set `'fail'`) so the build protects you from then on.
+
+## complete to afterBuild
+
+`complete(data)` becomes [`afterBuild`](/contentmap/docs/guides/after-build/), kept as written and handed the `data` it expected:
+
+```ts
+afterBuild: async ctx => {
+  // velite's collections, rebuilt from contentmap's documents
+  const data = { posts: ctx.documents('posts') }
+  await mkdir('generated', { recursive: true })
+  await writeFile('generated/titles.json', JSON.stringify(data.posts.map(post => post.title)))
+}
+```
+
+It runs after every successful build, under the CLI and every integration. A `complete` that uses its second parameter is reported for hand-editing. `ctx.writeFile` is worth switching to: it skips unchanged files and never triggers a rebuild.
+
+## What does not convert
+
+- **`prepare`** ran before output was written and could change it. contentmap has no hook at that point. Move changes to documents into each collection's `transform`; if it only wrote files, it belongs in `afterBuild`.
+- **Config-level `mdx` options** have no direct translation; pass them to `mdx()` yourself.
+- **Config-level `markdown` options** move to the renderer you register. They are reported, not carried.
+- **`loaders`**: contentmap calls these parsers. Register them with `defineParser`; see [custom parsers](/contentmap/docs/guides/custom-parsers/).
+
+## Swapping the integration
+
+Remove whatever started Velite (a call in `next.config`, or a script), add [contentmap's integration](/contentmap/docs/frameworks/) for your framework, and point the `contentmap/generated` path in `tsconfig.json` at your `output.dir`. Then update the imports that read Velite's output. contentmap exports a query per collection rather than an array:
+
+```ts
+import { posts } from 'contentmap/generated'
+
+// Every field except heavy ones such as `content`, from the index.
+const cards = posts.select('title', 'slug', 'date').sortBy('date', 'desc').all()
+
+// Full documents, `code` included, for the pages that render them.
+const full = await posts.loadAll()
+```
+
+Listings should read the index with `select(...).all()`; `load(id)` and `loadAll()` import the per-document modules that hold the compiled MDX.
+
+## A real migration: neobrutalism-components
+
+[neobrutalism-components](https://github.com/ekmas/neobrutalism-components) at [`532ebeb`](https://github.com/ekmas/neobrutalism-components/commit/532ebeb): 54 MDX documents on Next, compiled through `remark-code-import`, `rehype-pretty-code` with a theme read from disk, an extracted table of contents and two tree visitors the project wrote itself.
+
+| | velite | contentmap |
+| --- | --- | --- |
+| Install, added to a Next + React baseline | +150 packages, +40.3 MB | +148 packages, +13.7 MB |
+| Generated data | 3.04 MB | 3.30 MB |
+| Application code changed | — | 3 files, +12 −15 |
+| Static pages | 65 of 65 | 65 of 65 |
+| Shared First Load JS | 102 kB | 102 kB |
+
+All 53 prerendered documentation pages came out identical, syntax highlighting included. The only bytes that differ between the two builds are Next's own build ids and chunk hashes.
+
+What is worth saying plainly:
+
+- **Generated data is still 0.26 MB larger than Velite's.** The first measurement was 7.69 MB, 2.5 times Velite's, because Velite runs its compiled MDX through esbuild and contentmap did not; one page's body was 20,693 characters out of Velite and 52,316 out of contentmap. That is why `@contentmap/mdx` gained `minify`. `mdx({ minify: true })` brings it to the 3.30 MB above, with all 53 pages still identical; esbuild is an optional peer, so a project that leaves the option off does not install it.
+- **The build went red on content Velite had been shipping**, as described above: 53 of 54 documents built, and the build stopped on the one description over its limit.
+- **The `output` block used to vanish.** The codemod never read Velite's `data`, `assets`, `base` and `name`, so they were dropped without a word, the one way it broke its promise that nothing is dropped silently. They map field for field and are carried now.

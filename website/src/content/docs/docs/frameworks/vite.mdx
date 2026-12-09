@@ -1,0 +1,241 @@
+---
+title: Vite
+description: '@contentmap/vite for Vite and the frameworks built on it: setup, dev and SSR behaviour, production failures, options and caveats.'
+sidebar:
+  order: 1
+---
+import { Tabs, TabItem, Aside } from '@astrojs/starlight/components'
+import Install from '~/components/Install.astro'
+
+One plugin covers Vite and every framework that builds on it: SvelteKit, SolidStart, Qwik, React Router, TanStack Start and Analog. It builds your content before Vite resolves the first module, rebuilds it in dev, and registers the `contentmap/generated` alias.
+
+<Install pkg="contentmap zod @contentmap/vite" />
+
+`vite` is an optional peer dependency in the range `^5 || ^6 || ^7 || ^8 || ^9`. CI runs the plugin against Vite 8.
+
+## Set up
+
+```ts title="vite.config.ts"
+import { defineConfig } from 'vite'
+import contentmap from '@contentmap/vite'
+
+export default defineConfig({
+  plugins: [contentmap()]
+})
+```
+
+The package has a default export and a named one, `import { contentmap } from '@contentmap/vite'`, which are the same function. The plugin sets `enforce: 'pre'`, so its position in the array does not matter.
+
+It reads `contentmap.config.ts` from Vite's `root` (or the current directory), exactly as `contentmap build` would. See [collections](/contentmap/docs/guides/collections/) for what goes in it.
+
+With Vite's `root` set to a subfolder, such as `root: 'src'`, the config is looked for there and only there. If it sits at the project top instead, pass `contentmap({ root: '.' })`, or point `config` at it. The plugin never falls back to the folder Vite was started from: in a monorepo that can be another project's, as with `vite --config apps/web/vite.config.ts` run from the repository root. The error says which folder it searched and which of these fixes applies.
+
+## Import content
+
+```ts title="src/main.ts"
+import { posts } from 'contentmap/generated'
+
+const latest = posts.select('title', 'slug').sortBy('date', 'desc').limit(10).all()
+```
+
+The plugin points the alias at the output directory for Vite. TypeScript does not read Vite's aliases, so add the path to `tsconfig.json` as well; `npx contentmap init` does this for you:
+
+```json title="tsconfig.json"
+{
+  "compilerOptions": {
+    "paths": { "contentmap/generated": ["./.contentmap"] }
+  }
+}
+```
+
+If you set `output.dir` in your config, use that directory instead of `./.contentmap`.
+
+## Per framework
+
+The plugin goes in whichever file holds the framework's Vite config. Where a framework generates its own TypeScript paths, declare the alias there rather than in `tsconfig.json`.
+
+<Tabs syncKey="vite-framework">
+<TabItem label="SvelteKit">
+
+```ts title="vite.config.ts"
+import { sveltekit } from '@sveltejs/kit/vite'
+import { defineConfig } from 'vite'
+import contentmap from '@contentmap/vite'
+
+export default defineConfig({
+  plugins: [contentmap(), sveltekit()]
+})
+```
+
+SvelteKit generates `compilerOptions.paths` from `kit.alias` and warns if you set `paths` in `tsconfig.json` yourself, so put the alias in `svelte.config.js`:
+
+```js title="svelte.config.js" {5-7}
+import adapter from '@sveltejs/adapter-auto'
+
+export default {
+  kit: {
+    adapter: adapter(),
+    alias: {
+      'contentmap/generated': '.contentmap'
+    }
+  }
+}
+```
+
+SvelteKit evaluates its Vite config twice, and sets its own `server.fs.allow` list. The plugin shares one build across both evaluations, and adds the output directory to that list rather than replacing it, which would make the dev server refuse SvelteKit's own files.
+
+Recent SvelteKit documentation marks `kit.alias` as deprecated in favour of `package.json` subpath imports. `contentmap/generated` is not a subpath import, so keep `kit.alias` for as long as your SvelteKit version supports it.
+
+</TabItem>
+<TabItem label="SolidStart">
+
+SolidStart 2 is configured from `vite.config.ts`:
+
+```ts title="vite.config.ts"
+import { defineConfig } from 'vite'
+import { solidStart } from '@solidjs/start/config'
+import contentmap from '@contentmap/vite'
+
+export default defineConfig({
+  plugins: [contentmap(), solidStart()]
+})
+```
+
+SolidStart 1 configures Vite from `app.config.ts`; add `contentmap()` to the Vite plugins there instead.
+
+</TabItem>
+<TabItem label="TanStack Start">
+
+```ts title="vite.config.ts"
+import { defineConfig } from 'vite'
+import { tanstackStart } from '@tanstack/react-start/plugin/vite'
+import viteReact from '@vitejs/plugin-react'
+import contentmap from '@contentmap/vite'
+
+export default defineConfig({
+  plugins: [contentmap(), tanstackStart(), viteReact()]
+})
+```
+
+</TabItem>
+<TabItem label="React Router">
+
+```ts title="vite.config.ts"
+import { reactRouter } from '@react-router/dev/vite'
+import { defineConfig } from 'vite'
+import contentmap from '@contentmap/vite'
+
+export default defineConfig({
+  plugins: [contentmap(), reactRouter()]
+})
+```
+
+</TabItem>
+<TabItem label="Qwik and Analog">
+
+Add `contentmap()` to the `plugins` array in `vite.config.ts`, beside the framework's own plugins (`qwikVite()` and the router plugin for Qwik, `analog()` for Analog). Nothing else changes.
+
+</TabItem>
+<TabItem label="Astro">
+
+```js title="astro.config.mjs"
+import { defineConfig } from 'astro/config'
+import contentmap from '@contentmap/vite'
+
+export default defineConfig({
+  vite: { plugins: [contentmap()] }
+})
+```
+
+This is how this website is built. Astro also has a dedicated loader; the [Astro page](/contentmap/docs/frameworks/astro/) compares the two.
+
+</TabItem>
+</Tabs>
+
+## In development
+
+`vite dev` builds once before serving, then watches. The plugin reuses Vite's own file watcher rather than starting a second one, which would double the open handles and deliver every edit twice. A host whose watcher lacks the methods the builder needs gets contentmap's own watcher instead.
+
+After each rebuild the plugin:
+
+1. Logs `contentmap: N document(s) in Xms` through Vite's logger, or prints the error report if the build failed. The dev server keeps running either way.
+2. Invalidates every module under the output directory, in every environment's module graph and every module runner.
+3. Sends one full page reload down each environment's hot channel.
+
+It is a full reload rather than granular HMR. A rebuilt document can change the index, the per-document modules and the types at once, and a reload is the update that is always correct.
+
+### SSR in dev (1.2.1)
+
+Before 1.2.1, the plugin invalidated only the generated `index.js` and told only the browser. Documents loaded with `load()` or `loadAll()` live in their own modules, which stayed cached, and an SSR module runner only re-executes on a reload sent down its own environment's channel. So SSR kept serving old content. It usually went unnoticed because Vite's own watcher cleared the modules as a side effect, and it surfaced as soon as someone excluded the output directory from Vite's watcher ([#2](https://github.com/satvikmaker/contentmap/issues/2)).
+
+Since 1.2.1:
+
+- every module under the output directory is invalidated in every environment, browser and SSR alike, whatever Vite itself is watching;
+- each environment's channel is told once. On Vite 5, which has a single module graph and a single channel, the plugin falls back to `server.moduleGraph` and `server.hot` (or `server.ws`). On Vite 6 and later it skips `server.hot`, which shares a websocket with the client environment's channel and would reload the page twice;
+- Windows paths are normalised to forward slashes before matching, since Vite's module ids never use backslashes.
+
+A real Vite dev server with an SSR module runner, with the output excluded from Vite's watcher, is the regression test ([`ssr-invalidation.test.ts`](https://github.com/satvikmaker/contentmap/blob/main/packages/vite/test/ssr-invalidation.test.ts)).
+
+The 1.2.1 core release also stopped the builder reacting to files outside your collections and config when it shares Vite's watcher, so editing a component no longer triggers a content rebuild.
+
+## In production
+
+`vite build` builds content once in `configResolved`, before any module resolves. If the build has errors, the plugin throws `BuildFailedError` and `vite build` fails with the same report `contentmap build` prints, on exactly the errors that make the CLI exit 1. Warnings never fail a build. To ship with invalid documents deliberately, set `onValidationError: 'warn'` (see [diagnostics](/contentmap/docs/guides/diagnostics-and-ci/)).
+
+Vite 6 and later run a build per environment. The plugin shares one content build across them and reference-counts its teardown, so the first environment to finish does not abort work another is still doing.
+
+## What else it configures
+
+| Setting | Value | Why |
+| --- | --- | --- |
+| `resolve.alias['contentmap/generated']` | the output directory | Imports resolve without any config of yours |
+| `resolve.alias['contentmap/runtime']` | the runtime the plugin itself resolved | Under a strict pnpm layout your app may depend on the plugin and only transitively on `contentmap` |
+| `optimizeDeps.exclude` | both of the above | Keeps Vite's dependency optimiser away from generated files |
+| `server.fs.allow` | appends the output directory | So the dev server serves it even when the output sits outside the default allow list |
+
+The aliases are registered even when `isEnabled` returns false, so imports still resolve in an environment that does not build.
+
+## Options
+
+`contentmap(options)` takes every [`BuilderOptions`](/contentmap/docs/reference/configuration/#builder-options) field plus two of its own.
+
+| Option | Type | Default | Description |
+| --- | --- | --- | --- |
+| `isEnabled` | `(config) => boolean` | always true | Called with Vite's resolved config. Return false to skip building and watching in this Vite instance while keeping the aliases. |
+| `logging` | `boolean` | `true` | Log a line after each successful rebuild in dev. |
+| `config` | `string` | discovered in `root` | Path to the config file. |
+| `root` | `string` | Vite's `root`, else the current directory | Where to look for the config. |
+| `outDir` | `string` | the config's `output.dir`, else `.contentmap` | Output directory, relative to the project root. |
+| `cacheDir` | `string` | the config's `output.cacheDir`, else `<outDir>/.cache` | Incremental cache location. |
+| `concurrency` | `number` | the config's `concurrency`, else available parallelism | Parallel transforms. |
+| `format` | `'modules' \| 'bundle'` | the config's `output.format`, else `'modules'` | Emit format. `'both'` is deprecated. |
+| `clean` | `boolean` | the config's `output.clean`, else `false` | Remove output before building, keeping the cache. |
+| `onValidationError` | `'fail' \| 'warn' \| 'skip' \| 'ignore'` | the config's, else `'fail'` | What an invalid document does to the build. |
+| `frozen` | `boolean` | `false` | Never fetch remote content; use the cache or fail. |
+| `dryRun` | `boolean` | `false` | Validate without writing anything. |
+
+`isEnabled` decides per Vite instance. Meta-frameworks start Vite more than once, and you may want only some of those instances to build. Another use: build in `vite build`, but leave dev to a `contentmap dev` you run yourself:
+
+```ts title="vite.config.ts"
+import { defineConfig } from 'vite'
+import contentmap from '@contentmap/vite'
+
+export default defineConfig({
+  plugins: [contentmap({ isEnabled: config => config.command === 'build' })]
+})
+```
+
+`config.command` is `'build'` under `vite build` and `'serve'` under `vite dev`. A disabled instance still registers the aliases, so imports resolve against whatever `contentmap dev` writes.
+
+## How it is tested
+
+- [`scripts/verify-vite.mjs`](https://github.com/satvikmaker/contentmap/blob/main/scripts/verify-vite.mjs) runs a real `vite build` with the plugin, checks the bundle contains the content, then builds the same project without Vite and checks `afterBuild` wrote an identical file. It runs in the "adapter parity" CI job.
+- [`adapters.test.ts`](https://github.com/satvikmaker/contentmap/blob/main/packages/contentmap/test/adapters.test.ts) compares every file the plugin generates with what the builder writes on its own, byte for byte, and checks that a production build fails, and dev carries on, on an invalid document.
+- The SSR test above runs a real dev server.
+
+## Caveats
+
+- **Meta-frameworks are not built in CI.** The plugin uses only Vite's own hooks, and the SvelteKit path was exercised by migrating a real site ([svgl](/contentmap/docs/migrate/from-content-collections/#a-real-migration-svgl)), but no SvelteKit, SolidStart, Qwik, React Router, TanStack Start or Analog application is built on every commit.
+- **Reloads are full-page.** See above.
+- **A config error stops Vite from starting, in dev too.** The plugin reads your contentmap config in Vite's `config` hook. Content errors are reported and the dev server keeps running; a config that does not load, or a collection that is not valid, is an exception at startup.
+- **You do not need the plugin.** `contentmap build && vite build` produces the same output. See [other setups](/contentmap/docs/frameworks/other/).

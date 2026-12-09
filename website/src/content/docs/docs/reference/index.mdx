@@ -1,0 +1,20 @@
+---
+title: Reference
+description: Exact signatures, defaults and behaviour for the CLI, the config, the transform context, the query API and the runtime.
+sidebar:
+  order: 0
+  label: Overview
+---
+import { CardGrid, LinkCard } from '@astrojs/starlight/components'
+
+These pages list everything, with types and defaults, for when you know what you are looking for. The [guides](/contentmap/docs/guides/) explain how the pieces fit together.
+
+Every exported symbol of every package is recorded in [`api/`](https://github.com/satvikmaker/contentmap/tree/main/api), generated from the published type declarations. CI fails when a signature changes without that file changing too, so the snapshot is the authority if a page here and the code ever disagree. See [stability](/contentmap/docs/project/stability/).
+
+<CardGrid>
+  <LinkCard title="CLI" href="/contentmap/docs/reference/cli/" description="build, dev, check, clean and init. Every flag, exit codes and the --json report." />
+  <LinkCard title="Configuration" href="/contentmap/docs/reference/configuration/" description="defineConfig, defineCollection, output options and the builder API, with every default." />
+  <LinkCard title="Transform context" href="/contentmap/docs/reference/transform-context/" description="Every member of ctx: rendering, derived values, assets, relations, caching." />
+  <LinkCard title="Query API" href="/contentmap/docs/reference/query-api/" description="select, where, sortBy, limit, skip, groupBy, all, first, count, ids, load, loadAll." />
+  <LinkCard title="Runtime" href="/contentmap/docs/reference/runtime/" description="contentmap/runtime: its size budget, why it has no eval or Proxy, and what the generated files look like." />
+</CardGrid>

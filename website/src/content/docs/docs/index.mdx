@@ -1,0 +1,86 @@
+---
+title: Introduction
+description: contentmap turns Markdown, MDX, YAML, JSON, TOML and remote content into typed TypeScript modules, validated against a schema you write.
+sidebar:
+  order: 0
+---
+import { CardGrid, LinkCard } from '@astrojs/starlight/components'
+import Install from '~/components/Install.astro'
+
+contentmap is a build-time content layer for JavaScript and TypeScript. It reads Markdown, MDX, YAML, JSON, TOML and remote APIs, validates every document against a schema you write with any [Standard Schema](https://standardschema.dev) validator (zod, valibot, arktype or effect), and writes typed modules that your application imports like any other code. A document that breaks its schema fails the build. A page that lists ten posts loads none of their bodies.
+
+## The 30-second picture
+
+<Install pkg="contentmap @contentmap/markdown zod" />
+
+**You write a schema.** The collection says where the files are and what shape they must have. `transform` derives what the schema cannot: a slug, rendered HTML, reading time.
+
+```ts title="contentmap.config.ts"
+import { defineCollection, defineConfig } from 'contentmap'
+import markdown from '@contentmap/markdown'
+import { z } from 'zod'
+
+const posts = defineCollection({
+  directory: 'content/posts',
+  include: '**/*.md',
+  schema: z.object({
+    title: z.string(),
+    date: z.coerce.date(),
+    draft: z.boolean().default(false),
+    content: z.string()
+  }),
+  transform: async (doc, ctx) => ({
+    ...doc,
+    slug: ctx.meta.slug,
+    html: await ctx.markdown(),
+    readingTime: await ctx.readingTime()
+  })
+})
+
+export default defineConfig({
+  collections: { posts },
+  renderer: markdown()
+})
+```
+
+`renderer` is what `ctx.markdown()` renders with. Core ships no Markdown engine, so a project that only reads YAML never installs one.
+
+**You build.**
+
+```sh
+npx contentmap build
+```
+
+**You import a typed query.** There is no `any` in it, and the types come straight from the config above, so they cannot drift from it.
+
+```ts
+import { posts } from 'contentmap/generated'
+
+const recent = posts
+  .select('title', 'slug') // rows are now Pick<Post, 'title' | 'slug'>
+  .where(post => !post.draft)
+  .sortBy('date', 'desc') // sort by a field you did not select
+  .limit(5)
+  .all()
+
+const post = await posts.load('hello-world') // one document, body included
+```
+
+That last line is the whole design. Every document is written as its own module, and the collection is a small index that leaves out the heavy fields: `content` and `html` here. Listing posts reads the index. `load()` imports exactly one document. [How it works](/contentmap/docs/start/how-it-works/) walks through the pipeline that produces this.
+
+## Who it is for
+
+- **You keep content in files, or fetch it from an API at build time,** and want it validated and typed before your application sees it.
+- **You are on Contentlayer, Velite or Content Collections.** As of 2026-12-09, Contentlayer's last release was in June 2023 and Contentlayer2's last commit was in May 2025. `npx @contentmap/migrate` reads your existing config, writes a contentmap one beside it without touching the original, and lists whatever needs a human. See [Migrating](/contentmap/docs/migrate/).
+- **You use Next.js, Vite (SvelteKit, SolidStart, Qwik, React Router, TanStack Start, Analog), Nuxt, Astro, webpack or Rspack,** or nothing at all. `contentmap build` works without a bundler; the integrations run the same builder.
+
+It is not a CMS. contentmap reads content; it does not host it or give anyone an editor. A CMS can still be a source, through the [`http()` loader](/contentmap/docs/guides/remote-content/) or one you write. It is also not a request-time API: everything is built ahead of time, and request-time collections are on the [roadmap](/contentmap/roadmap/) as an idea, not a commitment.
+
+## Where to go next
+
+<CardGrid>
+  <LinkCard title="Quick start" href="/contentmap/docs/start/quick-start/" description="Install, scaffold a config with contentmap init, build, and import your first collection." />
+  <LinkCard title="How it works" href="/contentmap/docs/start/how-it-works/" description="The pipeline from config to typed modules, and why listing never loads bodies." />
+  <LinkCard title="Frameworks" href="/contentmap/docs/frameworks/" description="Next.js, Vite, Nuxt, Astro, webpack, or a plain build script." />
+  <LinkCard title="Migrating" href="/contentmap/docs/migrate/" description="Coming from Contentlayer, Velite or Content Collections? Start with the codemod." />
+</CardGrid>

@@ -1,0 +1,152 @@
+---
+title: contentmap vs mdx-bundler
+description: mdx-bundler compiles and bundles one MDX file per call; contentmap collects, validates and compiles every document, and its output renders under getMDXComponent.
+sidebar:
+  order: 18
+  label: mdx-bundler
+---
+
+import { LinkCard } from '@astrojs/starlight/components'
+import BenchmarkVs from '~/components/BenchmarkVs.astro'
+
+[mdx-bundler](https://github.com/kentcdodds/mdx-bundler), by Kent C. Dodds, takes an MDX string, parses its frontmatter with gray-matter, compiles it with MDX and bundles everything it imports with esbuild, returning code that `getMDXComponent` turns into a React component. It had 1.4 million npm downloads in the month to 9 December 2026; Contentlayer2 and `@content-collections/mdx` both depend on it, so part of that figure is theirs. As of that date its latest release is 10.1.1 (5 March 2025), and the last commit to its repository was on 13 May 2026.
+
+mdx-bundler is a compiler you call once per file. contentmap is the content layer around a compiler: it finds every document, validates its frontmatter, compiles its MDX in the build and generates typed queries over the result. With `compat: 'mdx-bundler'`, the code it emits renders under mdx-bundler's own `getMDXComponent`, so the component that renders your MDX today does not change.
+
+## At a glance
+
+|                                | contentmap 1.2                                             | mdx-bundler 10                                                        |
+| ------------------------------ | ---------------------------------------------------------- | --------------------------------------------------------------------- |
+| What it does                   | collects, validates, transforms and emits every document   | compiles and bundles one MDX file per `bundleMDX()` call              |
+| Tied to                        | nothing: a CLI, plus integrations for Vite, Next.js, Nuxt, Astro and webpack | nothing; React by default, other JSX libraries through `jsxConfig` |
+| Schema                         | any [Standard Schema](https://standardschema.dev) validator | none; `bundleMDX<Frontmatter>()` is a type parameter, not a check   |
+| A document has bad frontmatter | the build fails, naming the file, line and field           | nothing happens until a page uses the value                          |
+| Frontmatter YAML               | YAML 1.2                                                   | gray-matter: YAML 1.1, through js-yaml 3                              |
+| `import` inside MDX            | not bundled; pass components through `components`          | bundled with esbuild, from `files`, from `cwd` or from `node_modules` |
+| `{frontmatter.title}` inside MDX | not defined; pass values as props                        | exported into the MDX by `remark-mdx-frontmatter`                     |
+| Rendering                      | `getMDXComponent` and `getMDXExport` with `compat: 'mdx-bundler'`, or `run()` from `@mdx-js/mdx` | `getMDXComponent`, `getMDXExport` |
+| Minified output                | with `minify: true`; esbuild is an optional peer           | by default, through esbuild                                           |
+| Listing documents              | generated, typed queries over an index of light fields     | your own code                                                         |
+| Images                         | `ctx.image()` for frontmatter: dimensions and a thumbhash placeholder | esbuild loaders with `bundleDirectory` and `bundlePath`    |
+| Activity, as of 9 Dec 2026     | 1.2.1 released 9 Dec 2026                                  | last release March 2025; last commit May 2026                         |
+
+The mdx-bundler rows were read from the published 10.1.1 package and its source. The rendering and import rows were checked by compiling the same files with both on 9 December 2026.
+
+## Measured
+
+<BenchmarkVs tool="mdx-bundler" reason="mdx-bundler compiles one MDX file per call; it doesn't collect or validate content, so there is no equivalent build to measure against contentmap's." />
+
+## Where contentmap is better
+
+### Your rendering code keeps working
+
+Pages built on mdx-bundler render with `getMDXComponent(code)`, which evaluates the code with React, ReactDOM and the JSX runtime as named parameters. [`@contentmap/mdx`](/contentmap/docs/packages/mdx/) compiles with `@mdx-js/mdx`, whose output expects the runtime as its first argument instead. `compat: 'mdx-bundler'` wraps the output so it accepts either, and `minify: true` minifies it with esbuild, as mdx-bundler does by default:
+
+```ts title="contentmap.config.ts"
+import { defineCollection, defineConfig } from 'contentmap'
+import { mdx } from '@contentmap/mdx'
+import remarkGfm from 'remark-gfm'
+import { z } from 'zod'
+
+const posts = defineCollection({
+  directory: 'content/posts',
+  include: '*.mdx',
+  schema: z.object({ title: z.string(), date: z.coerce.date(), content: z.string() }),
+  heavy: ['content', 'code'],
+  transform: async (doc, ctx) => ({ ...doc, slug: ctx.meta.slug, code: await ctx.mdx() })
+})
+
+export default defineConfig({
+  mdx: mdx({ compat: 'mdx-bundler', minify: true, remarkPlugins: [remarkGfm] }),
+  collections: { posts }
+})
+```
+
+The component that turns `code` into React stays as it was:
+
+```tsx title="components/mdx-content.tsx"
+'use client'
+import { useMemo } from 'react'
+import { getMDXComponent } from 'mdx-bundler/client'
+import { Callout } from './callout'
+
+export function MDXContent({ code }: { code: string }) {
+  const Component = useMemo(() => getMDXComponent(code), [code])
+  return <Component components={{ Callout }} />
+}
+```
+
+`getMDXExport(code)` keeps working too, with every value the document exports on the object it returns, and `run()` from `@mdx-js/mdx` accepts the same string if you later drop mdx-bundler's client.
+
+### The rest of the content layer comes with it
+
+mdx-bundler compiles the string you hand it. Reading the directory, deciding which files are posts, sorting them and finding one by slug is code you write around it, usually with `fs` and gray-matter again for the listing page. contentmap does that in the build and generates a typed query per collection:
+
+```ts
+import { posts } from 'contentmap/generated'
+
+const recent = posts.select('title', 'slug', 'date').sortBy('date', 'desc').limit(10).all()
+const post = await posts.load('hello-world') // its `code`, compiled in the build
+```
+
+The listing reads an index that holds no bodies and no compiled code; `heavy: ['content', 'code']` in the config above is what keeps `code` out of it. See [querying](/contentmap/docs/guides/querying/).
+
+### Frontmatter is checked
+
+`bundleMDX<{ title: string; date: string }>({ source })` types `frontmatter` as you say, and nothing compares the file with it: gray-matter returns `title: 5` as a number and an unquoted date as a `Date`. contentmap validates every document against the schema before anything renders, and fails the build with each bad file's name, line and field:
+
+```txt
+  Validation (1)
+  └─ second-post.mdx:2:1
+     title        Invalid input: expected string, received number
+                    1 | ---
+                  > 2 | title: 5
+                      | ^
+```
+
+The document types come from the same schema, so they match what is on disk. See [schemas](/contentmap/docs/guides/schemas/).
+
+### Each document compiles once, in the build
+
+Every `bundleMDX()` call runs an esbuild build. Called from `getStaticProps` or a server component, that is once per page per `next build`, and on every request for a dynamically rendered page unless you cache it yourself. A broken file is found by whichever page renders it.
+
+contentmap compiles each document once during the content build, and in watch mode only the documents that changed compile again. An MDX error fails the build, naming the file. Wrap the call in [`ctx.cache()`](/contentmap/docs/guides/watch-and-cache/#ctxcacheinput-fn-options) to reuse the compiled code across cold builds in CI as well:
+
+```ts
+transform: async (doc, ctx) => ({
+  ...doc,
+  code: await ctx.cache(doc.content, () => ctx.mdx())
+})
+```
+
+### Plugin options can depend on the document
+
+mdx-bundler's `mdxOptions(options, frontmatter)` receives the frontmatter, so a post can opt into math or a different highlighter. In contentmap the transform has the validated document, and `ctx.mdx()` takes per-call options:
+
+```ts
+transform: async (doc, ctx) => ({
+  ...doc,
+  code: await ctx.mdx(doc.math ? { remarkPlugins: [remarkGfm, remarkMath], rehypePlugins: [rehypeKatex] } : undefined)
+})
+```
+
+Per-call options replace the configured lists rather than adding to them, so repeat any plugin you still want.
+
+### YAML that keeps what you wrote
+
+mdx-bundler parses frontmatter with gray-matter, whose js-yaml 3 is a YAML 1.1 parser: run on 9 December 2026, `time: 12:30` came back as the number 750 and `zip: 01234` as 668. contentmap parses YAML 1.2, where `time: 12:30` stays `"12:30"`. `zip: 01234` becomes 1234 there, so quote values whose leading zeros matter.
+
+### More than MDX
+
+The same config handles Markdown, YAML, JSON and TOML collections, [images](/contentmap/docs/guides/images-and-assets/) with dimensions and placeholders, [references](/contentmap/docs/guides/references/) between collections, [search indexes](/contentmap/docs/guides/search/) and an [`afterBuild`](/contentmap/docs/guides/after-build/) hook. contentmap follows semver, records its public API under [`api/`](https://github.com/satvikmaker/contentmap/tree/main/api), and runs CI on Linux, macOS and Windows.
+
+## Where mdx-bundler is the better choice
+
+- **MDX that imports code.** Bundling a file's imports, a local component, a TypeScript module or an npm package, is what mdx-bundler exists for. `@contentmap/mdx` compiles each file on its own and bundles nothing: you pass components through the `components` prop. With `compat: 'mdx-bundler'`, a file that still contains an `import` fails to build with `minify: true` and fails to render without it in 1.2.1, so every import has to go before you switch.
+- **`{frontmatter.title}` in the body.** mdx-bundler exports the frontmatter into the MDX. contentmap compiles the body with its frontmatter already removed, so those references need rewriting as props.
+- **MDX that arrives at request time.** `bundleMDX()` compiles any string whenever you call it, from a database or another repository. contentmap builds from what it can read during the build.
+- **Images bundled with the MDX.** esbuild loaders with `bundleDirectory` and `bundlePath` copy images the MDX imports. `ctx.mdx()` does not rewrite image paths in a body; see the [MDX limits](/contentmap/docs/packages/mdx/#limits-worth-knowing).
+
+## Moving over
+
+<LinkCard title="Migrating from mdx-bundler" href="/contentmap/docs/migrate/from-mdx-bundler/" description="compat: 'mdx-bundler' keeps getMDXComponent working; the guide covers imports, frontmatter in the body, and each bundleMDX option." />

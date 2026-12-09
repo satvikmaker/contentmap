@@ -4,6 +4,7 @@
   "description": "Vite plugin for contentmap. Covers Vite, SvelteKit, SolidStart, Qwik, React Router, TanStack Start and Analog.",
   "type": "module",
   "license": "MIT",
+  "author": "Satvik Jagannath (https://github.com/satvikmaker)",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/satvikmaker/contentmap.git",

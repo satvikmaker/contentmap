@@ -1,0 +1,221 @@
+---
+title: From Nuxt Content
+description: Replace Nuxt Content's content.config.ts and queryCollection() with a contentmap config and typed queries in the same Nuxt app. Mapping, code and differences.
+sidebar:
+  order: 7
+---
+
+import { Steps } from '@astrojs/starlight/components'
+import Install from '~/components/Install.astro'
+
+Your files stay in `content/`. What changes is everything between them and your pages: `content.config.ts` becomes `contentmap.config.ts`, `queryCollection()` calls become typed queries on `contentmap/generated`, and `<ContentRenderer>` becomes an HTML string the build rendered. Nuxt Content also did some work without being asked, such as making each page's `path`, and taking a description from the first paragraph. In contentmap those are a few lines of transform, so they are visible and yours to change. The code on this page was built with `nuxt generate` on Nuxt 4.7.1 on 9 December 2026, against Nuxt Content 3.17.0 for the before.
+
+There is no codemod for this. `npx @contentmap/migrate` converts Contentlayer, Contentlayer2, Velite and Content Collections configs; for Nuxt Content the migration is by hand, usually the content config and the pages that query it. If a codemod would help you, [open an issue](https://github.com/satvikmaker/contentmap/issues).
+
+## Steps
+
+<Steps>
+
+1. Install contentmap, a validator, the Nuxt module and a Markdown renderer:
+
+   <Install pkg="contentmap zod @contentmap/nuxt @contentmap/markdown" />
+
+2. In `nuxt.config.ts`, replace `'@nuxt/content'` with `'@contentmap/nuxt'` in `modules`, and remove the `content` options. The module needs no other setup; see the [Nuxt page](/contentmap/docs/frameworks/nuxt/).
+
+3. Write `contentmap.config.ts`. Each `source: 'blog/*.md'` becomes `directory: 'content/blog'` and `include: '*.md'`.
+
+4. Map the schema. Keep your fields, and add the ones a Nuxt Content `page` collection had without declaring them: `title`, `description`, and `content` for the body.
+
+5. Move the implicit work into the transform: the URL `path`, a description when the frontmatter has none, and the rendered HTML.
+
+6. Replace `queryCollection()` in pages with queries on `contentmap/generated`, and `<ContentRenderer>` with `v-html`.
+
+7. Run `npx contentmap check` and fix what it reports. Nuxt Content did not reject documents that broke the schema, so expect some. Build anyway while you work with `--on-validation-error=warn`.
+
+8. Uninstall Nuxt Content and delete `content.config.ts`. If `better-sqlite3` was installed only for Nuxt Content, remove it too.
+
+   ```sh
+   npm rm @nuxt/content
+   ```
+
+</Steps>
+
+## What maps to what
+
+| Nuxt Content | In contentmap |
+| --- | --- |
+| `defineContentConfig({ collections })` | `defineConfig({ collections })` |
+| `defineCollection({ type: 'page', source: 'blog/*.md' })` | `defineCollection({ directory: 'content/blog', include: '*.md' })` ([collections](/contentmap/docs/guides/collections/)) |
+| `type: 'data'` over YAML or JSON | a collection over those files; there is no `type` |
+| `schema` in zod or valibot | `schema` in any Standard Schema validator, now enforced ([schemas](/contentmap/docs/guides/schemas/)) |
+| `path`, generated from the file path | a field the transform computes from `ctx.meta.path` |
+| `stem` | `_meta.id` ([ids and `_meta`](/contentmap/docs/guides/collections/#identity-ids-and-_meta)) |
+| `description` from the first paragraph | `ctx.excerpt()` in the transform |
+| `title` from the first heading | `title` in the frontmatter |
+| `queryCollection('blog').all()` | `blog.all()`, synchronous ([querying](/contentmap/docs/guides/querying/)) |
+| `.where('draft', '=', false)` | `.where({ draft: false })` or `.where(post => !post.draft)` |
+| `.order('date', 'DESC')` | `.sortBy('date', 'desc')` |
+| `.select('title', 'path')`, `.limit(n)`, `.skip(n)`, `.count()` | the same names |
+| `.path(route.path).first()` | `.where({ path: route.path }).first()`, then `blog.load(entry._meta.id)` |
+| `<ContentRenderer :value="post" />` | `html: await ctx.markdown()`, then `<div v-html="post.html" />` ([rendering](/contentmap/docs/guides/rendering/)) |
+| `body.toc` | `ctx.toc()` |
+| `queryCollectionSearchSections()` | an index from [`@contentmap/search`](/contentmap/docs/guides/search/) |
+| `content:file:afterParse` hook | the collection's [`transform`](/contentmap/docs/guides/transforms/) |
+| `queryCollectionNavigation()`, `queryCollectionItemSurroundings()` | no equivalent; build them from a `select()` query |
+| MDC components in Markdown | no equivalent |
+| `source: { repository }` | no equivalent; [`http()`](/contentmap/docs/guides/remote-content/) reads JSON APIs |
+
+## Before
+
+```ts title="content.config.ts"
+import { defineCollection, defineContentConfig } from '@nuxt/content'
+import { z } from 'zod'
+
+export default defineContentConfig({
+  collections: {
+    blog: defineCollection({
+      type: 'page',
+      source: 'blog/*.md',
+      schema: z.object({
+        date: z.coerce.date(),
+        category: z.string(),
+        draft: z.boolean().default(false)
+      })
+    })
+  }
+})
+```
+
+```vue title="app/pages/blog/index.vue"
+<script setup lang="ts">
+const { data: posts } = await useAsyncData('blog', () =>
+  queryCollection('blog')
+    .where('draft', '=', false)
+    .order('date', 'DESC')
+    .select('title', 'path', 'description')
+    .all()
+)
+</script>
+
+<template>
+  <NuxtLink v-for="post in posts" :key="post.path" :to="post.path">
+    <h2>{{ post.title }}</h2>
+    <p>{{ post.description }}</p>
+  </NuxtLink>
+</template>
+```
+
+```vue title="app/pages/blog/[slug].vue"
+<script setup lang="ts">
+const route = useRoute()
+const { data: post } = await useAsyncData(route.path, () => queryCollection('blog').path(route.path).first())
+if (!post.value) throw createError({ statusCode: 404, statusMessage: 'Post not found' })
+</script>
+
+<template>
+  <article v-if="post">
+    <time>{{ post.date }}</time>
+    <ContentRenderer :value="post" />
+  </article>
+</template>
+```
+
+## After
+
+```ts title="contentmap.config.ts"
+import { defineCollection, defineConfig } from 'contentmap'
+import { markdown } from '@contentmap/markdown'
+import { z } from 'zod'
+
+const blog = defineCollection({
+  directory: 'content/blog',
+  include: '*.md',
+  schema: z.object({
+    title: z.string(),
+    description: z.string().optional(),
+    date: z.coerce.date(),
+    category: z.string(),
+    draft: z.boolean().default(false),
+    content: z.string()
+  }),
+  transform: async (post, ctx) => ({
+    ...post,
+    path: `/blog/${ctx.meta.path}`,
+    description: post.description ?? (await ctx.excerpt({ length: 160 })),
+    html: await ctx.markdown()
+  })
+})
+
+export default defineConfig({ renderer: markdown(), collections: { blog } })
+```
+
+`path` reproduces Nuxt Content's URLs for this collection, so links and routes stay the same. `html` and `content` are default heavy fields: they stay out of the index, and only `load()` brings them in.
+
+```vue title="app/pages/blog/index.vue"
+<script setup lang="ts">
+import { blog } from 'contentmap/generated'
+
+const posts = blog
+  .select('title', 'path', 'description')
+  .where(post => !post.draft)
+  .sortBy('date', 'desc')
+  .all()
+</script>
+
+<template>
+  <NuxtLink v-for="post in posts" :key="post.path" :to="post.path">
+    <h2>{{ post.title }}</h2>
+    <p>{{ post.description }}</p>
+  </NuxtLink>
+</template>
+```
+
+The listing is synchronous, so it needs no `useAsyncData`: the index is a module the page imports. The post page finds the entry in the index, then loads its document:
+
+```vue title="app/pages/blog/[slug].vue"
+<script setup lang="ts">
+import { blog } from 'contentmap/generated'
+
+const route = useRoute()
+const entry = blog.where({ path: route.path }).first()
+if (!entry) throw createError({ statusCode: 404, statusMessage: 'Post not found' })
+
+const { data: post } = await useAsyncData(route.path, () => blog.load(entry._meta.id))
+</script>
+
+<template>
+  <article v-if="post">
+    <time>{{ post.date.toISOString().slice(0, 10) }}</time>
+    <div v-html="post.html" />
+  </article>
+</template>
+```
+
+`post.date` is a `Date` now, in the type and at runtime, and it survives Nuxt's payload as one. `nuxt.config.ts` lists `'@contentmap/nuxt'` in `modules` and nothing else.
+
+## Differences to know about
+
+- **Invalid content fails the build.** Nuxt Content stored frontmatter as written: a number where the schema said string became a string, and a missing required field became `null`. contentmap fails `nuxt build` on both, naming the file and field. To build while you fix content, set `onValidationError: 'warn'` or pass `--on-validation-error=warn`; it keeps invalid documents as parsed, so use it only during the move ([when validation fails](/contentmap/docs/guides/schemas/#when-validation-fails)).
+- **Unknown keys are reported, then discarded.** Nuxt Content kept undeclared frontmatter keys under `meta`. contentmap warns about each one, with a did-you-mean hint, and drops it. Declare any key you read.
+- **Dates are `Date` objects.** Nuxt Content stored and typed them as strings such as `"2026-01-01"`. Template code that printed `post.date` directly now prints a `Date`; format it, as above. To keep strings, use `z.coerce.date().transform(d => d.toISOString())`.
+- **Numbered files.** Nuxt Content drops an ordering prefix from paths, so `2.numbered.md` is served at `/blog/numbered`. `ctx.meta.path` keeps it, `2.numbered`. If you name files that way, strip it in the transform:
+
+  ```ts
+  path: `/blog/${ctx.meta.path.replace(/(^|\/)\d+\./g, '$1')}`
+  ```
+
+- **Descriptions may differ.** Nuxt Content took the first paragraph. `ctx.excerpt()` takes the body's plain text, headings included, up to a `<!--more-->` marker or cut near the length you give ([details](/contentmap/docs/guides/rendering/#ctxexcerptoptions)). Write `description` in the frontmatter where the exact text matters.
+- **Titles are required.** A Nuxt Content page without a `title` took one from its first heading. The schema above makes a missing title an error that names the file.
+- **No MDC, no `<ContentRenderer>`.** Vue components written into Markdown have no equivalent. `ctx.markdown()` produces HTML for `v-html`; see [rendering on the page safely](/contentmap/docs/guides/rendering/#rendering-on-the-page-safely).
+- **No navigation or surround helpers.** Build a sidebar or previous and next links from a query, such as `blog.select('title', 'path').sortBy('date').all()`.
+- **No runtime database.** Queries read modules built ahead of time, so there is nothing to configure for serverless hosting, and nothing changes without a rebuild.
+
+## Checking the result
+
+```sh
+npx contentmap check   # validates and transforms everything, writes nothing
+npx contentmap build   # writes .contentmap
+npx nuxt build         # @contentmap/nuxt builds content first and fails on the same errors
+```
+
+`contentmap check` exits 1 on exactly what fails `contentmap build`, so it is the step to add to CI. Then compare the built site with the old one: every route should still exist, numbered files included, and each page should show the same text, with dates formatted the way you chose.

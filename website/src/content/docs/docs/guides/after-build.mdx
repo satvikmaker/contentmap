@@ -1,0 +1,193 @@
+---
+title: After the build
+description: Run afterBuild hooks with every document in hand to write search indexes, RSS feeds, sitemaps and tag counts, the same way in the CLI and every integration.
+sidebar:
+  order: 8
+---
+
+import { Aside } from '@astrojs/starlight/components'
+
+A transform sees one document. Some work needs all of them at once: a search index, a feed, a sitemap, a count of posts per tag. That is what `afterBuild` is for. It runs once a build has succeeded, with every collection's documents in hand.
+
+```ts title="contentmap.config.ts"
+import { defineCollection, defineConfig } from 'contentmap'
+import { z } from 'zod'
+
+const posts = defineCollection({
+  directory: 'content/posts',
+  include: '**/*.md',
+  schema: z.object({ title: z.string(), tags: z.array(z.string()).default([]) })
+})
+
+export default defineConfig({
+  collections: { posts },
+  afterBuild: async ctx => {
+    const search = ctx.documents(posts).map(({ title, _meta }) => ({ title, path: _meta.path }))
+    await ctx.writeFile('public/search.json', JSON.stringify(search))
+  }
+})
+```
+
+The hook runs **inside** the build, so `contentmap build`, `contentmap dev` and every framework integration run it the same way, and a framework build fails when it fails. CI checks that a real `vite build` writes the same hook output as the CLI, and that each example application's framework build runs its hook. If you are migrating, this is where Contentlayer's or Content Collections' `onSuccess`, or Velite's `complete`, goes.
+
+## The context
+
+A hook receives an `AfterBuildContext`:
+
+| Member                     | What it is                                                                                   |
+| -------------------------- | -------------------------------------------------------------------------------------------- |
+| `documents(collection)`    | Every document in a collection, exactly as the generated modules hold it: validated, transformed and sorted. Synchronous. |
+| `collections`              | The name of every collection in the build.                                                   |
+| `writeFile(path, content)` | Writes a string or `Uint8Array` relative to the project root and resolves to the absolute path. |
+| `root`                     | The project root: the directory the config resolves its paths against.                       |
+| `logger`                   | `info`, `warn` and `debug`. Printed by `contentmap dev` only.                                 |
+
+Pass the collection definition to `documents()` to keep its type: `ctx.documents(posts)` is typed with whatever the posts transform returns, plus `_meta`. A name works too (`ctx.documents('posts')`), typed loosely as `AnyDocument`. A collection that does not exist throws `Unknown collection`, with a did-you-mean hint.
+
+Unlike `ctx.documents()` inside a transform, this one is synchronous: by the time hooks run, every collection is built.
+
+## When it runs
+
+A hook runs after **every build that succeeds**: the first, and each rebuild in watch mode. By then every module has been written, every asset copied and the type declarations emitted, so a hook can read the build's output from disk if it needs to.
+
+It does **not** run:
+
+- **after a build with errors.** A search index over whichever documents happened to survive is wrong, and nothing would say so. Warnings do not count; a build with warnings and no errors runs its hooks.
+- **under `contentmap check`**, which validates and writes nothing.
+
+In watch mode a hook runs on every rebuild, so on every save. Keep hooks fast, or keep the expensive part behind something that changes only when its input does.
+
+## Several hooks
+
+`afterBuild` takes one function or an array. An array runs in order, each awaited before the next starts:
+
+```ts
+afterBuild: [feed, sitemap, tagCounts]
+```
+
+Hooks are usually independent, so one failing does not stop the others. The packages that write search indexes, [`@contentmap/search`](/contentmap/docs/guides/search/)'s `pagefind()`, `orama()` and `miniSearch()`, return hooks, so they sit in the same array as your own.
+
+A hook may return a promise, which is awaited; whatever it resolves to is ignored, so `ctx => ctx.writeFile(…)` is a complete hook. Anything in `afterBuild` that is not a function is a config error, reported before anything builds.
+
+## When a hook fails
+
+A hook that throws fails the build like any other error, and `contentmap build` exits 1:
+
+```
+  CM_AFTER_BUILD (1)
+  └─ (unknown)
+                  afterBuild failed: search service is down
+                  Every document was written; only what this hook produces is missing or out of date.
+```
+
+With several hooks, the message numbers them: `afterBuild #3 failed: …`. If the error has a `hint` property, it replaces the default hint. The documents themselves were already written, so only the hook's own output is missing or stale. In `contentmap dev`, the failure is reported and the watcher carries on.
+
+## `writeFile`
+
+`ctx.writeFile` is more careful than `fs.writeFile`, for reasons that matter once a hook runs on every rebuild:
+
+- **It skips unchanged bytes.** Rewriting an identical file bumps its modification time, and a dev server watching it reloads the page for nothing.
+- **It writes atomically**, through a temporary file and a rename, so nothing ever reads half a file.
+- **contentmap's watcher ignores it, and so does `astro dev`.** A hook that writes into a watched directory, or writes something different every time, would otherwise start a build from every build, forever. Its temporary files are ignored too. Since 1.3.0 the Astro loader asks contentmap's watcher about each change; before, a hook writing into a collection directory looped under `astro dev`.
+- **It refuses a path outside the project.** `../escaped.txt` fails the hook with `writeFile only writes inside the project`.
+
+Missing directories are created. The returned path is absolute.
+
+<Aside type="tip">
+Make hook output a function of the content, not of the clock. A `lastBuildDate` of `new Date()` changes the bytes on every build, which defeats the byte comparison and gives every deploy a diff. Derive dates from the documents instead.
+</Aside>
+
+## Recipes
+
+One collection and three hooks: an RSS feed, a sitemap, and tag counts.
+
+```ts title="contentmap.config.ts"
+import { defineCollection, defineConfig, type AfterBuildContext } from 'contentmap'
+import { z } from 'zod'
+
+const SITE = 'https://example.com'
+
+const posts = defineCollection({
+  directory: 'content/posts',
+  include: '**/*.md',
+  schema: z.object({
+    title: z.string(),
+    date: z.coerce.date(),
+    summary: z.string(),
+    tags: z.array(z.string()).default([])
+  }),
+  transform: (post, ctx) => ({ ...post, url: `${SITE}/blog/${ctx.meta.path}/` })
+})
+
+const xml = (text: string) => text.replace(/[<>&'"]/g, ch => `&#${ch.charCodeAt(0)};`)
+
+async function feed(ctx: AfterBuildContext) {
+  const items = ctx
+    .documents(posts)
+    .sort((a, b) => b.date.getTime() - a.date.getTime())
+    .slice(0, 20)
+    .map(
+      post => `    <item>
+      <title>${xml(post.title)}</title>
+      <link>${post.url}</link>
+      <guid>${post.url}</guid>
+      <pubDate>${post.date.toUTCString()}</pubDate>
+      <description>${xml(post.summary)}</description>
+    </item>`
+    )
+  await ctx.writeFile(
+    'public/feed.xml',
+    `<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>Example blog</title>
+    <link>${SITE}/</link>
+    <description>Everything published on the example blog</description>
+${items.join('\n')}
+  </channel>
+</rss>
+`
+  )
+}
+
+async function sitemap(ctx: AfterBuildContext) {
+  const urls = ctx
+    .documents(posts)
+    .map(post => `  <url><loc>${post.url}</loc><lastmod>${post.date.toISOString().slice(0, 10)}</lastmod></url>`)
+  await ctx.writeFile(
+    'public/sitemap.xml',
+    `<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+${urls.join('\n')}
+</urlset>
+`
+  )
+}
+
+async function tagCounts(ctx: AfterBuildContext) {
+  const counts: Record<string, number> = {}
+  for (const post of ctx.documents(posts)) {
+    for (const tag of post.tags) counts[tag] = (counts[tag] ?? 0) + 1
+  }
+  await ctx.writeFile('app/tag-data.json', JSON.stringify(counts, null, 2))
+}
+
+export default defineConfig({
+  collections: { posts },
+  afterBuild: [feed, sitemap, tagCounts]
+})
+```
+
+A few things in it are deliberate:
+
+- **The URL is computed once, in the transform.** Pages, the feed and the sitemap all read `post.url`, so they cannot disagree.
+- **Sorting the result is safe.** Each call to `documents()` returns a new array of shallow copies. Nested values, such as each post's `tags` array, are still the build's own, so treat those as read-only: in watch mode, a document that did not change is reused by the next build.
+- **Output order comes from the data.** Documents arrive in the collection's order, by id unless it has a `sort` comparator, so the tag counts are written in the same order every time and an unchanged corpus leaves the file untouched.
+
+`public/` is where Next.js, Astro, Vite and Nuxt serve static files from the project root; adjust the paths for your framework. For full-text search rather than a list of titles, use [`@contentmap/search`](/contentmap/docs/guides/search/), which builds a real index without shipping the bodies.
+
+## Pitfalls
+
+- **Relative paths are relative to the project root**, not the process's working directory. `ctx.root` is that directory, if another tool needs an absolute path.
+- **Do not write into the output directory.** Generated output is contentmap's; `contentmap clean` removes it. Write into your app's directories instead.
+- **Logger output is not printed by `contentmap build`.** Use it for progress in `contentmap dev`; throw for anything CI must see.

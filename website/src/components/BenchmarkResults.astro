@@ -1,0 +1,606 @@
+---
+/**
+ * The results of one benchmark run, straight from content/benchmarks/<id>.json.
+ * Every number on the page comes from that file, so a new run is a new file and
+ * nothing here needs editing.
+ */
+import { Aside } from '@astrojs/starlight/components'
+import { bundleOf, latest, runs, type Run } from '~/lib/benchmarks'
+import { longDate, megabytes } from '~/lib/format'
+
+interface Props {
+  /** A run's id (its file name). Defaults to the latest measured run. */
+  id?: string
+}
+
+const { id } = Astro.props
+const run: Run | undefined = id ? runs.find(r => r._meta.id === id) : latest
+if (!run) throw new Error(`No benchmark run ${id} in content/benchmarks/`)
+
+const ours = run.tools.find(t => t.id === 'contentmap')
+if (!ours?.installBytes) throw new Error(`The ${run.date} run has no contentmap result`)
+const installed = run.tools.filter(t => t.installBytes !== undefined)
+const failed = run.tools.filter(t => t.error)
+const timed = run.tools.filter(t => t.coldMs !== undefined)
+const maxInstall = Math.max(...installed.map(t => t.installBytes ?? 0))
+const maxPackages = Math.max(...installed.map(t => t.packages ?? 0))
+const maxCold = Math.max(...timed.map(t => t.cold?.max ?? t.coldMs ?? 0))
+const kb = (n: number) => `${n.toLocaleString('en-GB', { maximumFractionDigits: 1 })} KB`
+const ms = (n: number) => `${Math.round(n).toLocaleString('en-GB')} ms`
+const bundles = run.tools
+  .map(t => ({ tool: t, bundle: bundleOf(run, t.id) }))
+  .filter((b): b is { tool: typeof b.tool; bundle: NonNullable<typeof b.bundle> } => Boolean(b.bundle))
+const maxBundle = Math.max(...bundles.map(b => b.bundle.kb))
+const { bundle, footprint, machine, environment: env, method } = run
+const time = run.startedAt
+  ? new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'UTC' }).format(new Date(run.startedAt))
+  : undefined
+const minutes =
+  run.startedAt && run.finishedAt
+    ? Math.round((new Date(run.finishedAt).getTime() - new Date(run.startedAt).getTime()) / 60_000)
+    : undefined
+const commitUrl = run.commit ? `https://github.com/satvikmaker/contentmap/commit/${run.commit.replace(/\+.*/, '')}` : undefined
+---
+
+<div class="cm-bench not-content">
+  <dl class="meta">
+    <div>
+      <dt>Run on</dt>
+      <dd>
+        <time datetime={run.startedAt ?? run.date}>{longDate(new Date(run.date))}</time>
+        {time && <span class="muted"> · {time} UTC{minutes !== undefined && `, ${minutes} min`}</span>}
+      </dd>
+    </div>
+    <div>
+      <dt>Machine</dt>
+      <dd>
+        {env?.host ?? machine.cpu}
+        <span class="muted">
+          {' '}
+          · {machine.cpu}
+          {env?.hostCpus && `, ${env.hostCpus} vCPU`}
+          {env?.hostMemoryGb && `, ${env.hostMemoryGb} GB`}
+          {!env?.hostCpus && machine.cores && `, ${machine.cores} cores`}
+          {!env?.hostMemoryGb && machine.memoryGb && `, ${machine.memoryGb} GB`}
+        </span>
+      </dd>
+    </div>
+    {
+      env?.image ? (
+        <div>
+          <dt>Container</dt>
+          <dd>
+            <code>{env.image}</code>
+            <span class="muted">
+              {' '}
+              · {env.cpuset && `CPUs ${env.cpuset}`}
+              {env.memoryLimit && `, ${env.memoryLimit} memory`}
+              {env.docker && `, Docker ${env.docker}`}
+            </span>
+          </dd>
+        </div>
+      ) : (
+        <div>
+          <dt>Container</dt>
+          <dd>
+            None <span class="muted">· run on the host</span>
+          </dd>
+        </div>
+      )
+    }
+    <div>
+      <dt>Software</dt>
+      <dd>
+        {machine.node ? `Node ${machine.node}` : 'Node not recorded'}
+        {env?.npm && `, npm ${env.npm}`}
+        <span class="muted">
+          {' '}
+          · {machine.os}
+          {env?.hostOs && ` on ${env.hostOs}`}
+          {env?.kernel && `, kernel ${env.kernel}`}
+        </span>
+      </dd>
+    </div>
+    <div>
+      <dt>Corpus</dt>
+      <dd>
+        {run.corpus.toLocaleString('en-GB')} Markdown documents
+        {method && <span class="muted"> · {method.warmup} warm-up + {method.rounds} timed rounds</span>}
+      </dd>
+    </div>
+    {
+      (run.commit || env?.stealPercent !== undefined) && (
+        <div>
+          <dt>Code and noise</dt>
+          <dd>
+            {commitUrl ? (
+              <a href={commitUrl}>
+                <code>{run.commit}</code>
+              </a>
+            ) : (
+              'commit not recorded'
+            )}
+            {env?.stealPercent !== undefined && <span class="muted"> · {env.stealPercent}% CPU steal</span>}
+          </dd>
+        </div>
+      )
+    }
+  </dl>
+  {
+    env?.imageDigest && (
+      <p class="digest">
+        Image digest <code>{env.imageDigest}</code>
+      </p>
+    )
+  }
+
+  <h3 id="install-size">Installed size</h3>
+  <p class="lede">
+    Everything <code>npm install</code> puts on disk for each tool and its validator. Exact, not timed.
+  </p>
+  <ul class="bars">
+    {
+      installed.map(t => (
+        <li class:list={{ ours: t.id === 'contentmap' }}>
+          <span class="label">
+            {t.label} <span class="muted">{t.version}</span>
+          </span>
+          <span class="track">
+            <span class="bar" style={`--w:${Math.max(2, ((t.installBytes ?? 0) / maxInstall) * 100)}%`} />
+          </span>
+          <span class="value">
+            {megabytes(t.installBytes ?? 0)}
+            {t.id !== 'contentmap' && (
+              <span class="muted"> · {((t.installBytes ?? 0) / (ours.installBytes ?? 1)).toFixed(1)}× larger</span>
+            )}
+          </span>
+        </li>
+      ))
+    }
+  </ul>
+
+  <h3 id="packages">Packages installed</h3>
+  <p class="lede">Each one is a separate thing to audit, update and trust.</p>
+  <ul class="bars">
+    {
+      installed.map(t => (
+        <li class:list={{ ours: t.id === 'contentmap' }}>
+          <span class="label">
+            {t.label} <span class="muted">{t.validator}</span>
+          </span>
+          <span class="track">
+            <span class="bar" style={`--w:${Math.max(2, ((t.packages ?? 0) / maxPackages) * 100)}%`} />
+          </span>
+          <span class="value">{t.packages}</span>
+        </li>
+      ))
+    }
+  </ul>
+
+  {
+    timed.length > 0 && (
+      <>
+        <h3 id="timings">Build times</h3>
+        {run.timingsReliable ? (
+          <p class="lede">
+            Wall clock of each tool's own CLI, {run.corpus.toLocaleString('en-GB')} documents. The bar is the median of{' '}
+            {method?.rounds ?? 'repeated'} rounds; the line through it runs from the fastest round to the slowest.
+          </p>
+        ) : (
+          <Aside type="caution" title="Not a ranking">
+            {run.note} Differences of a few hundred milliseconds here say nothing about which tool is faster.
+          </Aside>
+        )}
+        <ul class="bars timing">
+          {timed.map(t => {
+            const cold = t.cold?.median ?? t.coldMs ?? 0
+            return (
+              <li class:list={{ ours: t.id === 'contentmap' }}>
+                <span class="label">
+                  {t.label} <span class="muted">cold</span>
+                </span>
+                <span class="track">
+                  <span class="bar" style={`--w:${Math.max(2, (cold / maxCold) * 100)}%`} />
+                  {t.cold && (
+                    <span
+                      class="range"
+                      style={`--from:${(t.cold.min / maxCold) * 100}%;--to:${(t.cold.max / maxCold) * 100}%`}
+                    />
+                  )}
+                </span>
+                <span class="value">{ms(cold)}</span>
+              </li>
+            )
+          })}
+        </ul>
+        <table>
+          <thead>
+            <tr>
+              <th>Tool</th>
+              <th>Cold build</th>
+              <th>Warm build</th>
+              <th>Output on disk</th>
+            </tr>
+          </thead>
+          <tbody>
+            {timed.map(t => (
+              <tr>
+                <td>
+                  {t.label} {t.version}
+                </td>
+                <td>
+                  {ms(t.cold?.median ?? t.coldMs ?? 0)}
+                  {t.cold && (
+                    <span class="muted">
+                      {' '}
+                      ({ms(t.cold.min)}–{ms(t.cold.max)})
+                    </span>
+                  )}
+                </td>
+                <td>
+                  {ms(t.warm?.median ?? t.warmMs ?? 0)}
+                  {t.warm && (
+                    <span class="muted">
+                      {' '}
+                      ({ms(t.warm.min)}–{ms(t.warm.max)})
+                    </span>
+                  )}
+                </td>
+                <td>{t.outputBytes !== undefined ? kb(Math.round(t.outputBytes / 102.4) / 10) : '—'}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <p class="footnote">
+          A cold build starts with the tool's output and cache deleted; a warm build runs again straight after, with
+          both in place. Every tool keeps the Markdown body.
+          {run.tools.some(t => t.id.startsWith('contentlayer')) &&
+            ' Contentlayer and Contentlayer2 also render every body to HTML, which they do whatever the config says.'}
+        </p>
+      </>
+    )
+  }
+
+  {
+    run.tools.some(t => t.violation) && (
+      <>
+        <h3 id="invalid-document">One invalid document</h3>
+        <p class="lede">
+          Two documents, one of them missing its required <code>title</code>. What does each tool do?
+        </p>
+        <table>
+          <thead>
+            <tr>
+              <th>Tool</th>
+              <th>Exit code</th>
+              <th>Documents emitted</th>
+              <th>In CI</th>
+            </tr>
+          </thead>
+          <tbody>
+            {run.tools
+              .filter(t => t.violation)
+              .map(t => (
+                <tr class:list={{ ours: t.id === 'contentmap' }}>
+                  <td>{t.label}</td>
+                  <td>
+                    <code>{t.violation!.exitCode}</code>
+                  </td>
+                  <td>
+                    {t.violation!.documents} of {t.violation!.of}
+                  </td>
+                  <td>
+                    {t.violation!.exitCode === 0 ? (
+                      <span class="bad">the build passes</span>
+                    ) : (
+                      <span class="good">the build fails</span>
+                    )}
+                  </td>
+                </tr>
+              ))}
+          </tbody>
+        </table>
+        <p class="footnote">
+          contentmap's default is to fail; <code>--on-validation-error=warn</code> keeps building and reports the
+          document.
+        </p>
+      </>
+    )
+  }
+
+  {
+    bundle && (
+      <>
+        <h3 id="bundle">What a page ships</h3>
+        <p class="lede">{bundle.question}</p>
+        {run.schema >= 2 ? (
+          <>
+            <ul class="bars">
+              {bundles.map(({ tool: t, bundle: b }) => (
+                <li class:list={{ ours: t.id === 'contentmap' }}>
+                  <span class="label">{t.label}</span>
+                  <span class="track">
+                    <span class="bar" style={`--w:${Math.max(2, (b.kb / maxBundle) * 100)}%`} />
+                  </span>
+                  <span class="value">
+                    {kb(b.kb)}
+                    {b.gzipKb !== undefined && <span class="muted"> · {kb(b.gzipKb)} gzip</span>}
+                  </span>
+                </li>
+              ))}
+            </ul>
+            <p class="footnote">
+              Minified, with each tool's runtime included. A page loads its entry chunk and whatever that imports
+              statically; contentmap's per-document modules load only when a page asks for a body. The corpus on disk
+              is {kb(bundle.corpusKb)}.
+            </p>
+          </>
+        ) : (
+          <div class="duel">
+            <div class="ours">
+              <strong>{kb(bundle.contentmapKb)}</strong>
+              <span>contentmap, {kb(bundle.contentmapGzipKb)} gzipped</span>
+              <span class="muted">
+                {((bundle.contentmapKb / bundle.corpusKb) * 100).toFixed(1)}% of the corpus ·{' '}
+                {longDate(new Date(run.date))}
+              </span>
+            </div>
+            <div>
+              <strong>{kb(bundle.contentCollectionsKb)}</strong>
+              <span>Content Collections</span>
+              <span class="muted">more than the whole corpus · {longDate(new Date(bundle.contentCollectionsDate))}</span>
+            </div>
+            <div class="corpus">
+              <strong>{kb(bundle.corpusKb)}</strong>
+              <span>the corpus on disk</span>
+              <span class="muted">{bundle.documents.toLocaleString('en-GB')} documents</span>
+            </div>
+          </div>
+        )}
+      </>
+    )
+  }
+
+  {
+    footprint && (
+      <>
+        <h3 id="footprint">contentmap's own footprint</h3>
+        <table>
+          <thead>
+            <tr>
+              <th />
+              <th>Packages</th>
+              <th>On disk</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>contentmap and its dependencies</td>
+              <td>{footprint.core.packages}</td>
+              <td>{footprint.core.mb} MB</td>
+            </tr>
+            <tr>
+              <td>with zod, ready to use</td>
+              <td>{footprint.withZod.packages}</td>
+              <td>{footprint.withZod.mb} MB</td>
+            </tr>
+            {bundle?.runtimeGzipBytes && (
+              <tr>
+                <td>client runtime, minified and gzipped</td>
+                <td>—</td>
+                <td>
+                  {bundle.runtimeGzipBytes} bytes, budget {bundle.runtimeBudgetBytes}
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </>
+    )
+  }
+
+  {
+    failed.length > 0 && (
+      <Aside type="note" title="Not measured in this run">
+        {failed.map(t => (
+          <>
+            {t.label} {t.version}: {t.error}{' '}
+          </>
+        ))}
+      </Aside>
+    )
+  }
+</div>
+
+<style>
+  .cm-bench {
+    margin-top: 1.5rem;
+  }
+  .cm-bench h3 {
+    margin-top: 2.25rem;
+    font-size: var(--sl-text-h4);
+    color: var(--sl-color-white);
+  }
+  .cm-bench .lede {
+    margin: 0.35rem 0 1rem;
+    color: var(--sl-color-gray-2);
+  }
+  .meta {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+    gap: 0.75rem;
+    margin: 0;
+  }
+  .meta div {
+    padding: 0.8rem 1rem;
+    border: 1px solid var(--cm-border);
+    border-radius: var(--cm-radius-sm);
+    background: var(--cm-surface);
+    min-width: 0;
+  }
+  .meta dt {
+    font-size: var(--sl-text-xs);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--sl-color-gray-3);
+  }
+  .meta dd {
+    margin: 0.2rem 0 0;
+    color: var(--sl-color-white);
+    font-weight: 600;
+    font-size: var(--sl-text-sm);
+    overflow-wrap: anywhere;
+  }
+  .meta code,
+  .digest code {
+    font-size: 0.85em;
+    overflow-wrap: anywhere;
+  }
+  .digest {
+    margin: 0.6rem 0 0;
+    font-size: var(--sl-text-xs);
+    color: var(--sl-color-gray-3);
+    overflow-wrap: anywhere;
+  }
+  .bars {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    display: grid;
+    gap: 0.6rem;
+  }
+  .bars li {
+    display: grid;
+    grid-template-columns: minmax(9rem, 13rem) 1fr minmax(6.5rem, auto);
+    align-items: center;
+    gap: 0.9rem;
+    margin: 0;
+  }
+  .label {
+    font-weight: 600;
+    color: var(--sl-color-white);
+    font-size: var(--sl-text-sm);
+  }
+  .muted {
+    color: var(--sl-color-gray-3);
+    font-weight: 400;
+  }
+  .track {
+    position: relative;
+    height: 0.7rem;
+    border-radius: 99px;
+    background: var(--cm-surface-2);
+  }
+  .bar {
+    display: block;
+    height: 100%;
+    width: var(--w);
+    border-radius: inherit;
+    background: var(--sl-color-gray-4);
+  }
+  .ours .bar {
+    background: var(--cm-gradient);
+  }
+  .range {
+    position: absolute;
+    top: 50%;
+    left: var(--from);
+    width: calc(var(--to) - var(--from));
+    min-width: 2px;
+    height: 2px;
+    transform: translateY(-50%);
+    background: var(--sl-color-white);
+    opacity: 0.7;
+  }
+  .range::before,
+  .range::after {
+    content: '';
+    position: absolute;
+    top: -4px;
+    width: 2px;
+    height: 10px;
+    background: inherit;
+  }
+  .range::before {
+    left: 0;
+  }
+  .range::after {
+    right: 0;
+  }
+  .value {
+    font-variant-numeric: tabular-nums;
+    font-size: var(--sl-text-sm);
+    text-align: right;
+    color: var(--sl-color-white);
+  }
+  .duel {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+    gap: 0.75rem;
+  }
+  .duel div {
+    display: grid;
+    gap: 0.2rem;
+    padding: 1rem 1.1rem;
+    border: 1px solid var(--cm-border);
+    border-radius: var(--cm-radius-sm);
+    background: var(--cm-surface);
+    font-size: var(--sl-text-sm);
+  }
+  .duel strong {
+    font-size: var(--sl-text-2xl);
+    color: var(--sl-color-white);
+    font-variant-numeric: tabular-nums;
+  }
+  .duel .ours {
+    border-color: color-mix(in srgb, var(--cm-teal) 45%, transparent);
+  }
+  .duel .ours strong {
+    background: var(--cm-gradient);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+  .cm-bench table {
+    width: 100%;
+    margin-top: 0.75rem;
+    border-collapse: collapse;
+    font-size: var(--sl-text-sm);
+  }
+  .cm-bench th,
+  .cm-bench td {
+    text-align: left;
+    padding: 0.55rem 0.75rem;
+    border-bottom: 1px solid var(--cm-border);
+  }
+  .cm-bench td:not(:first-child),
+  .cm-bench th:not(:first-child) {
+    font-variant-numeric: tabular-nums;
+  }
+  .cm-bench tr.ours td:first-child {
+    color: var(--sl-color-text-accent);
+    font-weight: 600;
+  }
+  .good {
+    color: var(--sl-color-green);
+    font-weight: 600;
+  }
+  .bad {
+    color: var(--sl-color-red);
+    font-weight: 600;
+  }
+  .footnote {
+    margin: 0.6rem 0 0;
+    font-size: var(--sl-text-xs);
+    color: var(--sl-color-gray-3);
+  }
+  @media (max-width: 40rem) {
+    .bars li {
+      grid-template-columns: 1fr auto;
+    }
+    .track {
+      grid-column: 1 / -1;
+      grid-row: 2;
+    }
+  }
+</style>

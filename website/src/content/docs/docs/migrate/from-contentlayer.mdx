@@ -1,0 +1,265 @@
+---
+title: From Contentlayer
+description: 'Move a project on the original Contentlayer (contentlayer and next-contentlayer 0.3.4) to contentmap: field types, computedFields, the body shape, MDX, onSuccess and Next.'
+sidebar:
+  order: 1
+---
+import { LinkCard, Steps } from '@astrojs/starlight/components'
+
+This page is for the original Contentlayer: `contentlayer` and `next-contentlayer`, whose last release, 0.3.4, was on 29 June 2023. If your config imports `contentlayer2/source-files`, follow [From Contentlayer2](/contentmap/docs/migrate/from-contentlayer2/) instead; the config mapping below is the same for both.
+
+A project still on the original is usually there because it can't upgrade around it. Checked on 9 December 2026:
+
+- **It won't install beside a current Next.js.** `next-contentlayer` 0.3.4 declares a peer range of `next@^12 || ^13`, so `npm install` beside Next 14 or later stops with `ERESOLVE` unless you force it.
+- **Its generated data doesn't import on current Node.** `.contentlayer/generated/index.mjs` imports JSON with the `assert { type: 'json' }` syntax, which Node 22 removed. It loads on Node 20.10 and fails on 22 and 24, so a script that imports `contentlayer/generated` directly breaks when Node is upgraded.
+
+Contentlayer is the furthest of the incumbents from contentmap, so the codemod does the most work here, and it keeps your documents in the shape your pages already read:
+
+```sh
+npx @contentmap/migrate --dry-run
+```
+
+The [overview](/contentmap/docs/migrate/) covers the options and the report.
+
+## Collections
+
+Each `defineDocumentType` becomes a `defineCollection`. The key is the plural of the type name, made with the `inflection` package Contentlayer itself used, so the `allPosts` you imported becomes `posts`, and `allPeople` becomes `people`. The type name stays as `typeName`, so your `Post` type is still called `Post`.
+
+| Contentlayer | contentmap |
+| --- | --- |
+| `makeSource({ contentDirPath })` | `directory` on each collection (default `'content'`) |
+| `filePathPattern` | `include` |
+| `contentDirExclude` | `exclude` on every collection, each path as itself and as `path/**` |
+| `isSingleton: true` | `single: true` |
+| `contentType: 'mdx'` | a transform that compiles the body with `ctx.mdx()` |
+| `contentType: 'markdown'` (the default) | a transform that renders the body with `ctx.markdown()` |
+| `contentType: 'data'` | no body |
+| `fieldOptions.bodyFieldName`, `typeFieldName` | respected: the body and type fields keep your names |
+
+## Fields to zod
+
+| Contentlayer field | zod |
+| --- | --- |
+| `string`, `number`, `boolean` | `z.string()`, `z.number()`, `z.boolean()` |
+| `json` | `z.any()`, as Contentlayer typed it |
+| `date` | `z.coerce.date()`, with a note (see [dates](#dates)) |
+| `enum` with `options: [...]` | `z.enum([...])`; `z.string()` with a note if the options are not a literal array |
+| `list` with `of: { type }` | `z.array(...)` of that type |
+| `list` with `of: [A, B]` | `z.array(z.union([...]))`, each member carrying `type: z.literal('A')` |
+| `nested` with `of: Nested` | `z.object({...})` |
+| `reference` | `z.string()` holding the id, with a note |
+| `image` | `z.string()`, with a note to call `ctx.image()`; `@contentmap/image` is added to the install line |
+| `markdown`, `mdx` (as a field) | `z.string()`, with a note: contentmap renders the document body, not individual fields |
+| anything else | `z.unknown()`, with a note |
+
+Optionality follows Contentlayer's rules. `required: true` stays required, `default: x` becomes `.default(x)`, and a field with neither becomes `.optional()`.
+
+## computedFields to a transform
+
+Computed fields move into the collection's `transform`, which receives the validated document and a context. Single-expression resolvers are rewritten onto the context, because these are exact equivalents:
+
+| Contentlayer | contentmap |
+| --- | --- |
+| `doc._raw.flattenedPath` | `ctx.meta.path` |
+| `doc._raw.sourceFilePath` | `ctx.meta.filePath` |
+| `doc._raw.sourceFileName` | `ctx.meta.fileName` |
+| `doc._raw.sourceFileDir` | `ctx.meta.directory` |
+| `doc._raw.contentType` | the literal, such as `'mdx'` |
+| `doc._id` | `ctx.meta.filePath` |
+| `doc.type` | the literal type name |
+| `doc.body` | the rebuilt body |
+
+A resolver with more than one statement is kept exactly as written and called with an object shaped the way Contentlayer shaped it, so it runs unchanged. Given this Contentlayer config:
+
+```ts title="contentlayer.config.ts"
+import { defineDocumentType, makeSource } from 'contentlayer/source-files'
+
+export const Blog = defineDocumentType(() => ({
+  name: 'Blog',
+  filePathPattern: 'blog/**/*.mdx',
+  contentType: 'mdx',
+  fields: {
+    title: { type: 'string', required: true },
+    date: { type: 'date', required: true },
+    tags: { type: 'list', of: { type: 'string' }, default: [] }
+  },
+  computedFields: {
+    slug: { type: 'string', resolve: doc => doc._raw.flattenedPath.replace(/^blog\//, '') },
+    words: {
+      type: 'number',
+      resolve: doc => {
+        const words = doc.body.raw.split(/\s+/)
+        return words.length
+      }
+    }
+  }
+}))
+
+export default makeSource({ contentDirPath: 'data', documentTypes: [Blog] })
+```
+
+the codemod writes:
+
+```ts title="contentmap.config.ts"
+import { defineCollection, defineConfig } from 'contentmap'
+import { z } from 'zod'
+import { mdx } from '@contentmap/mdx'
+
+const blogs = defineCollection({
+  name: 'blogs',
+  typeName: 'Blog',
+  directory: 'data',
+  include: 'blog/**/*.mdx',
+  schema: z.object({
+    title: z.string(),
+    date: z.coerce.date(),
+    tags: z.array(z.string()).default([])
+  }),
+  transform: async (doc, ctx) => {
+    const body = { raw: ctx.body, code: await ctx.mdx() }
+    // What contentlayer passed to `resolve`, for resolvers kept exactly as written
+    const legacy = {
+      ...doc,
+      _id: ctx.meta.filePath,
+      _raw: {
+        sourceFilePath: ctx.meta.filePath,
+        sourceFileName: ctx.meta.fileName,
+        sourceFileDir: ctx.meta.directory,
+        contentType: 'mdx',
+        flattenedPath: ctx.meta.path
+      },
+      type: 'Blog',
+      body
+    }
+    return {
+      ...doc,
+      type: 'Blog',
+      body,
+      slug: ctx.meta.path.replace(/^blog\//, ''),
+      words: await (doc => {
+        const words = doc.body.raw.split(/\s+/)
+        return words.length
+      })(legacy)
+    }
+  }
+})
+
+export default defineConfig({ collections: { blogs }, mdx: mdx({ compat: 'mdx-bundler' }) })
+```
+
+Once it builds, you can simplify the kept resolvers by hand: `doc.body.raw` is `ctx.body`, and the `legacy` object can go.
+
+Helpers, constants and imports your fields and resolvers use are carried into the new config, including spreads of a shared object (`computedFields: { ...shared }`) declared in the same file. Relative imports are re-pointed if the new config lives elsewhere.
+
+## The document shape is kept
+
+Your pages keep reading what they read before:
+
+- **`type`**: each document carries `type: 'Blog'`, as Contentlayer's did.
+- **`body.raw`**: the source without frontmatter (`ctx.body`).
+- **`body.code`** for MDX, compiled by [`@contentmap/mdx`](/contentmap/docs/packages/mdx/).
+- **`body.html`** for markdown, rendered by [`@contentmap/unified`](/contentmap/docs/packages/unified/) with the same remark and rehype plugins. GFM and heading ids are off, because Contentlayer ran plain remark and rehype unless a plugin added them.
+
+What changes is provenance: `_id` and `_raw` are gone, and the equivalent fields live on `_meta` (`_meta.path` is the old `_raw.flattenedPath`, `_meta.filePath` the old `_raw.sourceFilePath`).
+
+`body` is one of contentmap's default heavy fields, so it is not in the collection's index. A listing that calls `posts.all()` gets every field except the body; a page that renders one document calls `posts.load(id)` to get it. That split is what keeps listing pages small.
+
+## MDX and useMDXComponent
+
+MDX is compiled with `compat: 'mdx-bundler'`, so `body.code` runs under mdx-bundler's `getMDXComponent`. `useMDXComponent` comes from `next-contentlayer/hooks`, so it renders `body.code` only until you uninstall `next-contentlayer` in the last step. Replace it with `run()` from `@mdx-js/mdx` in a server component, or with `getMDXComponent` from `mdx-bundler/client` in a client one; [Rendering MDX without next-contentlayer2](/contentmap/docs/migrate/from-contentlayer2/#rendering-mdx-without-next-contentlayer2) shows both, and the code is the same for the original. A renderer built on `getMDXComponent`, such as pliny's `MDXLayoutRenderer`, keeps working unchanged.
+
+Your `mdx.remarkPlugins` and `mdx.rehypePlugins` are carried across. `mdx.cwd` and `resolveCwd` are dropped: each file compiles with its own path, so relative references resolve against it. Other mdx-bundler options have no equivalent and are reported.
+
+:::caution
+Imports inside `.mdx` files are not bundled. Contentlayer bundled them with mdx-bundler; `@contentmap/mdx` compiles each file on its own. Pass those components when rendering instead.
+:::
+
+## onSuccess to afterBuild
+
+`onSuccess(importData)` becomes [`afterBuild`](/contentmap/docs/guides/after-build/), kept as written and given the `importData()` it expects, rebuilt from contentmap's documents:
+
+```ts
+afterBuild: async ctx => {
+  // contentlayer's importData(), rebuilt from contentmap's documents
+  const importData = async () => ({ allPosts: ctx.documents('posts') })
+  const { allPosts } = await importData()
+  mkdirSync('generated', { recursive: true })
+  writeFileSync('generated/tag-data.json', JSON.stringify(countTags(allPosts)))
+}
+```
+
+It runs after every successful build, under `contentmap build`, `contentmap dev` and every framework integration. `writeFileSync` keeps working; `ctx.writeFile` additionally skips unchanged files and never triggers a rebuild.
+
+## Validation and other options
+
+| `makeSource` option | Becomes |
+| --- | --- |
+| `onMissingOrIncompatibleData: 'skip-warn'` | `onValidationError: 'skip'`: dropped, with a warning |
+| `onMissingOrIncompatibleData: 'skip-ignore'` | `onValidationError: 'ignore'`: dropped, silently |
+| `onMissingOrIncompatibleData: 'fail'` | the default, `'fail'` |
+| no `onMissingOrIncompatibleData` | the default, `'fail'`, with a note |
+| `onExtraFieldData: 'warn'`, `'ignore'` or `'fail'` | `onUnknownField` with the same value |
+| `disableImportAliasWarning`, `onUnknownDocuments` | dropped, with a note |
+| `contentDirInclude` | a note: narrow each collection's `include` instead |
+| `date` (timezone options) | a note: adjust dates in a transform if the timezone mattered |
+
+Contentlayer's default skipped an invalid document with a warning. contentmap's default fails the build, because a document quietly vanishing from a site is what a build should refuse to do. The report says so and gives the one line that restores the old behaviour, `onValidationError: 'skip'`.
+
+## Dates
+
+Contentlayer returned date fields as ISO strings; `z.coerce.date()` gives you real `Date` objects. Code that formats or compares dates as strings needs updating, or keep the strings:
+
+```ts
+date: z.coerce.date().transform(d => d.toISOString())
+```
+
+This was the one schema edit the tailwind-nextjs-starter-blog migration needed.
+
+## Swap the Next integration
+
+<Steps>
+
+1. Remove Contentlayer and install the Next integration. Removing `next-contentlayer` also removes its peer-range conflict, so you can upgrade Next afterwards:
+
+   ```sh
+   npm rm contentlayer next-contentlayer
+   npm i @contentmap/next
+   ```
+
+2. Replace the config wrapper:
+
+   ```js title="next.config.js" del={1} ins={2}
+   const { withContentlayer } = require('next-contentlayer')
+   const { withContentmap } = require('@contentmap/next')
+   ```
+
+   It composes with other config plugins in any order. See [Next.js](/contentmap/docs/frameworks/next/#with-other-config-plugins).
+
+3. Replace the path in `tsconfig.json`:
+
+   ```json title="tsconfig.json" del={1} ins={2}
+   "contentlayer/generated": ["./.contentlayer/generated"],
+   "contentmap/generated": ["./.contentmap"],
+   ```
+
+   and replace `.contentlayer/generated` with `.contentmap` in `include`.
+
+4. Update imports. `allPosts` was an array of every document with its body; `posts` is a query over the index:
+
+   ```ts del={1} ins={2-3}
+   import { allPosts } from 'contentlayer/generated'
+   import { posts } from 'contentmap/generated'
+   const allPosts = posts.all()
+   ```
+
+   For a page that renders one document, find it in the index and load it: `await posts.load(summary._meta.id)`.
+
+5. Delete `contentlayer.config.ts`. `next build` type-checks it even though nothing imports it.
+
+</Steps>
+
+## A real migration
+
+The real migration we measured, [tailwind-nextjs-starter-blog](/contentmap/docs/migrate/from-contentlayer2/#a-real-migration-tailwind-nextjs-starter-blog), ran on Contentlayer2, so it is in that guide. Everything from the config onwards applies here unchanged: the codemod output, the application diff, and the feed and search index that came out the same.
+
+<LinkCard title="From Contentlayer2" href="/contentmap/docs/migrate/from-contentlayer2/" description="The same migration for the community fork, with before and after pages and the tailwind-nextjs-starter-blog case study." />

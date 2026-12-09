@@ -1,0 +1,174 @@
+---
+title: Astro
+description: Use contentmap from Astro through contentmapLoader and getCollection(), or through the Vite plugin and the typed query API, as this website does.
+sidebar:
+  order: 4
+---
+import { Tabs, TabItem } from '@astrojs/starlight/components'
+import Install from '~/components/Install.astro'
+
+There are two ways in, and they suit different projects:
+
+| | `@contentmap/astro` | `@contentmap/vite` |
+| --- | --- | --- |
+| You query with | Astro's `getCollection()` and `getEntry()` | contentmap's `select`, `where`, `sortBy`, `load` |
+| Documents live in | Astro's content store | contentmap's generated modules |
+| Rebuilds in `astro dev` | Yes, from 1.3.0 | Yes, with a full page reload |
+| Fails `astro build` on invalid content | Yes | Yes |
+| Built in CI | [`examples/astro`](https://github.com/satvikmaker/contentmap/tree/main/examples/astro) | Plain Vite only; this website is the Astro user |
+
+Use the loader when you want Astro's collection API in front of contentmap's parsing, validation and transforms. Use the Vite plugin when you share one contentmap config across frameworks and want the same typed queries everywhere.
+
+## The loader
+
+<Install pkg="contentmap zod @contentmap/astro" />
+
+`astro` is a peer dependency in the range `^5 || ^6 || ^7`. The example CI builds uses Astro 5.
+
+Keep `contentmap.config.ts` in the project root, as for any framework, and declare an Astro collection for each contentmap collection you want to expose:
+
+```ts title="src/content.config.ts"
+import { defineCollection } from 'astro:content'
+import { contentmapLoader } from '@contentmap/astro'
+
+export const collections = {
+  posts: defineCollection({
+    loader: contentmapLoader({ collection: 'posts' })
+  })
+}
+```
+
+`collection` names the contentmap collection. Leave it out and the loader uses the Astro collection's own name, so the example above also works as `contentmapLoader()`.
+
+Query it as you would any Astro collection:
+
+```astro title="src/pages/index.astro"
+---
+import { getCollection } from 'astro:content'
+
+const posts = (await getCollection('posts')).sort(
+  (a, b) => Number(new Date(b.data.date)) - Number(new Date(a.data.date))
+)
+---
+<ul>
+  {posts.map(post => <li>{post.data.title}</li>)}
+</ul>
+```
+
+### What the store holds
+
+For each document, the loader calls `store.set` with:
+
+- `id`: the document's `_meta.id`;
+- `data`: the whole document, transformed fields, heavy fields and `_meta` included, passed through Astro's `parseData`;
+- `digest`: computed by Astro's `generateDigest` over the document.
+
+It sets no `body` and no `rendered`, so Astro's `render()` and `<Content />` do not apply. Render the HTML your transform produced instead:
+
+```astro title="src/pages/posts/[id].astro"
+---
+import { getCollection } from 'astro:content'
+
+export async function getStaticPaths() {
+  const posts = await getCollection('posts')
+  return posts.map(post => ({ params: { id: post.id }, props: { post } }))
+}
+
+const { post } = Astro.props
+---
+<article>
+  <h1>{post.data.title}</h1>
+  <Fragment set:html={post.data.html} />
+</article>
+```
+
+This assumes a transform that adds `html: await ctx.markdown()`. See [rendering](/contentmap/docs/guides/rendering/).
+
+`data` is typed by the Astro collection's `schema`, and you have not given it one: contentmap validated the document already. Astro then types `data` loosely. If you want typed `data` in `.astro` files, the Vite route below gives you contentmap's generated types directly.
+
+### One build for every collection
+
+Astro calls `load()` once per collection, and each `contentmapLoader()` is a separate instance. They share one build per config file, so a project with five collections builds once, not five times. When Astro passes `refreshContextData` to a loader, that loader starts a fresh build, because that is the caller saying content has moved.
+
+Naming a collection that does not exist fails with the list of those that do:
+
+```txt
+contentmap: no collection named "post". Known: posts, authors
+```
+
+### Production and dev
+
+- `astro build`: if the content build has errors, the loader throws `BuildFailedError` with the same report `contentmap build` prints, and the build fails. Before 1.1.0 it only warned, so an invalid document disappeared from the site.
+- `astro dev`: errors go to Astro's logger and the dev server keeps running. The loader tells the two apart by whether Astro hands it a file watcher, which Astro does only in dev.
+- Rebuilds in dev: the loader listens on that watcher, which is Vite's, so no second watcher starts. Saving a file in a collection directory, the config, or a file the config imports rebuilds once, and every collection the loader serves is updated in Astro's store. Writes to the output and assets directories are ignored, so a build never starts another. Before 1.3.0 the loader built once and an edit reached `astro dev` only after a restart.
+
+With no `root` or `config`, the loader looks for `contentmap.config.ts` in Astro's project root. Before 1.3.0 it used the directory the command was started from.
+
+### Options
+
+`contentmapLoader(options)` takes every [`BuilderOptions`](/contentmap/docs/reference/configuration/#builder-options) field plus:
+
+| Option | Type | Default | Description |
+| --- | --- | --- | --- |
+| `collection` | `string` | the Astro collection's name | The contentmap collection to expose. |
+
+The package also exports `buildCountFor(configPath)`, the number of builds performed for a config file, which exists for tests and diagnostics.
+
+## The Vite plugin
+
+This website is built that way. Starlight keeps its own docs collection, and everything else on the site (releases, the roadmap, package data, benchmarks) is a contentmap collection queried from `.astro` files.
+
+<Install pkg="contentmap zod @contentmap/vite" />
+
+<Tabs>
+<TabItem label="astro.config.mjs">
+
+```js title="astro.config.mjs"
+import { defineConfig } from 'astro/config'
+import contentmap from '@contentmap/vite'
+
+export default defineConfig({
+  vite: { plugins: [contentmap()] }
+})
+```
+
+</TabItem>
+<TabItem label="tsconfig.json">
+
+```json title="tsconfig.json"
+{
+  "extends": "astro/tsconfigs/strict",
+  "compilerOptions": {
+    "paths": { "contentmap/generated": ["./.contentmap"] }
+  }
+}
+```
+
+</TabItem>
+</Tabs>
+
+Then import collections in any page or component frontmatter. This is the site footer's query for the latest stable release:
+
+```astro title="src/components/DocsFooter.astro"
+---
+import { releases } from 'contentmap/generated'
+
+const latest = releases
+  .select('version')
+  .where(r => !r.draft && !r.prerelease)
+  .sortBy('order', 'desc')
+  .first()
+---
+```
+
+Every value is typed from the site's [`contentmap.config.ts`](https://github.com/satvikmaker/contentmap/blob/main/website/contentmap.config.ts), including fields the transform adds. Frontmatter runs on the server, so none of the query code ships to the browser. The [Vite page](/contentmap/docs/frameworks/vite/) covers the plugin's options and dev behaviour.
+
+## How it is tested
+
+- [`examples/astro`](https://github.com/satvikmaker/contentmap/tree/main/examples/astro) uses the loader and is built with `astro build` on every CI run. Its config's `afterBuild` writes `public/search.json`, and the build script checks that file was written during that build.
+- [`adapters.test.ts`](https://github.com/satvikmaker/contentmap/blob/main/packages/contentmap/test/adapters.test.ts) drives the loader with and without a watcher, checking a production build throws on an invalid document and dev reports and carries on.
+
+## Caveats
+
+- **No `render()`.** The loader stores data only. Render your own `html` field with `set:html`, or compile MDX with `@contentmap/mdx` and evaluate it yourself.
+- **Two type systems.** With the loader, `getCollection()` returns Astro's entry type; contentmap's generated types are not used. With the Vite plugin, you get contentmap's types and not Astro's.

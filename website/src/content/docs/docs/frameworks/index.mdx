@@ -1,0 +1,51 @@
+---
+title: Frameworks
+description: Which integration each framework uses, how CI proves it works, and why every integration is optional.
+sidebar:
+  order: 0
+  label: Overview
+---
+import { CardGrid, LinkCard } from '@astrojs/starlight/components'
+
+Every integration runs the same builder as `contentmap build`, writes the same files to the same place, and fails a production build on the same errors. Pick the one for your bundler, or skip them all and run the CLI.
+
+## Which package
+
+| Framework | Package | How it is proven |
+| --- | --- | --- |
+| Vite | `@contentmap/vite` | A real `vite build` in CI ([`scripts/verify-vite.mjs`](https://github.com/satvikmaker/contentmap/blob/main/scripts/verify-vite.mjs)), a real dev server for SSR invalidation, and a file-by-file comparison with the CLI's output |
+| SvelteKit, SolidStart, Qwik, React Router, TanStack Start, Analog | `@contentmap/vite` | The same plugin. Not built in CI; SvelteKit has been exercised by migrating a real site |
+| Next.js (Turbopack and webpack) | `@contentmap/next` | [`examples/next`](https://github.com/satvikmaker/contentmap/tree/main/examples/next), built with `next build` and `next build --webpack` |
+| Nuxt | `@contentmap/nuxt` | [`examples/nuxt`](https://github.com/satvikmaker/contentmap/tree/main/examples/nuxt), built with `nuxt build` |
+| Astro | `@contentmap/astro`, or `@contentmap/vite` | [`examples/astro`](https://github.com/satvikmaker/contentmap/tree/main/examples/astro), built with `astro build` |
+| webpack | `@contentmap/webpack` | [`examples/webpack`](https://github.com/satvikmaker/contentmap/tree/main/examples/webpack), built with `webpack --mode production` |
+| Rspack | `@contentmap/webpack` | Not tested |
+| Anything else | none | `contentmap build` in a script |
+
+The four example applications are built by the "real framework builds" job in CI (`pnpm verify:examples`, Linux, Node 24). Each one's config has an `afterBuild` hook that writes `public/search.json`; the build script deletes that file first and checks it was written again, so the job proves the integration ran the build, not that a file was left over from an earlier one.
+
+## The CLI is the product
+
+contentmap never depends on a bundler plugin to work. Contentlayer's integration ran inside webpack, and when Next.js moved to Turbopack, which has no webpack plugins, it stopped running. Nothing here can fail that way:
+
+- `contentmap build` produces the output. An integration is a convenience that calls the same builder at the right moment in your framework's lifecycle.
+- A test builds a fixture with the builder the CLI runs, builds it again through the Vite plugin, and compares every generated file byte for byte ([`adapters.test.ts`](https://github.com/satvikmaker/contentmap/blob/main/packages/contentmap/test/adapters.test.ts)).
+- The same file drives all five integrations against an invalid document. Each must throw in a production build, report and carry on in development, and write exactly the file the CLI's `afterBuild` writes.
+
+If an integration ever lags behind your framework, put `contentmap build` before your build command and `contentmap dev` beside your dev server. See [other setups](/contentmap/docs/frameworks/other/).
+
+## What every integration does
+
+- Builds content before your framework resolves the first module, so `import { posts } from 'contentmap/generated'` works on the first request.
+- In development, reports errors without stopping the dev server, and (except for the Astro loader, see [its caveats](/contentmap/docs/frameworks/astro/#caveats)) rebuilds when content or the config changes.
+- In a production build, throws on exactly what makes `contentmap build` exit 1, with the same report. Since 1.1.0; before that an invalid document silently disappeared from the site.
+- Runs your `afterBuild` hooks after each successful build.
+
+<CardGrid>
+  <LinkCard title="Vite" href="/contentmap/docs/frameworks/vite/" description="Vite and every framework built on it: SvelteKit, SolidStart, Qwik, React Router, TanStack Start, Analog." />
+  <LinkCard title="Next.js" href="/contentmap/docs/frameworks/next/" description="withContentmap, on Turbopack and webpack alike." />
+  <LinkCard title="Nuxt" href="/contentmap/docs/frameworks/nuxt/" description="A Nuxt module that registers the alias for the app and for Nitro." />
+  <LinkCard title="Astro" href="/contentmap/docs/frameworks/astro/" description="A content-layer loader for getCollection(), or the Vite plugin." />
+  <LinkCard title="webpack" href="/contentmap/docs/frameworks/webpack/" description="ContentmapWebpackPlugin for webpack 5." />
+  <LinkCard title="Other setups" href="/contentmap/docs/frameworks/other/" description="The CLI in scripts, Eleventy, Remix, CI, and createBuilder from code." />
+</CardGrid>

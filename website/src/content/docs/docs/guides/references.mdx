@@ -1,0 +1,170 @@
+---
+title: References
+description: Link documents across collections with resolve(), resolveMany(), reference() and documents(), with cycle detection and rebuilds that follow the links.
+sidebar:
+  order: 5
+---
+
+import { Aside } from '@astrojs/starlight/components'
+
+A post names its author; a talk names its speakers; a product lists its categories. contentmap has no special field type for this. The schema keeps the reference as a plain id, and the transform turns it into what the page needs, with the build checking that every id exists.
+
+```ts title="contentmap.config.ts"
+import { defineCollection, defineConfig } from 'contentmap'
+import { z } from 'zod'
+
+const authors = defineCollection({
+  directory: 'content/authors',
+  include: '*.yaml',
+  schema: z.object({ name: z.string(), avatar: z.string() })
+})
+
+const tags = defineCollection({
+  directory: 'content/tags',
+  include: '*.yaml',
+  schema: z.object({ label: z.string() })
+})
+
+const posts = defineCollection({
+  directory: 'content/posts',
+  include: '**/*.md',
+  schema: z.object({
+    title: z.string(),
+    author: z.string(),
+    tags: z.array(z.string()).default([])
+  }),
+  transform: async (post, ctx) => ({
+    ...post,
+    author: await ctx.resolve(authors, post.author),
+    tags: await ctx.resolveMany(tags, post.tags)
+  })
+})
+
+export default defineConfig({ collections: { authors, tags, posts } })
+```
+
+With `content/authors/jane.yaml` on disk, `author: jane` in a post's frontmatter becomes the whole author document, typed as one. An id is a document's `_meta.id`: its path inside the collection's directory, without the extension, and with a trailing `/index` removed (`guides/setup/index.md` is `guides/setup`).
+
+## Four ways to read another collection
+
+| Call                         | Returns                                            | Use it for                                      |
+| ---------------------------- | -------------------------------------------------- | ----------------------------------------------- |
+| `ctx.resolve(c, id)`         | One document, embedded                             | An author, a category, a parent page            |
+| `ctx.resolveMany(c, ids)`    | Several documents, embedded, in the order given    | Tags, speakers, related products                |
+| `ctx.reference(c, id)`       | The id itself, after checking it exists            | A link you look up later, without the copy      |
+| `ctx.documents(c)`           | Every document in the collection                   | Counts, indexes, "all categories"               |
+
+The documents `resolve()`, `resolveMany()` and `documents()` return have been through their own collection's transform, with `_meta` attached. `ctx.siblings()` covers the remaining case, the other documents in the same collection; see [below](#siblings).
+
+### Pass the definition, not the name
+
+```ts
+const author = await ctx.resolve(authors, post.author) // typed as an author
+const loose = await ctx.resolve('authors', post.author) // AnyDocument
+```
+
+Passing the definition object recovers the target's real shape, including whatever its own transform added. A name works, but a string cannot carry a type, so the result is `AnyDocument`. A name that matches no collection fails with `Unknown collection "authurs"` and a hint such as `Did you mean "authors"?`.
+
+## Missing ids fail the build
+
+A reference to a document that does not exist is an error against the file that made it:
+
+```
+✖ contentmap — 1 error, 0 warnings in 6 documents (5 ok)
+
+  Transform (1)
+  └─ ghost.md
+                  "jame" not found in collection "authors"
+                  Did you mean "jane"?
+```
+
+`resolveMany()` reports every missing id in the list at once, not just the first, so fixing a large corpus does not take one build per typo. Ids inside a list get exactly the same check as a single id.
+
+## Embed or reference
+
+`resolve()` copies the target into the referring document. That is convenient (the page has the author's name without a second lookup) and it has two costs:
+
+- **Size.** Each post's module carries its own copy of the author. A hundred posts by one author is a hundred copies.
+- **Rebuilds.** A post that embedded an author depends on that author's content, so editing the author re-runs the post's transform. See [What rebuilds when](#what-rebuilds-when).
+
+`reference()` keeps only the id, after checking it exists, and you load the target where you need it:
+
+```ts
+// in the posts transform
+author: await ctx.reference(authors, post.author)
+```
+
+```ts
+// in a page
+import { authors, posts } from 'contentmap/generated'
+
+const post = await posts.load('hello-world')
+const author = await authors.load(post.author)
+```
+
+Choose `resolve()` for small targets that every page shows, and `reference()` for large ones, or ones that many documents point at.
+
+## Order does not matter
+
+Collections are built on demand. When a transform asks for `authors`, contentmap builds `authors` first (or waits for the build already in progress) and hands back its transformed documents. Reordering `collections` in your config never changes the output, and a target is always transformed before anything reads it.
+
+## Siblings
+
+A transform cannot read its own collection's transformed output, because the collection would then depend on itself. `ctx.documents(posts)` inside the `posts` transform fails with `Collection "posts" cannot read itself through documents()`, and the hint points at `siblings()`.
+
+`ctx.siblings()` returns every **other** document in the same collection as the schema validated it, before any transform ran. That is what previous/next links and related posts need:
+
+```ts
+transform: async (post, ctx) => {
+  const others = await ctx.siblings<{ title: string; tags: string[]; _meta: { id: string } }>()
+  const related = others
+    .filter(other => other.tags.some(tag => post.tags.includes(tag)))
+    .map(other => other._meta.id)
+  return { ...post, related }
+}
+```
+
+The type parameter is yours to supply. Siblings are untransformed, so they have no `html` or other derived fields, and they include documents that a transform will go on to `skip()`. For a collection with a `loader`, they are the loader's records, validated the same way.
+
+## Cycles
+
+If `posts` resolves `authors` and `authors` resolves `posts`, neither can be built first. contentmap detects the loop as it forms and stops the build:
+
+```
+✖ Reference cycle between collections: authors -> posts -> authors
+  One of these transforms must stop reading the other. Use `reference()` to keep an id instead of embedding the document.
+```
+
+A cycle is a configuration problem, not a problem with one document, so it is reported once rather than against every file in both collections, and the command exits 1 straight away. With `--json`, nothing is written to stdout; see [Diagnostics and CI](/contentmap/docs/guides/diagnostics-and-ci/#fatal-errors).
+
+<Aside type="caution">
+`reference()` does not break a cycle, despite what the hint suggests. Checking that an id exists needs the target collection built, so two collections that call `reference()` on each other form a cycle too.
+</Aside>
+
+To break one, let only one side read the other. The usual shape is a one-way link: posts resolve their author, and "every post by this author" is answered where it is needed, with a query rather than a transform:
+
+```ts
+import { posts } from 'contentmap/generated'
+
+const byJane = posts.where(post => post.author === 'jane').all()
+```
+
+That works when the post keeps the id (via `reference()`). If you embed the author, compare `post.author._meta.id` instead. An [`afterBuild` hook](/contentmap/docs/guides/after-build/) is the other place for an inverse index, since it sees every collection once all of them are built.
+
+## What rebuilds when
+
+Every lookup is recorded against the document that made it, so a later build in the same process knows which documents to redo when something they read changes, even though their own file did not. This is what keeps `contentmap dev` and framework dev servers correct.
+
+| The transform called      | It is rebuilt when                                                 |
+| ------------------------- | ------------------------------------------------------------------ |
+| `resolve(c, id)`          | That document's output changes, or it disappears                   |
+| `resolveMany(c, ids)`     | Any of those documents' output changes, or one disappears          |
+| `reference(c, id)`        | That document disappears; edits to its content do not count       |
+| `documents(c)`            | Any document in `c` is added, removed or changed                   |
+| `siblings()`              | Any document in its own collection is added, removed or changed    |
+
+`reference()` is deliberately the narrow one. It keeps an id, not content, so tracking content there would rebuild every referrer on every edit to the target, which is the cost `reference()` exists to avoid.
+
+Editing an author therefore refreshes every post that embedded them. The same tracking applies to records from a [loader](/contentmap/docs/guides/remote-content/): a record that did not change is still rebuilt when a document it embedded did.
+
+A fresh process, such as a `contentmap build` in CI, transforms every document anyway, so none of this affects a one-off build. [Watch mode and caching](/contentmap/docs/guides/watch-and-cache/) has the full picture.

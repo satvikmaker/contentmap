@@ -1,0 +1,215 @@
+---
+title: '@contentmap/search'
+description: afterBuild hooks that build a Pagefind, Orama or MiniSearch index from your collections. Every option, what each engine ships, and how a client loads it.
+sidebar:
+  order: 7
+---
+import { Aside, Tabs, TabItem } from '@astrojs/starlight/components'
+import Install from '~/components/Install.astro'
+
+Three [`afterBuild`](/contentmap/docs/guides/after-build/) hooks, one per search engine. Each builds an index from your collections after every successful build, in `contentmap build`, in `contentmap dev` and inside every framework integration, and writes it where your site serves static files.
+
+Install the package and the one engine you use. Each engine is an optional peer, so nothing else arrives:
+
+<Tabs syncKey="search-engine">
+  <TabItem label="MiniSearch">
+    <Install pkg="@contentmap/search minisearch" />
+  </TabItem>
+  <TabItem label="Orama">
+    <Install pkg="@contentmap/search @orama/orama @orama/plugin-data-persistence" />
+  </TabItem>
+  <TabItem label="Pagefind">
+    <Install pkg="@contentmap/search pagefind" />
+  </TabItem>
+</Tabs>
+
+Orama needs both of its packages: `@orama/orama` to build the index and `@orama/plugin-data-persistence` to write it. A missing engine fails the hook with a message naming the package, for example ``minisearch() requires the `minisearch` package. Install it alongside @contentmap/search.``
+
+## Use
+
+```ts title="contentmap.config.ts"
+import { defineCollection, defineConfig } from 'contentmap'
+import { miniSearch } from '@contentmap/search'
+import { z } from 'zod'
+
+const posts = defineCollection({
+  directory: 'content/posts',
+  include: '**/*.md',
+  schema: z.object({ title: z.string(), draft: z.boolean().default(false), content: z.string() })
+})
+
+export default defineConfig({
+  collections: { posts },
+  afterBuild: miniSearch({
+    collections: [posts],
+    fields: ['title', 'content'], // searchable
+    store: ['title', '_meta.path'], // carried into each hit
+    filter: doc => doc.draft !== true,
+    out: 'public/search.json'
+  })
+})
+```
+
+`afterBuild` takes one hook or an array, so an index can sit beside your own hooks: `afterBuild: [miniSearch({ … }), writeFeed]`. A hook runs only after a build with no errors, and is skipped by `contentmap check`.
+
+## Indexed is not stored
+
+`fields` and `store` are separate options, and the difference is the point.
+
+- A field in **`fields`** is searchable. The engine tokenises it into its index.
+- A field in **`store`** is carried into each result, so a hit can render as something: a title, a URL, a date.
+
+Put `content` in `fields` and a query for a word in the body finds the document. Put `content` in `store` and every document's full text is in the payload, which is the thing contentmap exists to avoid, so MiniSearch and Orama warn:
+
+```txt
+minisearch: storing content puts the full text of every document in the index. Move it to `fields` to make it searchable without shipping it.
+```
+
+A warning rather than a refusal: a small corpus that wants its prose in the payload is a real choice. The fields it warns about are exported as `HEAVY`: `content`, `html`, `mdx`, `body` and `raw`.
+
+The warning is a build log message, and in 1.2.1 only `contentmap dev` prints log messages; `contentmap build` and the framework adapters do not. Run `contentmap dev` once after changing an index's options, or check the size of the file it writes.
+
+<Aside type="caution" title="What actually ships depends on the engine">
+The separation keeps the body out of the payload with **MiniSearch** only. MiniSearch's index holds terms, not text.
+
+**Orama** keeps every inserted document and returns it with each hit, so everything in `fields` ships as well as everything in `store`. Indexing `content` with Orama ships the corpus, and no warning fires because `content` is not in `store`. Give Orama short fields, or accept the size.
+
+**Pagefind** writes the searchable text of each document into a per-document fragment so it can build excerpts. A browser fetches a fragment only for a result it displays, so the corpus never arrives in one payload, but the text of every shown result does.
+</Aside>
+
+## Common options
+
+All three hooks take these.
+
+| Option | Required | What it is |
+| --- | --- | --- |
+| `collections` | yes | The collections to index. Pass the definitions (`[posts, docs]`); a name as a string works too. |
+| `fields` | yes | Searchable fields. Dotted paths work: `'_meta.path'`. |
+| `store` | no | Fields carried into each result. Keep it small. |
+| `out` | yes | Where to write, relative to the project root: a file for `miniSearch` and `orama`, a directory for `pagefind`. |
+| `id` | no | `(document, collection) => string`. A document's identity. Default `` `${collection}/${document._meta.id}` ``. |
+| `filter` | no | `(document, collection) => boolean`. Index only the documents it keeps, such as published ones. |
+
+`id` and `filter` receive the whole document. Each row the engine sees is projected down to `fields` and `store` first, plus `id` and `collection`, and nothing else; that projection is what stops an index quietly becoming a copy of the corpus. The hook's own `id` and `collection` always win: a frontmatter field with either name, listed in `fields` or `store`, is overridden, with a warning that names it. A dotted field is stored under its dotted name, so `'_meta.path'` arrives as a key called `_meta.path`, not as a nested object.
+
+The output is written through `ctx.writeFile`, so it is skipped when the bytes have not changed, written atomically, refused if the path is outside the project, and never mistaken by the watcher for an edit that should start another build.
+
+## `miniSearch`
+
+[MiniSearch](https://lucaong.github.io/minisearch/) builds a compact inverted index that the client loads whole. Good for up to a few hundred documents.
+
+Extra option:
+
+| Option | What it is |
+| --- | --- |
+| `searchOptions` | MiniSearch's own `searchOptions`: the defaults for every `search()` on the client, such as `prefix`, `fuzzy`, `boost` and `combineWith`. |
+| `options` | Any other MiniSearch constructor option, such as `autoSuggestOptions`, `tokenize` or `processTerm`. `fields`, `storeFields` and `idField` are set by the hook and override anything here. |
+
+Before 1.3.0, `searchOptions` was spread into the constructor, so `{ prefix: true }` there did nothing, and the workaround was to nest it as `searchOptions: { searchOptions: … }`. That nesting, and constructor-only keys such as `tokenize` or `processTerm` in `searchOptions`, still work as they did, with a warning to move them to `options`.
+
+The file holds `{ options, index }`, not the bare index, because `MiniSearch.loadJSON` must be given the same options the index was built with, and drift between the two fails quietly. Shipping them together is the only arrangement where a client cannot get it wrong. `collection` is always among the stored fields.
+
+Because the options travel as JSON, only JSON values survive the trip. A `tokenize`, `processTerm` or `boostDocument` function builds the index but is dropped from the file, and the hook warns when it sees one. Pass the same function to `MiniSearch.loadJSON` on the client, or searches there tokenise differently from the index.
+
+```ts title="Client"
+import MiniSearch from 'minisearch'
+
+const { options, index } = await fetch('/search.json').then(r => r.json())
+const search = MiniSearch.loadJSON(JSON.stringify(index), options)
+
+search.search('estuary')
+// [{ id: 'posts/estuary', score: 0.35, terms: ['estuary'], collection: 'posts', title: 'Estuary', '_meta.path': 'estuary', … }]
+```
+
+Stored fields are on each hit directly, under the names you gave them.
+
+## `orama`
+
+[Orama](https://docs.orama.com) adds typed fields and facets. Like MiniSearch it ships one file that the client loads whole.
+
+Extra option:
+
+| Option | What it is |
+| --- | --- |
+| `schema` | Orama types for your fields, such as `{ tags: 'enum[]' }`. A field not named here is typed from its values: `string`, `number`, `boolean`, or a list of one of those. |
+
+Orama has no date type, so a `Date` is stored as its ISO string, and a `null` is left out of the document. Before 1.3.0 every field was declared `'string'`, and a date, number, boolean or tag list failed the build with `Cannot insert document due schema validation failure`.
+
+Orama keeps every document it indexes and returns one with every hit, so left alone it would ship everything in `fields`, body included, and a sort copy of every string besides. The hook gives it a documents store that keeps only `id`, `collection` and the `store` fields, and marks the rest unsortable. A field only in `fields` is searchable and goes no further. Before 1.3.0 the whole body was written into the index twice.
+
+```ts title="Client"
+import { search } from '@orama/orama'
+import { restore } from '@orama/plugin-data-persistence'
+
+const db = await restore('json', await fetch('/search.json').then(r => r.text()))
+const { hits } = await search(db, { term: 'estuary' })
+// hits[0].document: id, collection, and the `store` fields
+```
+
+## `pagefind`
+
+[Pagefind](https://pagefind.app) writes a chunked index and the browser fetches only the chunks a query touches, so it scales to thousands of documents where loading any index whole is the cost.
+
+Extra options:
+
+| Option | Default | What it is |
+| --- | --- | --- |
+| `url` | `` `/${_meta.path}` `` | `(document, collection) => string`. The URL a hit points at. |
+| `language` | `'en'` | ISO 639-1. Pagefind picks its stemmer from it. |
+| `filters` | none | Fields to expose as Pagefind filters (facets). Each value becomes an array of strings. A filter field does not have to be in `fields` or `store`. |
+
+```ts
+pagefind({
+  collections: [docs],
+  fields: ['title', 'content'],
+  store: ['title', 'tags'],
+  filters: ['tags'],
+  url: doc => `/docs/${doc._meta.path}`,
+  out: 'public/pagefind'
+})
+```
+
+The `fields` are joined, in the order you list them, into the one text Pagefind indexes. `store` becomes Pagefind's metadata, which is strictly flat strings, so every value is coerced first: a `Date` to its ISO form, numbers and booleans to strings, arrays joined with commas. Unguarded, a `Date` makes Pagefind throw `invalid type: integer 3, expected a string`, a message that names neither the document nor the field.
+
+<Aside type="caution" title="Index more than one collection? Pass url">
+`_meta.path` is unique within a collection, not across collections: `posts/hello.md` and `docs/hello.md` are both `/hello`. Pagefind keeps one page per URL, so the hook indexes the first and leaves out the rest, with a warning that names each one. Give each collection its own prefix in `url`.
+</Aside>
+
+`url` and `filters` receive the whole document. Before 1.3.0 they received the row projected to `fields` and `store`, so `doc._meta.path` threw and a filter field outside both wrote no filter; and without `url` a hit linked to `/<collection>/<id>`.
+
+The bundle is taken with Pagefind's `getFiles()` and written through `ctx.writeFile`, not with Pagefind's own `writeFiles()`, which would skip the byte-compare, the atomic write and the watcher exemption, so a dev build would see a directory of new files and rebuild on its own output. The Pagefind process is always closed afterwards, so watch mode does not leak one per rebuild.
+
+```ts title="Client"
+// A file your site serves, not a package: keep the bundler from resolving it.
+const url = '/pagefind/pagefind.js'
+const pagefind = await import(/* @vite-ignore */ /* webpackIgnore: true */ url)
+
+const search = await pagefind.search('estuary', { filters: { tags: 'birds' } })
+const results = await Promise.all(search.results.slice(0, 10).map(r => r.data()))
+// results[0]: { url, excerpt, meta: { title, tags, … }, … }
+```
+
+Importing from a variable, with `/* @vite-ignore */` for Vite and `/* webpackIgnore: true */` for webpack, leaves the import to the browser. If your site is served under a base path, prefix the URL with it. The bundle also contains Pagefind's prebuilt UI (`pagefind-ui.js` and `pagefind-ui.css`) if you would rather not write one.
+
+## Choosing an engine
+
+| | Ships | Body text in the payload | Good for |
+| --- | --- | --- | --- |
+| `miniSearch` | one JSON file, loaded whole | no, if `content` is only in `fields` | up to a few hundred documents |
+| `orama` | one JSON file, loaded whole | yes, for every field you index or store | the same size, with typed fields and facets |
+| `pagefind` | a chunked bundle, fetched per query | per displayed result, in its fragment | thousands of documents |
+
+The [search guide](/contentmap/docs/guides/search/) builds one end to end, with a small search box and the trade-offs in more depth.
+
+## When a hook fails
+
+An index hook that throws fails the build like any other error, and is reported against `afterBuild`:
+
+```txt
+  CM_AFTER_BUILD (1)
+  └─ (unknown)
+                  afterBuild #1 failed: Cannot insert document due schema validation failure on "date" property.
+                  Every document was written; only what this hook produces is missing or out of date.
+```
+
+Several hooks run in order, and one failing does not stop the others.

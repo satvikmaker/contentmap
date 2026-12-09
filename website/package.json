@@ -1,0 +1,27 @@
+{
+  "name": "@contentmap-site/website",
+  "private": true,
+  "type": "module",
+  "description": "contentmap.dev — documentation, releases and roadmap. Built with Astro Starlight, its data loaded by contentmap itself.",
+  "scripts": {
+    "dev": "astro dev",
+    "build": "astro build",
+    "preview": "astro preview",
+    "brand": "node scripts/brand.mjs"
+  },
+  "dependencies": {
+    "@astrojs/rss": "^4.0.20",
+    "@astrojs/starlight": "^0.43.2",
+    "@contentmap/astro": "workspace:*",
+    "@contentmap/markdown": "workspace:*",
+    "@contentmap/shiki": "workspace:*",
+    "@contentmap/vite": "workspace:*",
+    "@fontsource-variable/inter": "^5.3.1",
+    "@fontsource-variable/jetbrains-mono": "^5.3.1",
+    "astro": "^7.4.14",
+    "contentmap": "workspace:*",
+    "satteri": "^0.11.7",
+    "sharp": "^0.35.6",
+    "zod": "^4.4.3"
+  }
+}

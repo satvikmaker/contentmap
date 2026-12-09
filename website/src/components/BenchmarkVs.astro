@@ -1,0 +1,125 @@
+---
+/**
+ * contentmap beside one other tool, from the latest benchmark run. Comparison
+ * pages use this instead of quoting numbers, so a new run updates every page.
+ * A tool the run did not include renders a short note instead.
+ */
+import { bundleOf, latest as run, toolIn } from '~/lib/benchmarks'
+import { longDate, megabytes, url } from '~/lib/format'
+
+interface Props {
+  /** The tool's id in content/benchmarks/*.json, e.g. "velite". */
+  tool: string
+  /** Shown when the run has no figures for this tool. */
+  reason?: string
+}
+
+const { tool, reason } = Astro.props
+const ours = toolIn(run, 'contentmap')
+const found = toolIn(run, tool)
+const theirs = found?.installBytes !== undefined ? found : undefined
+const kb = (n: number) => `${Math.round(n).toLocaleString('en-GB')} KB`
+const ms = (n: number) => `${Math.round(n).toLocaleString('en-GB')} ms`
+const bundleFor = (id: string) => bundleOf(run, id)
+const ourBundle = bundleFor('contentmap')
+const theirBundle = bundleFor(tool)
+---
+
+{
+  ours?.installBytes !== undefined && theirs?.installBytes !== undefined ? (
+    <figure class="cm-vs not-content">
+      <table>
+        <thead>
+          <tr>
+            <th />
+            <th>contentmap {ours.version}</th>
+            <th>
+              {theirs.label} {theirs.version}
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Installed size, with validator</td>
+            <td class="ours">{megabytes(ours.installBytes)}</td>
+            <td>
+              {megabytes(theirs.installBytes)}{' '}
+              <span class="muted">({(theirs.installBytes / ours.installBytes).toFixed(1)}× larger)</span>
+            </td>
+          </tr>
+          <tr>
+            <td>Packages installed</td>
+            <td class="ours">{ours.packages}</td>
+            <td>{theirs.packages}</td>
+          </tr>
+          {ourBundle && run.bundle && (
+            <tr>
+              <td>Shipped to list 10 of {run.bundle.documents.toLocaleString('en-GB')} documents</td>
+              <td class="ours">{kb(ourBundle.kb)}</td>
+              <td>{theirBundle ? kb(theirBundle.kb) : <span class="muted">not measured</span>}</td>
+            </tr>
+          )}
+          {run.timingsReliable && ours.cold && theirs.cold && (
+            <tr>
+              <td>Cold build, {run.corpus.toLocaleString('en-GB')} documents (median)</td>
+              <td class="ours">{ms(ours.cold.median)}</td>
+              <td>{ms(theirs.cold.median)}</td>
+            </tr>
+          )}
+          {ours.violation && theirs.violation && (
+            <tr>
+              <td>A document that fails its schema</td>
+              <td class="ours">{ours.violation.exitCode === 0 ? 'the build passes' : 'the build fails'}</td>
+              <td>{theirs.violation.exitCode === 0 ? 'the build passes' : 'the build fails'}</td>
+            </tr>
+          )}
+        </tbody>
+      </table>
+      <figcaption>
+        Measured on {longDate(new Date(run.date))}
+        {run.environment?.host && <> on {run.environment.host}</>}
+        {theirBundle && theirBundle.date !== run.date && <> (its bundle figure on {longDate(new Date(theirBundle.date))})</>}
+        . <a href={url('docs/compare/benchmarks/')}>Method, environment and every past run</a>.
+      </figcaption>
+    </figure>
+  ) : (
+    <p class="cm-vs-note">
+      {reason ?? 'This tool is not in the head-to-head benchmark.'}{' '}
+      <a href={url('docs/compare/benchmarks/')}>See what is measured</a>.
+    </p>
+  )
+}
+
+<style>
+  .cm-vs {
+    margin: 1.25rem 0;
+  }
+  .cm-vs table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: var(--sl-text-sm);
+  }
+  .cm-vs th,
+  .cm-vs td {
+    text-align: left;
+    padding: 0.55rem 0.75rem;
+    border-bottom: 1px solid var(--cm-border);
+    font-variant-numeric: tabular-nums;
+  }
+  .cm-vs th {
+    color: var(--sl-color-white);
+  }
+  .cm-vs .ours {
+    color: var(--sl-color-text-accent);
+    font-weight: 600;
+  }
+  .muted {
+    color: var(--sl-color-gray-3);
+  }
+  .cm-vs figcaption,
+  .cm-vs-note {
+    margin-top: 0.6rem;
+    font-size: var(--sl-text-xs);
+    color: var(--sl-color-gray-3);
+  }
+</style>

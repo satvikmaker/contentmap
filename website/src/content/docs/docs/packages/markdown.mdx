@@ -1,0 +1,98 @@
+---
+title: '@contentmap/markdown'
+description: The default Markdown renderer, built on marked. GitHub Flavored Markdown, heading ids, marked extensions, and what it does not do.
+sidebar:
+  order: 2
+---
+import { Aside } from '@astrojs/starlight/components'
+import Install from '~/components/Install.astro'
+
+The light renderer. It turns a document body into HTML when a transform calls `ctx.markdown()`, using [marked](https://github.com/markedjs/marked): one package with no transitive dependencies, which is the argument for it. A renderer is the component most likely to be load-bearing for correctness, and this one has nothing underneath it to audit.
+
+<Install pkg="@contentmap/markdown" />
+
+## Use
+
+Set it as the config's `renderer`, then call `ctx.markdown()` from a transform:
+
+```ts title="contentmap.config.ts"
+import { defineCollection, defineConfig } from 'contentmap'
+import { markdown } from '@contentmap/markdown'
+import { z } from 'zod'
+
+const posts = defineCollection({
+  directory: 'content/posts',
+  include: '**/*.md',
+  schema: z.object({ title: z.string(), content: z.string() }),
+  transform: async (doc, ctx) => ({
+    ...doc,
+    html: await ctx.markdown(),
+    toc: await ctx.toc(),
+    excerpt: await ctx.excerpt()
+  })
+})
+
+export default defineConfig({
+  renderer: markdown(),
+  collections: { posts }
+})
+```
+
+`ctx.markdown()` renders the document's body, with frontmatter already stripped, and rewrites relative asset URLs in the result. Its output is memoised per document, so `ctx.plain()`, `ctx.excerpt()` and `ctx.readingTime()` reuse the same render instead of starting another, and so does `ctx.toc()`; see below.
+
+The field is called `html` on purpose: `html` is one of the default heavy fields, so it stays out of the collection's index and is loaded only with `load()`. A rendered field under any other name lands in the index and ships with every list query. See [heavy fields](/contentmap/docs/guides/rendering/#keep-rendered-output-out-of-the-index).
+
+The package exports `markdown` as both a named and a default export.
+
+## Options
+
+`markdown(options)` accepts exactly four options. Anything else is a type error.
+
+| Option | Default | What it does |
+| --- | --- | --- |
+| `gfm` | `true` | GitHub Flavored Markdown: tables, strikethrough, task lists, autolinks. |
+| `breaks` | `false` | Turn a single newline into `<br>`. Off by default, matching CommonMark. |
+| `headingIds` | `true` | Give every heading an `id`, so anchors and `ctx.toc()` agree. |
+| `extensions` | none | [marked extensions](https://marked.js.org/using_pro), applied in order. This is how [`@contentmap/shiki`](/contentmap/docs/packages/shiki/) plugs in. |
+
+```ts
+markdown({
+  gfm: true,
+  breaks: false,
+  headingIds: true,
+  extensions: [await shiki({ theme: 'github-dark' })]
+})
+```
+
+## Headings and the table of contents
+
+With `headingIds` on, each heading gets an id built from its visible text: lowercased, accents removed, punctuation dropped, spaces turned into hyphens. Inline markup is stripped first, so `## The **new** API` becomes `id="the-new-api"`. A repeated heading gets a numeric suffix (`first-section`, then `first-section-1`), skipping any id another heading already has, as github-slugger does: `## Intro`, `## Intro`, `## Intro 1` give `intro`, `intro-1` and `intro-1-1`. A heading with no usable text becomes `section`. A heading written as HTML, `<h2>Credits</h2>`, gets an id too unless it has one.
+
+`ctx.toc()` reads its headings from the rendered HTML, so every entry and every id is one the page contains: setext headings (`Title` over `===`), headings inside blockquotes and headings written as HTML included. Before 1.3.0 it read the source in a separate pass, which missed setext and blockquoted headings, dropped inline code from ids (`` ## Install `contentmap` `` gave `install` in the TOC and `install-contentmap` on the page), and could give two headings the same id.
+
+If you turn `headingIds` off, the HTML has no ids and headings written as HTML are left as they are. `ctx.toc()` still returns an id for each heading, derived from its text, which the page does not contain, so links from the TOC will not resolve. Leave it on unless something else assigns ids.
+
+## Raw HTML is passed through
+
+marked does not sanitise. HTML written in a Markdown file, including `<script>` and inline event handlers such as `onclick`, reaches the output unchanged. That is what you want for a site whose authors are you and your team, and a hazard for anything else.
+
+<Aside type="caution">
+If the content comes from people you do not control (contributors, a CMS, user submissions), either render it with [`@contentmap/unified`](/contentmap/docs/packages/unified/), which drops raw HTML by default, or sanitise the output before it reaches a page. See [rendering on the page safely](/contentmap/docs/guides/rendering/#rendering-on-the-page-safely).
+</Aside>
+
+## Per-call options
+
+`ctx.markdown()` takes `{ assets, renderer }`:
+
+- `assets: false` skips the URL rewrite and asset copy for that call.
+- `renderer` takes the same four options as `markdown()` and renders this call with them over the configured ones, so `ctx.markdown({ renderer: { breaks: true } })` turns on line breaks for one document. A list given per call, such as `extensions`, replaces the configured list. `ctx.toc()`, `ctx.plain()` and the other helpers keep using the configured render. Before 1.3.0 `@contentmap/markdown` ignored it.
+
+Passing any options bypasses the memo, so that call renders again. Neither option lets you render some other string: `ctx.markdown()` always renders the document's own body.
+
+## When to choose something else
+
+- **You need remark or rehype plugins** (math, custom directives, `rehype-autolink-headings`, `rehype-pretty-code`). marked cannot run them. Use [`@contentmap/unified`](/contentmap/docs/packages/unified/).
+- **Your files are `.mdx` with JSX in them.** Use [`@contentmap/mdx`](/contentmap/docs/packages/mdx/). marked compiles none of it: components come out as raw tags, and `import`, `export` and `{expressions}` as literal text.
+- **You need untrusted HTML stripped.** Use unified, or sanitise.
+
+For everything else this is the right default. The [rendering guide](/contentmap/docs/guides/rendering/) compares the three in more detail.

@@ -1,0 +1,521 @@
+---
+// The roadmap, from content/roadmap.yaml, and what has already shipped, from
+// GitHub Releases. Both are contentmap collections.
+import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro'
+import { Icon } from '@astrojs/starlight/components'
+import { releases, roadmap } from 'contentmap/generated'
+import { longDate, shortDate, url } from '~/lib/format'
+
+const lanes = [
+  { status: 'now', title: 'Now', note: 'Being built for the next minor release.' },
+  { status: 'next', title: 'Next', note: 'Committed, and starts once Now ships.' },
+  { status: 'later', title: 'Later', note: 'Committed, not yet scheduled.' },
+  { status: 'exploring', title: 'Exploring', note: 'A real use case exists. Not a promise.' }
+] as const
+
+const items = roadmap.all()
+const areas = [...new Set(items.map(i => i.area))]
+const shipped = releases
+  .select('version', 'name', 'summary', 'date', 'kind')
+  .where(r => !r.draft && !r.prerelease && r.kind !== 'patch')
+  .sortBy('order', 'desc')
+  .all()
+const repo = 'https://github.com/satvikmaker/contentmap'
+---
+
+<StarlightPage
+  frontmatter={{
+    title: 'Roadmap',
+    description: 'What contentmap is building now, what comes next, and what has already shipped.',
+    template: 'splash',
+    hero: { title: 'Roadmap' }
+  }}
+  hasSidebar={false}
+>
+  <div class="not-content page">
+    <header class="page-head">
+      <div class="glow" aria-hidden="true"></div>
+      <p class="kicker">Roadmap</p>
+      <h1>Where contentmap is going.</h1>
+      <p class="lead">
+        The work in progress, what is committed after it, and the ideas still being weighed. Every item here exists
+        because a real project needed it. If yours needs something that isn't listed, open an issue: that is how items get
+        here.
+      </p>
+      <div class="head-actions">
+        <a class="chip" href={`${repo}/issues/new`}><Icon name="comment" /> Suggest a feature</a>
+        <a class="chip" href={`${repo}/blob/main/website/content/roadmap.yaml`}><Icon name="github" /> The roadmap's source</a>
+        <a class="chip" href={url('releases/')}><Icon name="rss" /> Releases</a>
+      </div>
+    </header>
+
+    <div class="filters" role="group" aria-label="Filter by area">
+      <button type="button" class="filter" aria-pressed="true" data-area="">All <span>{items.length}</span></button>
+      {
+        areas.map(area => (
+          <button type="button" class="filter" aria-pressed="false" data-area={area}>
+            {area} <span>{items.filter(i => i.area === area).length}</span>
+          </button>
+        ))
+      }
+    </div>
+
+    <div class="board">
+      {
+        lanes.map(lane => {
+          const cards = items.filter(i => i.status === lane.status)
+          return (
+            <section class:list={['lane', lane.status]} aria-labelledby={`lane-${lane.status}`}>
+              <header>
+                <h2 id={`lane-${lane.status}`}>
+                  <span class="pip" aria-hidden="true" />
+                  {lane.title}
+                  <span class="count">{cards.length}</span>
+                </h2>
+                <p>{lane.note}</p>
+              </header>
+              <ol>
+                {cards.map(item => (
+                  <li id={item.key} data-area={item.area}>
+                    <details>
+                      <summary>
+                        <span class="area">{item.area}</span>
+                        <h3>{item.title}</h3>
+                        <p>{item.summary}</p>
+                        {item.detail && (
+                          <span class="more">
+                            <span class="when-closed">Details</span>
+                            <span class="when-open">Less</span>
+                            <Icon name="down-caret" />
+                          </span>
+                        )}
+                      </summary>
+                      {item.detail && <p class="detail">{item.detail}</p>}
+                    </details>
+                  </li>
+                ))}
+              </ol>
+            </section>
+          )
+        })
+      }
+    </div>
+
+    <section class="shipped" aria-labelledby="shipped">
+      <header class="section-head">
+        <p class="kicker">Shipped</p>
+        <h2 id="shipped">Already in your hands.</h2>
+        <p>
+          Every feature release so far, newest first. Patch releases are in the <a href={url('releases/')}>full release
+          history</a>.
+        </p>
+      </header>
+      <ol class="history">
+        {
+          shipped.map(r => (
+            <li>
+              <a href={url(`releases/#v${r.version}`)}>
+                <time datetime={r.date.toISOString()} title={longDate(r.date)}>
+                  {shortDate(r.date)}
+                </time>
+                <span class="v">{r.version}</span>
+                <span class="body">
+                  <strong>{r.name}</strong>
+                  <span>{r.summary}</span>
+                </span>
+              </a>
+            </li>
+          ))
+        }
+      </ol>
+    </section>
+  </div>
+</StarlightPage>
+
+<script>
+  const buttons = [...document.querySelectorAll<HTMLButtonElement>('.filter')]
+  const cards = [...document.querySelectorAll<HTMLElement>('.lane li[data-area]')]
+  for (const button of buttons) {
+    button.addEventListener('click', () => {
+      const area = button.dataset.area ?? ''
+      for (const b of buttons) b.setAttribute('aria-pressed', String(b === button))
+      for (const card of cards) card.hidden = area !== '' && card.dataset.area !== area
+      for (const lane of document.querySelectorAll<HTMLElement>('.lane')) {
+        const visible = lane.querySelectorAll('li:not([hidden])').length
+        lane.querySelector('.count')!.textContent = String(visible)
+        lane.classList.toggle('empty', visible === 0)
+      }
+    })
+  }
+  // A link to an item opens it.
+  const target = location.hash && document.getElementById(location.hash.slice(1))
+  target?.querySelector('details')?.setAttribute('open', '')
+</script>
+
+<style>
+  :global(main:has(.page)) {
+    overflow-x: clip;
+  }
+  :global(.content-panel:has(.page) > .sl-container) {
+    max-width: none;
+  }
+  .page {
+    max-width: 76rem;
+    margin-inline: auto;
+    color: var(--sl-color-gray-2);
+  }
+  h1,
+  h2,
+  h3 {
+    color: var(--sl-color-white);
+    margin: 0;
+  }
+  .page-head {
+    position: relative;
+    padding-block: clamp(2rem, 5vw, 4rem) 2rem;
+  }
+  .glow {
+    position: absolute;
+    inset: -20% -10% auto;
+    height: 26rem;
+    background:
+      radial-gradient(35% 50% at 25% 30%, var(--cm-glow-a), transparent 70%),
+      radial-gradient(35% 50% at 75% 10%, var(--cm-glow-b), transparent 70%);
+    pointer-events: none;
+    z-index: -1;
+  }
+  .kicker {
+    margin: 0 0 0.75rem;
+    font-size: var(--sl-text-sm);
+    font-weight: 650;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--sl-color-accent);
+  }
+  .page-head h1 {
+    font-size: clamp(2.2rem, 5vw, 3.6rem);
+    line-height: 1.05;
+    letter-spacing: -0.04em;
+    font-weight: 740;
+  }
+  .lead {
+    margin: 1.2rem 0 0;
+    max-width: 44rem;
+    font-size: 1.1rem;
+    line-height: 1.6;
+  }
+  .head-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.6rem;
+    margin-top: 1.6rem;
+  }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    padding: 0.45rem 0.9rem;
+    border-radius: 999px;
+    border: 1px solid var(--cm-border-strong);
+    background: var(--cm-surface);
+    color: var(--sl-color-white);
+    text-decoration: none;
+    font-size: var(--sl-text-sm);
+    font-weight: 550;
+    transition: border-color 0.15s ease;
+  }
+  .chip:hover {
+    border-color: var(--sl-color-accent);
+  }
+
+  /* Area filter */
+  .filters {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-bottom: 1.5rem;
+  }
+  .filter {
+    font: inherit;
+    font-size: var(--sl-text-sm);
+    font-weight: 550;
+    padding: 0.35rem 0.8rem;
+    border-radius: 999px;
+    border: 1px solid var(--cm-border-strong);
+    background: transparent;
+    color: var(--sl-color-gray-2);
+    cursor: pointer;
+    transition: all 0.15s ease;
+  }
+  .filter span {
+    margin-inline-start: 0.25rem;
+    color: var(--sl-color-gray-3);
+    font-variant-numeric: tabular-nums;
+  }
+  .filter:hover {
+    color: var(--sl-color-white);
+    border-color: var(--sl-color-gray-4);
+  }
+  .filter[aria-pressed='true'] {
+    background: color-mix(in srgb, var(--sl-color-accent) 15%, transparent);
+    border-color: color-mix(in srgb, var(--sl-color-accent) 55%, transparent);
+    color: var(--sl-color-white);
+  }
+
+  /* Board */
+  .board {
+    display: grid;
+    gap: 1rem;
+    align-items: start;
+  }
+  @media (min-width: 48rem) {
+    .board {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+  @media (min-width: 72rem) {
+    .board {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+  }
+  .lane {
+    border-radius: var(--cm-radius);
+    border: 1px solid var(--cm-border);
+    background: color-mix(in srgb, var(--cm-surface) 55%, transparent);
+    padding: 1rem;
+  }
+  .lane > header {
+    padding: 0.2rem 0.3rem 0.9rem;
+  }
+  .lane h2 {
+    display: flex;
+    align-items: center;
+    gap: 0.55rem;
+    font-size: 1.05rem;
+    letter-spacing: -0.01em;
+  }
+  .lane > header p {
+    margin: 0.3rem 0 0;
+    font-size: var(--sl-text-xs);
+    color: var(--sl-color-gray-3);
+  }
+  .pip {
+    width: 0.65rem;
+    height: 0.65rem;
+    border-radius: 50%;
+    background: var(--sl-color-gray-4);
+  }
+  .now .pip {
+    background: var(--cm-gradient-solid);
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--cm-teal) 22%, transparent);
+    animation: pulse 2.4s ease-in-out infinite;
+  }
+  .next .pip {
+    background: var(--cm-indigo);
+  }
+  .later .pip {
+    background: var(--sl-color-gray-3);
+  }
+  .exploring .pip {
+    background: transparent;
+    border: 2px dashed var(--sl-color-gray-3);
+  }
+  @keyframes pulse {
+    50% {
+      box-shadow: 0 0 0 7px color-mix(in srgb, var(--cm-teal) 8%, transparent);
+    }
+  }
+  .count {
+    margin-inline-start: auto;
+    font-size: var(--sl-text-xs);
+    font-weight: 600;
+    color: var(--sl-color-gray-3);
+    font-variant-numeric: tabular-nums;
+  }
+  .lane ol {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    display: grid;
+    gap: 0.6rem;
+  }
+  .lane li {
+    scroll-margin-top: calc(var(--sl-nav-height) + 1rem);
+  }
+  .lane li[hidden] {
+    display: none;
+  }
+  details {
+    border-radius: var(--cm-radius-sm);
+    border: 1px solid var(--cm-border-strong);
+    background: var(--cm-surface);
+    transition: border-color 0.2s ease, transform 0.2s ease;
+  }
+  .now details {
+    border-color: color-mix(in srgb, var(--cm-teal) 35%, transparent);
+  }
+  details:hover {
+    border-color: var(--sl-color-gray-4);
+  }
+  .lane li:target details {
+    border-color: var(--sl-color-accent);
+  }
+  summary {
+    display: block;
+    padding: 0.9rem 1rem;
+    cursor: pointer;
+    list-style: none;
+  }
+  summary::-webkit-details-marker {
+    display: none;
+  }
+  .area {
+    font-size: 0.68rem;
+    font-weight: 650;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--sl-color-accent);
+  }
+  .exploring .area,
+  .later .area {
+    color: var(--sl-color-gray-3);
+  }
+  h3 {
+    margin-top: 0.3rem;
+    font-size: 0.98rem;
+    line-height: 1.3;
+    letter-spacing: -0.01em;
+  }
+  summary p {
+    margin: 0.4rem 0 0;
+    font-size: var(--sl-text-sm);
+    line-height: 1.55;
+  }
+  .more {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    margin-top: 0.55rem;
+    font-size: var(--sl-text-xs);
+    font-weight: 600;
+    color: var(--sl-color-gray-3);
+  }
+  .more :global(svg) {
+    transition: transform 0.2s ease;
+  }
+  details[open] .more :global(svg) {
+    transform: rotate(180deg);
+  }
+  details .when-open,
+  details[open] .when-closed {
+    display: none;
+  }
+  details[open] .when-open {
+    display: inline;
+  }
+  .detail {
+    margin: 0;
+    padding: 0 1rem 1rem;
+    font-size: var(--sl-text-sm);
+    line-height: 1.6;
+    color: var(--sl-color-gray-2);
+  }
+  .lane.empty ol::after {
+    content: 'Nothing in this area.';
+    display: block;
+    padding: 0.5rem 0.3rem;
+    font-size: var(--sl-text-sm);
+    color: var(--sl-color-gray-3);
+  }
+
+  /* Shipped */
+  .shipped {
+    padding-top: clamp(3.5rem, 8vw, 5.5rem);
+  }
+  .section-head {
+    max-width: 44rem;
+    margin-bottom: 1.75rem;
+  }
+  .section-head h2 {
+    font-size: clamp(1.7rem, 3.4vw, 2.4rem);
+    letter-spacing: -0.035em;
+    line-height: 1.12;
+  }
+  .section-head p:not(.kicker) {
+    margin: 0.8rem 0 0;
+    line-height: 1.6;
+  }
+  .section-head a {
+    color: var(--sl-color-accent);
+  }
+  .history {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    border-inline-start: 2px solid var(--cm-border-strong);
+  }
+  .history li {
+    position: relative;
+  }
+  .history li::before {
+    content: '';
+    position: absolute;
+    left: -0.4rem;
+    top: 1.35rem;
+    width: 0.7rem;
+    height: 0.7rem;
+    border-radius: 50%;
+    background: var(--sl-color-black);
+    border: 2px solid var(--cm-teal);
+  }
+  .history li:first-child::before {
+    background: var(--cm-gradient-solid);
+    border-color: transparent;
+  }
+  .history a {
+    display: grid;
+    grid-template-columns: 6.5rem 4rem minmax(0, 1fr);
+    gap: 1rem;
+    align-items: baseline;
+    padding: 1rem 1rem 1rem 1.5rem;
+    margin-inline-start: 0.5rem;
+    border-radius: var(--cm-radius-sm);
+    text-decoration: none;
+    color: inherit;
+    transition: background 0.15s ease;
+  }
+  .history a:hover {
+    background: var(--cm-surface);
+  }
+  @media (max-width: 40rem) {
+    .history a {
+      grid-template-columns: auto 1fr;
+    }
+    .history .body {
+      grid-column: 1 / -1;
+    }
+  }
+  .history time {
+    font-size: var(--sl-text-sm);
+    color: var(--sl-color-gray-3);
+    white-space: nowrap;
+  }
+  .v {
+    font-family: var(--sl-font-mono);
+    font-size: var(--sl-text-sm);
+    font-weight: 600;
+    color: var(--sl-color-accent);
+  }
+  .body {
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+  }
+  .body strong {
+    color: var(--sl-color-white);
+  }
+  .body span {
+    font-size: var(--sl-text-sm);
+    line-height: 1.55;
+  }
+</style>

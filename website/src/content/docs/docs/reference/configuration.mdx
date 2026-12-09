@@ -1,0 +1,278 @@
+---
+title: Configuration
+description: Every field of the contentmap config, its collections and output, with types and defaults, plus the builder API and the config errors it raises.
+sidebar:
+  order: 2
+---
+
+```ts title="contentmap.config.ts"
+import { defineCollection, defineConfig } from 'contentmap'
+import { markdown } from '@contentmap/markdown'
+import { z } from 'zod'
+
+const authors = defineCollection({
+  directory: 'content/authors',
+  include: '*.yaml',
+  schema: z.object({ name: z.string(), avatar: z.string() })
+})
+
+const posts = defineCollection({
+  directory: 'content/posts',
+  include: '**/*.md',
+  exclude: '**/_drafts/**',
+  schema: z.object({
+    title: z.string(),
+    date: z.coerce.date(),
+    author: z.string(),
+    content: z.string()
+  }),
+  transform: async (post, ctx) => ({
+    ...post,
+    slug: ctx.meta.slug,
+    author: await ctx.resolve(authors, post.author),
+    html: await ctx.markdown(),
+    readingTime: await ctx.readingTime()
+  }),
+  sort: (a, b) => Number(b['date']) - Number(a['date'])
+})
+
+export default defineConfig({
+  collections: { authors, posts },
+  renderer: markdown(),
+  output: { assetsBase: '/media/', assets: 'public/media' }
+})
+```
+
+## The config file
+
+contentmap looks for `contentmap.config.ts`, `contentmap.config.mts`, `contentmap.config.js` and `contentmap.config.mjs`, in that order, in the directory it runs from (or the integration's `root`). It never looks in a parent directory. Pass `--config <path>`, or `config` to an integration, for anything else.
+
+The config is TypeScript or JavaScript, with a default export. It is loaded at build time, so it can import helpers and plugins from your project. The local files it imports are watched in `dev` along with the config itself, and their contents are part of the cache key, so editing a helper invalidates the cache.
+
+## defineConfig
+
+```ts
+function defineConfig<const T extends UserConfig>(config: T): T
+```
+
+Returns its argument unchanged; it exists for type inference. A key that is not part of `UserConfig` is a type error at the line that wrote it, so a misspelt `renderers:` fails in your editor rather than being ignored.
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `collections` | `Record<string, CollectionDefinition>` | required | The collections to build. Each key is the collection's default name and the name it is exported as. |
+| `root` | `string` | the config's directory | The directory every relative path in the config resolves against: collection directories, `output.*`, assets. Resolved against the config's directory. Assets outside it are refused. |
+| `output` | [`OutputOptions`](#output-options) | see below | Where and how output is written. |
+| `parsers` | `Parser[]` | `[]` | Extra parsers, checked before the built-in ones. See [custom parsers](/contentmap/docs/guides/custom-parsers/). |
+| `renderer` | `Renderer` | none | Markdown renderer, such as `markdown()` from [`@contentmap/markdown`](/contentmap/docs/packages/markdown/) or `unifiedRenderer()` from [`@contentmap/unified`](/contentmap/docs/packages/unified/). Without one, `ctx.markdown()` and `ctx.toc()` fail the document. |
+| `images` | `ImageProcessor` | none | Image measurement, such as `image()` from [`@contentmap/image`](/contentmap/docs/packages/image/). Without one, `ctx.image()` fails the document with `MissingImageProcessorError`; `ctx.asset()` copies a file and gives its URL without one. |
+| `mdx` | `MdxCompiler` | none | MDX compiler, `mdx()` from [`@contentmap/mdx`](/contentmap/docs/packages/mdx/). Without one, `ctx.mdx()` fails the document. |
+| `assetExtensions` | `string[]` | see below | File extensions treated as copyable assets, with or without the dot, case-insensitive. Replaces the default list rather than extending it. |
+| `concurrency` | `number` | the number of available CPUs | Maximum parallel transforms. |
+| `readConcurrency` | `number` | `64` | Maximum parallel file reads. Reads are IO-bound, so this is separate from `concurrency`. |
+| `onValidationError` | `'fail' \| 'warn' \| 'skip' \| 'ignore'` | `'fail'` | What a document that fails its schema does to the build. See [policies](#validation-policies). |
+| `onUnknownField` | `'fail' \| 'warn' \| 'skip' \| 'ignore'` | `'warn'` | How a frontmatter or data key the schema does not declare is reported: `'fail'` as an error, `'warn'` and `'skip'` as a warning, `'ignore'` not at all. The key is discarded and the document kept in every case. |
+| `onSecretPattern` | `'warn' \| 'ignore' \| 'fail'` | `'warn'` | What a remote record holding a string shaped like a token does to the build. A value the build knows is secret always fails it. See [credentials](/contentmap/docs/guides/remote-content/#credentials). |
+| `afterBuild` | `AfterBuildHook \| AfterBuildHook[]` | none | Functions run after every successful build, in order. See [afterBuild](/contentmap/docs/guides/after-build/). |
+
+The default `assetExtensions` are `.png .jpg .jpeg .gif .webp .avif .svg .ico .bmp .tif .tiff .mp4 .webm .ogv .mp3 .wav .m4a .oga .mov .pdf .zip .csv .txt .woff .woff2 .ttf .otf`. The list is what stops a link such as `[next](./other.md)` from being treated as an asset.
+
+### Validation policies
+
+| Policy | A document that fails validation | Diagnostic | Build |
+| --- | --- | --- | --- |
+| `'fail'` | is dropped | error | fails |
+| `'warn'` | is kept, unvalidated | warning | passes |
+| `'skip'` | is dropped | warning | passes |
+| `'ignore'` | is dropped | none | passes |
+
+`'warn'` is the only policy that keeps an invalid document, and it keeps the raw data, so its type no longer matches what the schema promises. It is a migration aid, not a resting state.
+
+## defineCollection
+
+```ts
+function defineCollection<TSchema extends StandardSchemaV1, TOut = InferSchema<TSchema>>(
+  collection: CollectionDefinition<TSchema, TOut>
+): CollectionDefinition<TSchema, TOut>
+```
+
+Infers the document type from the schema and the transform. If the transform returns something that cannot be written to disk (a function or a symbol anywhere inside), the return type becomes an error type whose message says so, and the collection no longer fits in `collections`.
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `schema` | Standard Schema | required | Any [Standard Schema](https://standardschema.dev) validator: zod, valibot, arktype, effect. |
+| `directory` | `string` | required for files | Where the files are, relative to `root`. |
+| `include` | `string \| string[]` | required for files | Glob patterns, relative to `directory`. |
+| `exclude` | `string \| string[]` | none | Glob patterns to leave out, relative to `directory`. |
+| `loader` | `Loader` | none | A source other than local files, such as `http()`. Replaces `directory` and `include`; setting both is an error. See [remote content](/contentmap/docs/guides/remote-content/). |
+| `parser` | `string \| Parser` | by extension | Force a parser for every file: `'frontmatter'`, `'frontmatter-only'`, `'yaml'`, `'json'`, `'jsonc'`, `'toml'`, `'raw'`, the name of one in `parsers`, or a parser object. |
+| `name` | `string` | the key in `collections` | The export name. Must be a valid JavaScript identifier and not reserved. |
+| `typeName` | `string` | the name, singularised and capitalised | The generated type names: `Post` and `PostIndex` for `posts`. |
+| `transform` | `(doc, ctx) => object` | none | Derive fields after validation. Its return value is the document type. See [transform context](/contentmap/docs/reference/transform-context/). |
+| `single` | `boolean` | `false` | The collection is one document. It is exported as that document, not a query, and the build fails unless exactly one document matches. |
+| `heavy` | `string[]` | `['content', 'html', 'mdx', 'body', 'raw']` | Fields kept out of the index, available only through `load()`. Replaces the default. |
+| `index` | `string[]` | every field not in `heavy` | Fields carried in the index. When set, the index holds only these and `_meta`, and its type narrows to match. |
+| `sort` | `(a, b) => number` | by id | Order of the documents in the output, applied after the default sort by id. Receives each transformed document with `_meta`, typed loosely as `AnyDocument`, so fields are `unknown` and read with brackets. |
+| `format` | `'modules' \| 'bundle'` | `output.format` | Override the output format for this collection. `'both'` is deprecated. |
+
+### Built-in parsers
+
+| Parser | Extensions | Body |
+| --- | --- | --- |
+| `frontmatter` | `.md`, `.mdx`, `.markdown` | yes, injected as `content` |
+| `yaml` | `.yaml`, `.yml` | no |
+| `json` | `.json` (parsed as JSON5) | no |
+| `jsonc` | `.jsonc` | no |
+| `toml` | `.toml` | no |
+| `frontmatter-only` | by name only | no, discarded |
+| `raw` | by name only | the whole file, as `content` |
+
+A file with no matching parser is an error that names the file. A structured file whose root is an array produces one document per element.
+
+### The body
+
+For a parser with a body, the text after the frontmatter is passed to the schema as `content`, unless the frontmatter already has a `content` field. Declare `content: z.string()` to keep it in the document; leave it out and the body is dropped without a warning, though `ctx.body` still has it in the transform.
+
+### Ids and _meta
+
+Every document has an id, its path relative to `directory` without the extension, with a trailing `/index` removed: `2026/hello.md` is `2026/hello`, `guide/index.md` is `guide`. A file holding several records gives `tags[0]`, `tags[1]`, and so on. A loader supplies its own ids.
+
+Each generated document carries `_meta`:
+
+| Field | Example | |
+| --- | --- | --- |
+| `id` | `2026/hello` | Identity; what `load()` and `ctx.resolve()` take |
+| `path` | `2026/hello` | URL-shaped path, the same as the id for files |
+| `slug` | `hello` | The last segment of the path |
+| `filePath` | `2026/hello.md` | Relative to `directory` |
+| `fileName` | `hello.md` | Full documents only |
+| `directory` | `2026` | Relative to `directory`; `.` at the top. Full documents only |
+| `extension` | `.md` | Full documents only |
+
+Index rows carry `id`, `path`, `slug` and `filePath`. The absolute source path is never written, so two checkouts produce the same output; a transform reads it from `ctx.sourcePath`.
+
+### Collection names
+
+Names become export names, so a name must match `/^[A-Za-z_$][A-Za-z0-9_$]*$/` and must not be one of `default`, `import`, `export`, `const`, `let`, `var`, `function`, `class`, `return`, `new`, `typeof`, `void`, `null`, `true`, `false`, `await` or `collection`. Two collections may not share a name or a type name.
+
+The default type name comes from a suffix rule: `posts` gives `Post`, `authors` gives `Author`. In 1.2.1 that rule gets some plurals wrong, so set `typeName` yourself when the default reads badly.
+
+## Output options
+
+`output` in the config:
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `dir` | `string` | `'.contentmap'` | Where generated modules and types go. Point `contentmap/generated` in `tsconfig.json` at it. |
+| `cacheDir` | `string` | `<dir>/.cache` | The incremental cache. Must not be `dir` itself. Move it outside `dir` to keep it when something else deletes the output. |
+| `assets` | `string` | `'public/_content'` | Where `ctx.asset()`, `ctx.image()` and rewritten markdown links copy files to. |
+| `assetsBase` | `string` | `'/_content/'` | The public URL prefix of `assets`. |
+| `assetsName` | `string` | `'[name]-[hash:8].[ext]'` | File name template for copied assets. `[hash:N]` takes the first N characters of the content hash. |
+| `format` | `'modules' \| 'bundle'` | `'modules'` | How each collection is written. `'both'` is deprecated. |
+| `types` | `'trampoline' \| false` | `'trampoline'` | Emit `index.d.ts`, which imports your config's types rather than restating them. `false` emits none. `'explicit'` is reserved and raises a config error. |
+| `clean` | `boolean` | `false` | Remove the output, keeping the cache, at the start of every build. |
+
+| `format` | Index | Per-document modules | `load(id)` |
+| --- | --- | --- | --- |
+| `'modules'` | non-heavy fields | one per document | imports the module |
+| `'bundle'` | whole documents | none | returns the row from the index |
+
+`'bundle'` is for small collections that are always shown whole, where one module is cheaper than many.
+
+`'both'` is deprecated and will be removed in 2.0. It always wrote exactly what `'modules'` writes; from 1.3.0 it builds as `'modules'` and prints a `DeprecationWarning` (`CM_FORMAT_BOTH`). Use `'modules'`, or leave the option out.
+
+## Path resolution
+
+| Value | Resolved against |
+| --- | --- |
+| `--config`, an integration's `config` | the current directory, or the integration's `root` |
+| `root` in the config | the config file's directory |
+| `directory`, `output.dir`, `output.cacheDir`, `output.assets` | `root` |
+| `--outdir`, `--cache-dir`, `outDir`, `cacheDir` | `root`, not the current directory |
+| `ctx.asset()`, `ctx.image()`, links in markdown | the document's own file |
+| `ctx.addWatchFile()` | the document's own directory; the project root for loader documents |
+| `ctx.emitFile()` | `<output.dir>/files` |
+| `afterBuild`'s `ctx.writeFile()` | `root` |
+
+## Builder options
+
+Options passed to the CLI as flags, to every framework integration, and to `createBuilder`. They override the config.
+
+| Option | Type | Default | Description |
+| --- | --- | --- | --- |
+| `config` | `string` | discovered | Config file path, relative to `root`. |
+| `root` | `string` | the current directory | Where to look for the config. Not the same as the config's own `root`. |
+| `outDir` | `string` | `output.dir` | Output directory. |
+| `cacheDir` | `string` | `output.cacheDir` | Cache directory. |
+| `concurrency` | `number` | `concurrency` | Maximum parallel transforms. |
+| `format` | `EmitFormat` | `output.format` | Output format. |
+| `clean` | `boolean` | `output.clean` | Remove the output at the start of every build. |
+| `onValidationError` | `Severity` | `onValidationError` | Validation policy. |
+| `frozen` | `boolean` | `false` | Never fetch remote content. A remote collection with no cached data fails the build. |
+| `dryRun` | `boolean` | `false` | Build everything and write nothing. What `contentmap check` sets. |
+
+Precedence is option, then config, then default, so `onValidationError` resolves as `options.onValidationError ?? config.onValidationError ?? 'fail'`.
+
+## The builder
+
+```ts
+import { createBuilder } from 'contentmap'
+
+const builder = createBuilder({ root: process.cwd() })
+const off = builder.on(event => {
+  if (event.type === 'diagnostic') console.log(event.diagnostic.message)
+})
+const result = await builder.build()
+```
+
+`createBuilder(options?: BuilderOptions): Builder` does no IO: nothing is read until a method is called, so a listener attached straight after it sees everything.
+
+| Member | Returns | Description |
+| --- | --- | --- |
+| `build(options?)` | `Promise<BuildResult>` | Build once. Throws only when the config cannot be loaded or is invalid, or on a reference cycle; problems with content come back as diagnostics in the result. |
+| `watch(options?)` | `Promise<WatchHandle>` | Watch and rebuild. Resolves once the watcher is ready. Calling it again returns the same handle. |
+| `refreshContent(options?)` | `Promise<BuildResult>` | Rebuild, refetching remote collections regardless of their revalidate window. `loaders` limits it to some collections; `context` reaches each loader as `refreshContext`. For CMS webhooks. |
+| `on(listener)` | `() => void` | Subscribe to events. A late subscriber first receives every event emitted so far, in order. Returns an unsubscribe function. |
+| `documentsOf(name)` | `AnyDocument[]` | The documents the last build produced for a collection, in output order. |
+| `collectionNames()` | `string[]` | Collections the last build produced, sorted. |
+| `resolve()` | `Promise<ResolvedConfig>` | Load and validate the config without building. |
+| `config` | `ResolvedConfig \| undefined` | The config the last build used. |
+| `phases` | `Record<string, number>` | Cumulative milliseconds per phase of the current or last build. |
+| `close()` | `Promise<void>` | Stop watching and abort in-flight remote fetches. |
+
+`watch()` takes `{ watcher?, debounce?, signal? }`: a chokidar watcher the host already runs (Vite and Nuxt pass theirs), the trailing-edge debounce in milliseconds (default 50), and an abort signal. At most one build runs at a time; changes during a build queue one more. The handle has `close()`, `sync(config, extra?)` and `paths`.
+
+Events:
+
+| `type` | Payload |
+| --- | --- |
+| `'build:start'` | |
+| `'build:end'` | `result: BuildResult` |
+| `'diagnostic'` | `diagnostic: Diagnostic` |
+| `'config:loaded'` | `path: string` |
+| `'watch:change'` | `path: string` |
+| `'log'` | `level: 'info' \| 'warn' \| 'debug'`, `message: string` |
+
+`BuildResult` has `collections`, `documents`, `scanned`, `errors`, `warnings`, `durationMs`, `cacheHits`, `diagnostics` and `phases`, with the meanings given for [`--json`](/contentmap/docs/reference/cli/#json). `formatDiagnostics(result)` renders the diagnostics as the CLI prints them, and `new BuildFailedError(result)` is the error the integrations throw in a production build, carrying `result`.
+
+## Config errors
+
+These stop the build before anything is read. Each comes with a hint, and the CLI prints the config file's location.
+
+| Message | Cause |
+| --- | --- |
+| `No contentmap config found in <dir>` | No config file in the directory, and no `--config` |
+| `Config has no default export` | The config exports nothing as default |
+| `Config does not define any collections` | `collections` is missing or not an object |
+| `No collections defined` | `collections` is empty |
+| `Collection "x" is not a collection definition` | A value in `collections` is not an object |
+| `Collection name "x" is not a valid JavaScript identifier` | See [collection names](#collection-names) |
+| `Collection name "x" is reserved` | See [collection names](#collection-names) |
+| `Two collections are both named "x"` | A `name` repeats another collection's |
+| `Collection "x" sets both loader and directory/include` | A collection has two sources |
+| `Collection "x" is missing directory` (or `include`) | A file collection without one |
+| `Collection "x" has no Standard Schema in schema` | `schema` is missing or not a Standard Schema |
+| `Collections "a" and "b" both produce the type name "T"` | Set `typeName` on one |
+| `Collection "x" lists "f" in both index and heavy` | A heavy field is never in the index |
+| `output.cacheDir must not be the output directory itself` | `clean` could not keep the cache |
+| `output.types: 'explicit' is not implemented yet` | Use `'trampoline'` or `false` |
+| `afterBuild must be a function, or an array of functions` | Something else was passed |

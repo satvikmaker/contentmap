@@ -1,0 +1,29 @@
+---
+// Install command for every package manager, in synced tabs: pick pnpm once
+// and every install block on the site follows.
+import { Tabs, TabItem, Code } from '@astrojs/starlight/components'
+
+interface Props {
+  /** Space-separated packages, e.g. "contentmap zod". */
+  pkg: string
+  /** Install as a dev dependency. */
+  dev?: boolean
+}
+const { pkg, dev = false } = Astro.props
+const managers = [
+  { label: 'npm', cmd: `npm i ${dev ? '-D ' : ''}${pkg}` },
+  { label: 'pnpm', cmd: `pnpm add ${dev ? '-D ' : ''}${pkg}` },
+  { label: 'yarn', cmd: `yarn add ${dev ? '-D ' : ''}${pkg}` },
+  { label: 'bun', cmd: `bun add ${dev ? '-d ' : ''}${pkg}` }
+]
+---
+
+<Tabs syncKey="package-manager">
+  {
+    managers.map(m => (
+      <TabItem label={m.label}>
+        <Code code={m.cmd} lang="sh" />
+      </TabItem>
+    ))
+  }
+</Tabs>

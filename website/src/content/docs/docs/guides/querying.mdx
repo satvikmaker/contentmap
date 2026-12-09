@@ -1,0 +1,304 @@
+---
+title: Querying
+description: Filter, sort, page, group and load documents with the generated query API, and know which calls import a module and what each one costs your bundle.
+sidebar:
+  order: 3
+---
+import { Aside } from '@astrojs/starlight/components'
+
+Every collection is exported from `contentmap/generated` as a query over its index:
+
+```ts
+import { posts } from 'contentmap/generated'
+
+const latest = posts
+  .where({ draft: false })
+  .select('title', 'slug', 'date')
+  .sortBy('date', 'desc')
+  .limit(5)
+  .all()
+// Pick<Post, 'title' | 'slug' | 'date'>[]
+```
+
+The examples on this page use this collection:
+
+```ts title="contentmap.config.ts"
+import { defineCollection, defineConfig } from 'contentmap'
+import { z } from 'zod'
+
+const posts = defineCollection({
+  directory: 'content/posts',
+  include: '**/*.md',
+  schema: z.object({
+    title: z.string(),
+    date: z.coerce.date(),
+    draft: z.boolean().default(false),
+    category: z.string(),
+    tags: z.array(z.string()).default([]),
+    featured: z.boolean().optional(),
+    content: z.string()
+  }),
+  transform: (doc, ctx) => ({ ...doc, slug: ctx.meta.slug })
+})
+
+export default defineConfig({ collections: { posts } })
+```
+
+`content` is a heavy field, so it is in each document's module but not in the index. Everything else is in both.
+
+## How a query works
+
+A query is a chain. `select`, `where`, `sortBy`, `limit` and `skip` each return a new query and leave the one you called them on unchanged, so a query can be kept and branched:
+
+```ts
+const published = posts.where({ draft: false })
+
+const total = published.count()
+const page = published.sortBy('date', 'desc').limit(10).all()
+```
+
+The chain ends with a terminal method that returns data: `all()`, `first()`, `count()`, `ids()` or `groupBy()`. All of these read only the index, which is already in memory once the module is imported. They are synchronous.
+
+`load()` and `loadAll()` are the exceptions. They return promises, because they import document modules, and they are the only methods that do.
+
+| Method | Returns | Reads |
+| --- | --- | --- |
+| `select(...fields)` | a query | |
+| `where(match)` | a query | |
+| `sortBy(field, direction?)` | a query | |
+| `limit(n)`, `skip(n)` | a query | |
+| `all()` | `Pick<Post, K>[]` | the index |
+| `first()` | `Pick<Post, K> \| undefined` | the index |
+| `count()` | `number` | the index |
+| `ids()` | `string[]` | the index |
+| `groupBy(field)` | `Map<value, Pick<Post, K>[]>` | the index |
+| `load(id)` | `Promise<Post>` | **one document module** |
+| `loadAll()` | `Promise<Post[]>` | **one module per document in the query** |
+
+`K` is the set of fields the query returns: every index field, until you `select`.
+
+## `select`: choose the fields you get back
+
+```ts
+const cards = posts.select('title', 'slug').all()
+// Pick<Post, 'title' | 'slug'>[]
+```
+
+`select` narrows the type of what the terminal methods return, and the objects they return carry only those fields. Calling it again narrows further; it never widens, so `select('title', 'slug').select('slug')` gives you `slug` alone.
+
+Two things it does not do:
+
+- **It does not limit what the rest of the chain can see.** `where`, `sortBy` and `groupBy` work on the whole index row, whatever you selected. "Title and slug, newest first" is the ordinary way to ask, and it type-checks:
+
+  ```ts
+  posts.select('title', 'slug').sortBy('date', 'desc').all()
+  ```
+
+- **It does not reach heavy fields.** `select('title', 'content')` compiles, but `content` is not in the index, so it is missing from both the result and its type. Use `load()` for a heavy field.
+
+Every returned object also carries `_meta`, with `id`, `path`, `slug` and `filePath`, because `load()` and `ids()` need the identity. Without a `select`, `_meta` is in the type; after one, it is there at runtime but not in the type unless you select it.
+
+## `where`: filter
+
+Pass an object to match fields by value:
+
+```ts
+const news = posts.where({ draft: false, category: 'news' }).all()
+```
+
+Every key must match, compared with `===`. That suits strings, numbers, booleans and `null`. A `Date` or an array is never `===` to a new value you construct, so `where({ date: new Date('2026-02-01') })` matches nothing.
+
+For anything else, pass a function. It receives the whole index row, typed, whatever you selected:
+
+```ts
+const tagged = posts.where(p => p.tags.includes('typescript')).all()
+
+const thisYear = posts.where(p => p.date.getFullYear() === 2026).all()
+
+const live = posts.select('title').where(p => !p.draft && p.date <= new Date()).all()
+```
+
+The function runs once per row, when `where` is called; a query you keep and reuse is not filtered again. It cannot see heavy fields, because they are not in the index.
+
+## `sortBy`: order
+
+```ts
+const newest = posts.sortBy('date', 'desc').all()
+const az = posts.sortBy('title').all() // 'asc' is the default
+```
+
+`sortBy` takes any field in the index and compares values with `<`, which orders numbers and `Date`s by value and booleans with `false` first. Documents where the field is `undefined` or `null` always come last, in either direction, so `sortBy('featured', 'desc')` puts every featured post first and the rest after.
+
+Without a `sortBy`, documents are in the collection's order: by id, or by the collection's [`sort`](/contentmap/docs/guides/collections/#sort) if it has one, which costs nothing at runtime.
+
+Two details matter for what readers see:
+
+- **Strings compare by UTF-16 code unit, not by locale.** Uppercase sorts before lowercase, and accented letters after `z`. For alphabetical order in a human language, sort a copy of the result yourself: `[...posts.all()].sort((a, b) => a.title.localeCompare(b.title))`.
+- **Equal `Date`s have no defined order.** Two posts with the same date are two different `Date` objects, so `sortBy` cannot tell they are equal, and which comes first is up to the JavaScript engine. If ties must be stable, sort the result of `all()` with your own comparator that falls back to another field.
+
+## `limit` and `skip`: page
+
+```ts
+const perPage = 10
+
+export function page(n: number) {
+  const published = posts.where({ draft: false }).sortBy('date', 'desc')
+  return {
+    items: published.skip((n - 1) * perPage).limit(perPage).all(),
+    pages: Math.ceil(published.count() / perPage)
+  }
+}
+```
+
+Every step applies in the order you chain it, so order changes the answer. `where(...).limit(5)` gives the first five matches; `limit(5).where(...)` gives the matches among the first five documents. Sort before you limit.
+
+## Terminal methods
+
+### `all()` and `first()`
+
+`all()` returns every row in the query. `first()` returns the first row, or `undefined` when the query matches nothing:
+
+```ts
+const featured = posts.where({ featured: true }).sortBy('date', 'desc').first()
+
+if (featured) {
+  console.log(featured.title)
+}
+```
+
+<Aside type="caution">
+Results share objects with the index, which is shared by every query in the process. Treat them as read-only. Without a `select` or a filter, `posts.all()` returns the index array itself, so `posts.all().pop()` removes a document from every later query until the process restarts. Copy before you change anything: `[...posts.all()]`, `{ ...post }`.
+</Aside>
+
+### `count()`
+
+```ts
+const drafts = posts.where({ draft: true }).count()
+```
+
+`count()` counts rows without building any result objects.
+
+### `ids()`
+
+```ts
+const ids = posts.ids() // ['alpha', 'beta', 'guides/intro', ...]
+```
+
+`ids()` returns each row's `_meta.id`, in query order. An id is the document's path relative to the collection's `directory`, without its extension, so a document in a subfolder has a `/` in its id. It is the key `load()` takes. For a route parameter, a field of your own such as `slug` is usually what you want:
+
+```ts
+export function staticPaths() {
+  return posts.where({ draft: false }).select('slug').all()
+}
+```
+
+### `groupBy(field)`
+
+```ts
+const byCategory = posts.select('title', 'slug').groupBy('category')
+// Map<string, Pick<Post, 'title' | 'slug'>[]>
+
+for (const [category, items] of byCategory) {
+  console.log(category, items.length)
+}
+```
+
+`groupBy` groups on the whole row and collects the projected one, so you can group by a field you did not select. It returns a `Map` whose keys are the field's values, in the order each value first appears.
+
+Keys are compared the way `Map` compares them, by identity for objects. Grouping by a string, number or boolean works as you expect. Grouping by a `Date` or an array gives one group per document, because no two are the same object. To group by tag, build the map yourself:
+
+```ts
+const byTag = new Map<string, string[]>()
+for (const post of posts.select('title', 'tags').all()) {
+  for (const tag of post.tags) byTag.set(tag, [...(byTag.get(tag) ?? []), post.title])
+}
+```
+
+## Loading whole documents
+
+### `load(id)`
+
+```ts
+import { posts } from 'contentmap/generated'
+import type { Post } from 'contentmap/generated'
+
+export async function getPost(id: string): Promise<Post | undefined> {
+  if (!posts.ids().includes(id)) return undefined
+  return posts.load(id)
+}
+```
+
+`load()` imports one document's module and returns the full document: every field, heavy ones included, and the full `_meta` with `fileName`, `directory` and `extension`. Its type is `Post` whatever the query selected.
+
+It looks the id up in the whole collection and ignores the query it is called on: `posts.where({ draft: false }).load('a-draft')` still loads the draft. For an id that does not exist it rejects with `contentmap: no document with id "…"`, so check the id first, as above, when it comes from a URL.
+
+### `loadAll()`
+
+```ts
+const guides = await posts.where({ category: 'guides' }).sortBy('date').loadAll()
+// Post[], in date order
+```
+
+`loadAll()` loads every document in the query, in the query's order, and returns full documents. Unlike `load()` it respects `where`, `sortBy`, `limit` and `skip`; like `load()` it ignores `select`. All imports start at once.
+
+It is the right call for a feed or an export that needs every body. It is the wrong call for a list page: there, a `select` and `all()` give you the same rows without importing anything. Called in the browser, `loadAll()` fetches one chunk per document.
+
+## What your bundle pays for
+
+The cost of a query is decided by what you import, not by which methods you call.
+
+- **Importing a collection** brings its index: one row per document, every non-heavy field, plus a small loader function per document. `select`, `where` and `limit` run on that data after it has arrived; they do not shrink it. A 5,000-document index of titles, dates and flags measured 1,340.3 KB in the page's chunk on 2026-12-09, against 7,482.7 KB for the whole corpus. [Why contentmap](/contentmap/docs/start/why/#the-bundle-stays-small) has the full measurement.
+- **Each document module** is reached only through a dynamic `import()`, so bundlers split every document into a chunk of its own. A page that calls `load(id)` fetches that one chunk, and only when the call runs.
+- **The runtime** that executes the queries measured 795 bytes minified and gzipped for 1.3.0 on 2026-12-09.
+
+What you can do about the index:
+
+- **Keep it lean.** Every field you add to a document is in the index unless it is heavy. Move large fields out with [`heavy`](/contentmap/docs/guides/collections/#heavy), or list only the fields lists need with [`index`](/contentmap/docs/guides/collections/#index).
+- **Query on the server.** In code that runs only on the server or at build time, the index never reaches the browser, however large it is.
+
+### Server and client
+
+Run queries where the framework renders on the server or at build time: React Server Components and route handlers in Next.js, `+page.server.ts` in SvelteKit, server routes in Nuxt, component frontmatter in Astro, or a build script. Pass the plain result to client code as props or data:
+
+```tsx title="app/blog/page.tsx"
+import { posts } from 'contentmap/generated'
+import { PostList } from './post-list' // a client component
+
+export default function Blog() {
+  const items = posts.where({ draft: false }).select('title', 'slug', 'date').sortBy('date', 'desc').all()
+  return <PostList items={items} />
+}
+```
+
+Only `items` crosses to the browser. Import `posts` into the client component instead, and the whole index goes with it.
+
+Importing a collection into client code is fine when the index is small, or when the page genuinely needs to filter in the browser, such as a tag picker over a few hundred posts. The same API works there unchanged, and `load()` fetches documents on demand.
+
+### The `bundle` format
+
+A collection with [`format: 'bundle'`](/contentmap/docs/guides/collections/#format) has no document modules. Its index holds every document whole, heavy fields included, and `load()` and `loadAll()` resolve from it without importing anything. The query API is the same, and its rows are typed as whole documents, since that is what the index holds (from 1.3.0; before, they were typed as `modules` rows). What changes is that importing the collection imports everything in it, so keep `bundle` for small collections.
+
+## Single collections
+
+A collection with `single: true` is exported as its document, not as a query:
+
+```ts
+import { site } from 'contentmap/generated'
+
+site.title
+```
+
+## Typing your own helpers
+
+The generated `Post` and `PostIndex` types describe a document and an index row. `Query` itself is exported from `contentmap`, if you write a function that takes a query:
+
+```ts
+import type { Query } from 'contentmap'
+import type { Post, PostIndex } from 'contentmap/generated'
+
+export function newest(q: Query<Post, keyof PostIndex>, n = 5) {
+  return q.sortBy('date', 'desc').limit(n).all()
+}
+```
+
+Every method and signature is in the [query API reference](/contentmap/docs/reference/query-api/).

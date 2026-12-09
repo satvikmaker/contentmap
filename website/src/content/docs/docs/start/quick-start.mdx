@@ -1,0 +1,175 @@
+---
+title: Quick start
+description: Install contentmap, scaffold a config with contentmap init, build your first collection and import it as a typed query.
+sidebar:
+  order: 1
+---
+import { Steps, CardGrid, LinkCard } from '@astrojs/starlight/components'
+import Install from '~/components/Install.astro'
+
+From an empty project to a typed query in five steps. This page uses zod; any [Standard Schema validator](/contentmap/docs/guides/schemas/) works the same way. contentmap needs Node 22.11 or later on the 22 line, or Node 24 and later.
+
+<Steps>
+
+1. **Install contentmap and a validator.**
+
+   <Install pkg="contentmap zod" />
+
+2. **Scaffold a config.**
+
+   ```sh
+   npx contentmap init
+   ```
+
+   `init` reads `package.json` to work out what you build with, then writes or edits four files. A file that already exists is left alone unless you pass `--force`.
+
+   | File | What `init` does |
+   | --- | --- |
+   | `contentmap.config.ts` | Writes a config with one `posts` collection. |
+   | `content/posts/hello-world.md` | Writes a sample document. In an Astro project it goes in `src/content/posts/`. |
+   | `tsconfig.json` | Adds `"contentmap/generated": ["./.contentmap"]` to `compilerOptions.paths`. The edit is textual, so your comments and formatting survive. |
+   | `.gitignore` | Adds `.contentmap`, creating the file if there is none. Generated output is not something to commit. |
+
+   In a Vite project with a `tsconfig.json`, it prints:
+
+   ```
+   ✔ contentmap (Vite)
+     + contentmap.config.ts
+     + content/posts/hello-world.md
+     ~ tsconfig.json
+     ~ .gitignore
+
+     Add contentmap() from @contentmap/vite to plugins in vite.config.
+
+     Install: npm i contentmap zod @contentmap/vite
+     Then:    npx contentmap build
+   ```
+
+   The `Install` line lists whichever of `contentmap`, `zod` and your framework's integration are not yet in `package.json`. Detection checks `dependencies` and `devDependencies` in this order, and the first match wins: `next`, `nuxt`, `astro`, `@sveltejs/kit`, `vite`. With none of them, `init` tells you to run `contentmap build` yourself. If there is no `tsconfig.json`, or it has no `compilerOptions`, `init` prints the path alias for you to add by hand.
+
+3. **Read the collection.**
+
+   This is what `init` wrote:
+
+   ```ts title="contentmap.config.ts"
+   import { defineCollection, defineConfig } from 'contentmap'
+   import { z } from 'zod'
+
+   const posts = defineCollection({
+     name: 'posts',
+     directory: 'content/posts',
+     include: '**/*.md',
+     schema: z.object({
+       title: z.string(),
+       date: z.coerce.date(),
+       draft: z.boolean().default(false)
+     }),
+     transform: (doc, ctx) => ({
+       ...doc,
+       slug: ctx.meta.slug
+     })
+   })
+
+   export default defineConfig({
+     collections: { posts }
+   })
+   ```
+
+   - `directory` is resolved against the config file's folder, and `include` is a glob inside it.
+   - `schema` is checked against each document's frontmatter. `z.coerce.date()` accepts `2026-01-01` whether the YAML parser read it as a date or as a string, and the generated module keeps it a real `Date`.
+   - `transform` receives the validated document and a context; what it returns is the document. Here it adds `slug`, the last segment of the document's id: for `hello-world.md`, `hello-world`.
+   - `name` is optional. It defaults to the key in `collections`, and becomes the export name in `contentmap/generated`.
+
+   Add a second document next to the sample:
+
+   ```md title="content/posts/second-post.md"
+   ---
+   title: A second post
+   date: 2026-02-01
+   ---
+
+   The body is everything after the frontmatter.
+   ```
+
+4. **Build.**
+
+   ```sh
+   npx contentmap build
+   ```
+
+   ```
+   ✔ built 2 documents in 1 collection (55ms)
+   ```
+
+   The output lands in `.contentmap/`: one module per document, an index per collection, and a `.d.ts` that infers every type from your config. [How it works](/contentmap/docs/start/how-it-works/) shows the layout.
+
+   Now break something. Delete the `title` line from `second-post.md` and build again:
+
+   ```
+   ✖ contentmap — 1 error, 0 warnings in 2 documents (1 ok)
+
+     Validation (1)
+     └─ second-post.md
+        title        Invalid input: expected string, received undefined
+
+   ✖ Build failed — 1 error. Run with --on-validation-error=warn to build anyway.
+   ```
+
+   The build exits 1 and the invalid document is not emitted. The message comes from your validator; the file, the field and the exit code come from contentmap. Put the title back before you go on.
+
+5. **Import it.**
+
+   ```ts title="src/posts.ts"
+   import { posts } from 'contentmap/generated'
+   import type { Post } from 'contentmap/generated'
+
+   // Reads the index only. Typed as Pick<Post, 'title' | 'slug'>[].
+   export const cards = posts.select('title', 'slug').sortBy('date', 'desc').all()
+
+   // Imports one document's module, with every field.
+   export function getPost(id: string): Promise<Post> {
+     return posts.load(id)
+   }
+   ```
+
+   `contentmap/generated` resolves through the tsconfig path `init` added, or through the alias your framework integration registers. Node does not read tsconfig paths, so a script you run directly with `node` imports `./.contentmap/index.js` instead. [Querying](/contentmap/docs/guides/querying/) covers every method.
+
+</Steps>
+
+## While you work, and in CI
+
+```sh
+npx contentmap dev     # build, then rebuild on every change
+npx contentmap check   # validate everything, write nothing
+```
+
+`contentmap dev` coalesces a burst of edits (`--debounce`, 50 ms by default), never runs two builds at once, and keeps serving the last good output when a config saved mid-edit fails to load. `contentmap check` is for CI: it exits 1 on any error, and `--json` gives you machine-readable diagnostics.
+
+Because `.contentmap/` is ignored by git, a fresh CI checkout has no generated types. Run `contentmap build`, or your framework's build with its integration, before anything that type-checks, or `contentmap/generated` will not resolve. Every command and flag is in the [CLI reference](/contentmap/docs/reference/cli/).
+
+## Next: your framework
+
+The CLI is enough on its own. An integration saves you the separate build step, rebuilds in dev, and fails your production build on the same errors.
+
+| You use | Install | Then |
+| --- | --- | --- |
+| Next.js, on Turbopack or webpack | `@contentmap/next` | Wrap your Next config with `withContentmap`. |
+| Vite, SvelteKit, SolidStart, Qwik, React Router, TanStack Start, Analog | `@contentmap/vite` | Add `contentmap()` to `plugins`. In SvelteKit, also alias `contentmap/generated` in `kit.alias`. |
+| Nuxt | `@contentmap/nuxt` | Add `'@contentmap/nuxt'` to `modules`. |
+| Astro | `@contentmap/astro` | Use `contentmapLoader()` as a collection loader in `src/content.config.ts`. |
+| webpack, Rspack | `@contentmap/webpack` | Add `new ContentmapWebpackPlugin()` to `plugins`. |
+| Anything else | nothing | Run `contentmap build` before your own build. |
+
+<CardGrid>
+  <LinkCard title="Next.js" href="/contentmap/docs/frameworks/next/" />
+  <LinkCard title="Vite and its frameworks" href="/contentmap/docs/frameworks/vite/" />
+  <LinkCard title="Nuxt" href="/contentmap/docs/frameworks/nuxt/" />
+  <LinkCard title="Astro" href="/contentmap/docs/frameworks/astro/" />
+  <LinkCard title="webpack and Rspack" href="/contentmap/docs/frameworks/webpack/" />
+  <LinkCard title="Anything else" href="/contentmap/docs/frameworks/other/" />
+</CardGrid>
+
+## Then
+
+- Render Markdown to HTML: set a `renderer` such as [`@contentmap/markdown`](/contentmap/docs/packages/markdown/), then call `ctx.markdown()` in your transform. See [Rendering](/contentmap/docs/guides/rendering/).
+- Learn every collection option in [Collections](/contentmap/docs/guides/collections/), and what happens when validation fails in [Schemas](/contentmap/docs/guides/schemas/).

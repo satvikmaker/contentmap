@@ -4,6 +4,7 @@
   "description": "Search index hooks for contentmap — Pagefind, Orama and MiniSearch, without shipping the corpus.",
   "type": "module",
   "license": "MIT",
+  "author": "Satvik Jagannath (https://github.com/satvikmaker)",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/satvikmaker/contentmap.git",

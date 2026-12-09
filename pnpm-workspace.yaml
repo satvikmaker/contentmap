@@ -1,3 +1,13 @@
 packages:
   - 'packages/*'
   - 'examples/*'
+  - 'website'
+
+# Starlight 0.43.2 asks for satteri ^0.10.3, and its own @astrojs/mdx for
+# ^0.11.6. Starlight is bundled into the site's prerender chunks, and from
+# there its satteri loads whichever native binary pnpm hoisted: a fresh install
+# hoists 0.11's, and 0.10's parser reading it failed every page with tabs
+# ("Invalid typed array length"). One version keeps parser and binary in step.
+# Remove once Starlight depends on satteri ^0.11.
+overrides:
+  '@astrojs/starlight>satteri': ^0.11.6

@@ -1,0 +1,130 @@
+---
+title: Contributing
+description: Set up the repository, run the gates CI runs, add a changeset, and how a release goes out through trusted publishing with provenance.
+sidebar:
+  order: 4
+---
+import { Steps } from '@astrojs/starlight/components'
+
+contentmap is built and maintained by Satvik Jagannath ([satvikmaker](https://github.com/satvikmaker) on GitHub). The repository is [satvikmaker/contentmap](https://github.com/satvikmaker/contentmap). Issues and pull requests are welcome; for anything larger than a fix, [open an issue](https://github.com/satvikmaker/contentmap/issues) first so the approach can be agreed before you write it.
+
+## Setup
+
+You need Node `^22.11.0` or `>=24`, and pnpm 10. The root `package.json` pins `pnpm@10.33.0` in `packageManager`, so with Corepack enabled (`corepack enable`) you get that version.
+
+```sh
+git clone https://github.com/satvikmaker/contentmap.git
+cd contentmap
+pnpm install
+pnpm build
+```
+
+Build before anything else: the examples, the verification scripts and this website all import the packages' built `dist/` output, not their source.
+
+| Directory | Holds |
+| --- | --- |
+| `packages/` | The 13 published packages, each with `src/`, `test/` and a README |
+| `examples/` | Next, Nuxt, Astro and webpack applications that CI builds with their real toolchains |
+| `scripts/` | The verification, benchmark and release scripts |
+| `api/` | The [public API snapshot](/contentmap/docs/project/stability/#the-api-snapshot) |
+| `website/` | This site, Astro Starlight; `pnpm build` inside it |
+| `.changeset/` | Pending changesets |
+| `.github/release-notes/` | Release notes, one file per version |
+
+## The gates
+
+Run these before you push. CI runs all of them on every pull request and every push to `main`.
+
+```sh
+pnpm build && pnpm typecheck && pnpm test
+pnpm api:check          # the public surface still matches api/
+pnpm verify:types       # a user-shaped project still compiles
+pnpm verify:cli         # the shipped binary still behaves
+pnpm verify:docs        # documented configs still type-check
+pnpm verify:migrate     # migrated configs still build
+```
+
+| Command | Checks | CI job |
+| --- | --- | --- |
+| `pnpm build`, `pnpm typecheck`, `pnpm test` | Every package builds, type-checks, and passes its tests | test: Ubuntu, macOS and Windows, on Node 22 and 24 |
+| `pnpm verify:vite` | A real `vite build` with the plugin, then the same app built by the CLI without it, compared | adapter parity |
+| `pnpm verify:types` | A project shaped like a user's compiles against the emitted `.d.ts`, not the source | adapter parity |
+| `pnpm api:check` | Every exported signature matches `api/` | adapter parity |
+| `pnpm verify:cli` | The shipped binary as a real process: exit codes, the wording of failures, and that `check` writes nothing | adapter parity |
+| `pnpm verify:docs` | Every config example in the READMEs and on this website type-checks against the built packages | adapter parity |
+| `pnpm verify:migrate` | Configs the codemod writes build | adapter parity |
+| `pnpm verify:examples` | Next, Nuxt, Astro and webpack build with their own toolchains | real framework builds |
+| `scripts/fd-limit-gate.sh` | A build under a low file-descriptor limit never reports success with documents missing | silent-data-loss gate |
+| `pnpm bench`, `pnpm bench:bundle` | A 10,000-document build stays under time and memory ceilings; the client runtime stays under 1 KB | performance gates |
+| `pnpm check:publish` | publint and are-the-types-wrong, with the ESM-only profile, on every package | publint + are-the-types-wrong |
+
+`pnpm verify:examples` is slow, and it is the only thing that catches an adapter breaking against its real framework. Run it when you touch an integration.
+
+If you change a signature on purpose, regenerate the snapshot and commit it with the change:
+
+```sh
+pnpm api:snapshot
+```
+
+The diff under `api/` is the review. A pull request that changes it changes something every user sees, and should say why.
+
+:::note
+The performance ceilings in CI are set for a 4-core shared runner, roughly twice what that hardware measures, so real regressions trip them and runner variance does not. Timings from a busy laptop are not comparable to them, or to each other.
+:::
+
+### Writing tests
+
+A test that cannot fail is worse than no test. When you add one, break the code it covers and check it goes red: several tests in this repository were found passing with the feature they described removed entirely.
+
+Watch-mode tests are timing-sensitive. `watcher.add()` returns before the operating system's watch is live, so one write straight afterwards can go unreported. Assert the eventual result, not the first event.
+
+### Documentation
+
+A config example on this site or in a README is type-checked by `pnpm verify:docs` if it is a `ts` block containing both `defineConfig(` and an import from `'contentmap'`. Such a block must compile on its own, so import everything it uses and define every collection it names. Blocks that show a fragment must leave one of the two out.
+
+## Changesets
+
+Every pull request that changes a published package needs a changeset:
+
+```sh
+pnpm changeset
+```
+
+Pick the bump and write the entry for someone upgrading: what changed for them and what to do, not which files moved. The entries become each package's `CHANGELOG.md`.
+
+All 13 packages are one fixed group, so they always share a version: a patch changeset on any package releases every package at the new patch version. Pick the bump by the [stability policy](/contentmap/docs/project/stability/): a fix is a patch, a new option or package is a minor, anything that breaks existing code is a major and needs a deprecation first.
+
+## Releases
+
+Nothing is published because a commit landed on `main`. A publish is effectively permanent, so releases are started by hand.
+
+<Steps>
+
+1. **Version.** Run `pnpm changeset version` on a branch. It consumes the pending changesets, bumps every package and writes the changelogs.
+
+2. **Write the release notes** in the same pull request, as `.github/release-notes/<version>.md`:
+
+   ```md title=".github/release-notes/1.3.0.md"
+   ---
+   title: Search
+   summary: One sentence for feeds and the release history page.
+   ---
+
+   What changed for people upgrading, and what they need to do.
+   ```
+
+   `title` is the release name, shown after the version. Without the file, the notes are built from the packages' changelog entries, so a release is never blank, but the hand-written file is what makes one readable.
+
+3. **Merge** the pull request.
+
+4. **Dry run.** Run the **Release** workflow from the Actions tab, or `gh workflow run release.yml --ref main -f dry-run=true`. `dry-run` defaults to true: it builds, runs the type-check, tests, publish checks and type verification, packs every package and lists each tarball's files, asks the registry which packages are unpublished, and prints the release notes, with a warning if there is no hand-written file.
+
+5. **Publish.** Run it again with `dry-run` unchecked (`-f dry-run=false`). It publishes every package to npm, pushes the release tags, creates the GitHub release `contentmap@<version>` from the notes, and starts a deploy of this website, whose [release notes](/contentmap/releases/) are read from GitHub Releases.
+
+</Steps>
+
+Publishing uses npm's trusted publishing: the workflow authenticates to npm through GitHub's OIDC token, so there is no npm token in the repository or its secrets, and there should never be one. Every package is published with provenance (`NPM_CONFIG_PROVENANCE=true`), so npm shows which workflow run built it from which commit.
+
+:::caution
+The workflow installs npm 11, not the latest. npm 12 prints `npm view <pkg> --json` as a one-element array, which `@changesets/cli` 3.0.0 does not unwrap, so `changeset publish` crashed before publishing anything. Move to npm 12 once changesets handles it; the dry run's planning step shows whether it does.
+:::
