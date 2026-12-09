@@ -118,6 +118,7 @@ Two things about that input are worth knowing:
 
 - **The body is only kept if you declare it.** A schema without `content` drops the body, and contentmap does not report that as an unknown field, because it put the field there itself. `ctx.body` still holds it inside a transform.
 - **YAML and TOML have dates.** An unquoted `date: 2026-01-01` reaches your schema as a `Date`; a quoted `"2026-01-01"` as a string. `z.coerce.date()` accepts both. A validator's plain date type may accept only one of them.
+- **A missing date has a confusing message in zod 4.** `z.coerce.date()` turns a missing value into an invalid `Date` before checking it, so zod 4.4 reports `Invalid input: expected date, received Date`. It means the field is missing or unparseable. Mark an optional date `.optional()`, and check the file for a misspelt key: contentmap's [did-you-mean hints](#did-you-mean-hints) name the field it found instead.
 
 Defaults and coercion apply as your validator defines them, and their results are what get written: `draft: z.boolean().default(false)` means every emitted document has a boolean `draft`.
 
