@@ -330,6 +330,52 @@ describe('runtime Query', () => {
     expect(q.count()).toBe(3)
   })
 
+  it('hands back a copy, so mutating a result cannot change later queries', () => {
+    // all() returned the backing array itself whenever nothing was selected,
+    // so sorting or popping the result rewrote the collection for every later
+    // query on the page. A fresh array here keeps the shared `rows` intact even
+    // while the bug is present.
+    const q = collection<Record<string, unknown>>([...rows], {})
+    q.all().pop()
+    expect(q.count()).toBe(3)
+    q.all().sort((a, b) => String(b['title']).localeCompare(String(a['title'])))
+    expect(q.first()?.['title']).toBe('Alpha')
+    // A filtered query holds its own array, and leaked it the same way.
+    const some = q.where(r => r['n'] !== 2)
+    some.all().length = 0
+    expect(some.ids()).toEqual(['b', 'c'])
+  })
+
+  it('compares Dates by time in where, groupBy and sortBy', () => {
+    // Every Date is its own object, so `!==` and Map keys compared identity:
+    // where({ date }) matched nothing, groupBy put each equal date in its own
+    // group, and sortBy's comparator called two equal dates both greater than
+    // each other, which reversed ties when sorting descending.
+    const day = (s: string) => new Date(s)
+    const q = collection<Record<string, unknown>>(
+      [
+        { _meta: { id: 'a' }, date: day('2024-01-01') },
+        { _meta: { id: 'b' }, date: day('2024-01-01') },
+        { _meta: { id: 'c' }, date: day('2023-01-01') },
+        { _meta: { id: 'd' }, date: day('2024-01-01') }
+      ],
+      {}
+    )
+    const idsOf = (rows: Record<string, unknown>[]) =>
+      rows.map(r => (r['_meta'] as { id: string }).id)
+
+    expect(q.where({ date: day('2024-01-01') }).ids()).toEqual(['a', 'b', 'd'])
+    expect(q.where({ date: day('2025-01-01') }).count()).toBe(0)
+
+    const groups = q.groupBy('date')
+    expect([...groups.values()].map(idsOf)).toEqual([['a', 'b', 'd'], ['c']])
+    // Still keyed by a Date, as the type says.
+    expect([...groups.keys()].every(k => k instanceof Date)).toBe(true)
+
+    expect(q.sortBy('date').ids()).toEqual(['c', 'a', 'b', 'd'])
+    expect(q.sortBy('date', 'desc').ids()).toEqual(['a', 'b', 'd', 'c'])
+  })
+
   it('sorts null and undefined last', () => {
     const q = collection<Record<string, unknown>>(
       [
@@ -389,6 +435,26 @@ describe('runtime Query', () => {
 
   it('throws a named error for an unknown id', async () => {
     await expect(withModules().load('nope')).rejects.toThrow(/no document with id "nope"/)
+  })
+
+  it('does not take Object.prototype members for document ids', async () => {
+    // `modules` is a plain object, so `modules.constructor` found Object
+    // itself: load('constructor') resolved to undefined, 'hasOwnProperty'
+    // threw a TypeError and '__proto__' said "loader is not a function".
+    // Bundle output has no modules at all and hit the same lookup.
+    const ids = ['constructor', 'toString', 'hasOwnProperty', 'valueOf', '__proto__']
+    for (const q of [withModules(), collection<Record<string, unknown>>(rows, {})]) {
+      for (const id of ids) {
+        await expect(q.load(id)).rejects.toThrow(`no document with id "${id}"`)
+      }
+    }
+  })
+
+  it('still loads a document whose id is an Object.prototype name', async () => {
+    const q = collection<Record<string, unknown>>([{ _meta: { id: 'constructor' }, title: 'C' }], {
+      constructor: async () => ({ default: { title: 'C', body: 'full' } })
+    })
+    expect((await q.load('constructor'))['body']).toBe('full')
   })
 
   it('survives projection before load', async () => {
