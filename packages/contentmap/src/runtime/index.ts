@@ -48,7 +48,8 @@ export interface Query<T, K extends keyof T = keyof T, I extends keyof T = K, M 
   sortBy<F extends I>(field: F, direction?: 'asc' | 'desc'): Query<T, K, I, M>
   limit(n: number): Query<T, K, I, M>
   skip(n: number): Query<T, K, I, M>
-  groupBy<F extends I>(field: F): Map<T[F], Row<T, K, M>[]>
+  /** Keyed by the field's value in the index row, which for `_meta` is `M`. */
+  groupBy<F extends I>(field: F): Map<Row<T, I, M>[F], Row<T, K, M>[]>
 
   all(): Row<T, K, M>[]
   first(): Row<T, K, M> | undefined
@@ -160,7 +161,7 @@ function make<T, K extends keyof T, I extends keyof T, M>(state: State<T>): Quer
         if (g) g.push(rows[i]!)
         else out.set(k, [rows[i]!])
       }
-      return out as Map<T[typeof field], Row<T, K, M>[]>
+      return out as Map<Row<T, I, M>[typeof field], Row<T, K, M>[]>
     },
     all() {
       return project(state.rows, state.keys) as Row<T, K, M>[]

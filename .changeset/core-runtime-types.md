@@ -14,7 +14,7 @@ Generated types:
 
 - A collection whose `name` differs from its key in `collections` now has types. Every type for it was `never`.
 - The index type follows a collection's `index` or `heavy` list. That is `PostIndex`, and what `all()`, `first()`, `where()` and `groupBy()` return. Collections declared with `defineCollection` had both lists ignored and got the default index type. `index: []` now types as `_meta` only.
-- `_meta` lists only what is emitted. On an index row it is `{ id, path, slug, filePath }`. On a loaded document it is everything except `digest`.
+- `_meta` lists only what is emitted. On an index row, and as a `groupBy('_meta')` key, it is `{ id, path, slug, filePath }`. On a loaded document it is everything except `digest`.
 - A collection built with `format: 'bundle'` (set in `output`, on the collection, or with `--format`) has whole documents in its index, and its rows are now typed that way: `PostIndex` is `Post`, with every field and the document's `_meta`, whatever `index` and `heavy` say. The `index`, `heavy` and `_meta` points above apply to `modules`, the default, and to `both`, which writes the same output as `modules`.
 - `AnyDocument` and `DocumentOf<C>`, what `afterBuild`'s `documents()` and a transform's `ctx.documents()`, `ctx.resolve()` and `ctx.resolveMany()` return, no longer declare `_meta.digest`. Those documents never carried it, and neither does a related document embedded in another.
 

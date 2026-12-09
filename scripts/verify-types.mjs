@@ -203,7 +203,11 @@ try {
       `// @ts-expect-error digest is build-internal and never emitted\n` +
       `notes.load('first').then(doc => doc._meta.digest)\n` +
       `// A row still fits the generated index type.\n` +
-      `export const asIndex: NoteIndex = notes.all()[0]!\n\n` +
+      `export const asIndex: NoteIndex = notes.all()[0]!\n` +
+      `// groupBy keys are values from the index row, \`_meta\` included.\n` +
+      `export const groupPath: string = [...notes.groupBy('_meta').keys()][0]!.path\n` +
+      `// @ts-expect-error an index row carries id, path, slug and filePath only\n` +
+      `export const groupFile: string = [...notes.groupBy('_meta').keys()][0]!.fileName\n\n` +
       `// \`bundle\` writes whole documents into the index, beside modules collections\n` +
       `// in the same config. A row is the document: all of \`_meta\`, every field.\n` +
       `export const inlinedFile: string = inlined.all()[0]!._meta.fileName\n` +
