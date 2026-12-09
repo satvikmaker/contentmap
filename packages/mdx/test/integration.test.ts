@@ -67,6 +67,25 @@ describe('mdx through a real build', () => {
     expect(diagnostic?.message).toContain('closing tag')
   })
 
+  fixtureTest('fails a relative import with what to do instead', async ({ fixture }) => {
+    // Compiled, it would import from the build machine's content directory
+    // when the page renders, wherever that is.
+    await fixture.write('contentmap.config.ts', CONFIG)
+    await fixture.write('content/note.js', 'export const Note = () => null\n')
+    await fixture.write(
+      'content/post.mdx',
+      "---\ntitle: Hi\n---\n\nimport { Note } from './note.js'\n\n<Note />\n"
+    )
+
+    const result = await createBuilder({ root: fixture.dir }).build()
+
+    expect(result.errors).toBe(1)
+    const diagnostic = result.diagnostics.find(d => d.code === 'CM_TRANSFORM')
+    expect(diagnostic?.file).toBe('post.mdx')
+    expect(diagnostic?.message).toContain('./note.js')
+    expect(diagnostic?.hint).toContain("compat: 'mdx-bundler'")
+  })
+
   fixtureTest('says what to install when no compiler is configured', async ({ fixture }) => {
     // ctx.mdx() without `mdx:` in the config is the mistake everyone makes
     // once. It has to name the package and the option.
