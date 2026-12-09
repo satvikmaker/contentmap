@@ -198,10 +198,57 @@ export default makeSource({ contentDirPath: 'content', documentTypes: [Post] })
 
 // --- the corpus ------------------------------------------------------------
 
-const BUILD_BODY = 'Lorem ipsum dolor sit amet, consectetur adipiscing elit.\n\n'.repeat(8)
-const BUNDLE_BODY = 'Real prose paragraph for a realistic body size.\n\n'.repeat(30)
+// Prose that does not repeat. A body made of one sentence over and over
+// compresses about 60 times under gzip, which flatters whichever tool ships the
+// most of it; real writing compresses about three times. The words come from a
+// seeded generator, so every run on every machine writes the same corpus.
+const WORDS = (
+  'the a content page build file field schema type query index document module value table index team ' +
+  'release write read keep change test check render image link title date draft post guide note list ' +
+  'small large quick slow early late new old first last every other same simple clear exact honest ' +
+  'project server browser editor reader author system version number result report error warning ' +
+  'markdown frontmatter collection reference output cache source loader plugin runtime bundle ' +
+  'before after during while because although unless until since where when which that this those ' +
+  'make take give find show move turn start stop open close carry hold bring send learn explain ' +
+  'river garden morning window letter kitchen station harbour mountain library market evening ' +
+  'quietly rarely often almost nearly always never sometimes slowly carefully finally clearly'
+).split(' ')
+
+function mulberry32(seed) {
+  return () => {
+    seed |= 0
+    seed = (seed + 0x6d2b79f5) | 0
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed)
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
+
+/** About `chars` characters of paragraphs, the same for the same seed. */
+function prose(seed, chars) {
+  const random = mulberry32(seed)
+  const paragraphs = []
+  let length = 0
+  while (length < chars) {
+    const sentences = []
+    for (let s = 0; s < 3 + Math.floor(random() * 3); s++) {
+      const words = Array.from({ length: 6 + Math.floor(random() * 12) }, () => WORDS[Math.floor(random() * WORDS.length)])
+      const sentence = words.join(' ')
+      sentences.push(`${sentence[0].toUpperCase()}${sentence.slice(1)}.`)
+    }
+    const paragraph = sentences.join(' ')
+    paragraphs.push(paragraph)
+    length += paragraph.length + 2
+  }
+  return `${paragraphs.join('\n\n')}\n`
+}
+
+// The same sizes the first runs used: about 460 characters of body for the
+// build corpus, and 1,470 for the bundle corpus.
+const BUILD_BODY = 460
+const BUNDLE_BODY = 1470
 const doc = (i, body) =>
-  `---\ntitle: Post ${i}\ndate: 2026-01-${String((i % 28) + 1).padStart(2, '0')}\ntags: [a, b]\n---\n\n# Post ${i}\n\n${body}`
+  `---\ntitle: Post ${i}\ndate: 2026-01-${String((i % 28) + 1).padStart(2, '0')}\ntags: [a, b]\n---\n\n# Post ${i}\n\n${typeof body === 'number' ? prose(i + 1, body) : body}`
 
 async function writeCorpus(dir, n, body) {
   await rm(dir, { recursive: true, force: true })
@@ -500,7 +547,11 @@ const env = process.env
 const mb = bytes => Math.round((bytes / 1024 ** 2) * 10) / 10
 const kb = bytes => Math.round((bytes / 1024) * 10) / 10
 const date = startedAt.toISOString().slice(0, 10)
-const reliable = steal !== undefined && steal < STEAL_LIMIT && Boolean(env.BENCH_IMAGE)
+// Steal time only sees the hypervisor. Inside Docker Desktop it reads the
+// Linux VM, which knows nothing of what else the laptop is doing, so a run is
+// only a ranking when its operator says the machine was dedicated to it.
+const dedicated = env.BENCH_DEDICATED === '1'
+const reliable = steal !== undefined && steal < STEAL_LIMIT && Boolean(env.BENCH_IMAGE) && dedicated
 const ours = results.get('contentmap')
 const theirsCC = results.get('content-collections')
 
@@ -540,13 +591,20 @@ const record = {
     warmup: WARMUP,
     order: 'rotating',
     timer: "wall clock of each tool's CLI process",
-    body: 'kept by every tool'
+    body: 'kept by every tool',
+    corpus: 'seeded, non-repeating prose'
   },
   loadAverage: Math.round(maxLoad * 100) / 100,
   timingsReliable: reliable,
   note: reliable
     ? `Run in ${env.BENCH_IMAGE} on a dedicated ${env.BENCH_HOST_LABEL ?? 'machine'}, with ${(steal * 100).toFixed(1)}% of CPU time stolen by the hypervisor. Timings are medians of ${ROUNDS} rounds after a warm-up.`
-    : `Timings are shown for orientation only: ${steal === undefined ? 'this machine reports no steal time, so noise from other work cannot be ruled out' : `${(steal * 100).toFixed(1)}% of CPU time was stolen by the hypervisor`}.`,
+    : `Timings are shown for orientation only: ${
+        steal === undefined
+          ? 'this machine reports no steal time, so noise from other work cannot be ruled out'
+          : !dedicated
+            ? 'the machine was not declared dedicated to the run (BENCH_DEDICATED=1)'
+            : `${(steal * 100).toFixed(1)}% of CPU time was stolen by the hypervisor`
+      }.`,
   tools: TOOLS.map(tool => {
     const r = results.get(tool.id) ?? {}
     return {
