@@ -434,6 +434,42 @@ export default defineConfig({ collections: { rows } })`)
     },
     60_000
   )
+
+  fixtureTest(
+    'ctx.documents() of a 200k-document collection works, and again incrementally',
+    async ({ fixture }) => {
+      // The dependency digest of documents() was `cacheKey(...emitKeys)`, one
+      // argument per document, so past ~125k the transform asking for them
+      // failed with "Maximum call stack size exceeded".
+      await fixture.write(
+        'contentmap.config.ts',
+        config(`
+const schema = { '~standard': { version: 1, vendor: 'test', validate: value => ({ value }) } }
+const rows = defineCollection({ name: 'rows', directory: 'data', include: '*.json', format: 'bundle', schema })
+const summary = defineCollection({
+  name: 'summary', directory: 'one', include: '*.json', schema,
+  transform: async (doc, ctx) => ({ ...doc, count: (await ctx.documents('rows')).length })
+})
+export default defineConfig({ collections: { rows, summary } })`)
+      )
+      await fixture.write(
+        'data/rows.json',
+        JSON.stringify(Array.from({ length: 200_000 }, (_, n) => ({ n })))
+      )
+      await fixture.write('one/a.json', '{ "title": "all" }')
+
+      const builder = createBuilder({ root: fixture.dir })
+      const first = await builder.build()
+      expect(first.diagnostics).toEqual([])
+      expect(await readFile(join(fixture.dir, '.contentmap/summary/a.js'), 'utf8')).toContain(
+        'count: 200000'
+      )
+      // The reuse check digests the same list.
+      const second = await builder.build()
+      expect(second.diagnostics).toEqual([])
+    },
+    120_000
+  )
 })
 
 describe('field suggestions', () => {
