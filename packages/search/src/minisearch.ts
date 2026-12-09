@@ -1,5 +1,12 @@
 import type { AfterBuildContext, AfterBuildHook } from 'contentmap'
-import { collect, optional, warnOnCorpus, type IndexOptions } from './core.ts'
+import {
+  collect,
+  optional,
+  record,
+  warnOnCorpus,
+  warnOnReserved,
+  type IndexOptions
+} from './core.ts'
 
 export interface MiniSearchOptions extends IndexOptions {
   /** Passed through to MiniSearch, minus the fields this already sets. */
@@ -28,6 +35,7 @@ interface MiniSearchModule {
 export function miniSearch(options: MiniSearchOptions): AfterBuildHook {
   return async (ctx: AfterBuildContext) => {
     warnOnCorpus(ctx, options, 'minisearch')
+    warnOnReserved(ctx, options, 'minisearch')
     const { default: MiniSearch } = await optional<MiniSearchModule>('minisearch', 'minisearch()')
 
     const rows = collect(ctx, options)
@@ -41,13 +49,7 @@ export function miniSearch(options: MiniSearchOptions): AfterBuildHook {
     }
 
     const index = new MiniSearch(built)
-    index.addAll(
-      rows.map(row => ({
-        id: row.id,
-        collection: row.collection,
-        ...row.data
-      }))
-    )
+    index.addAll(rows.map(record))
 
     await ctx.writeFile(
       options.out,

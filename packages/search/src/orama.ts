@@ -1,5 +1,12 @@
 import type { AfterBuildContext, AfterBuildHook } from 'contentmap'
-import { collect, optional, warnOnCorpus, type IndexOptions } from './core.ts'
+import {
+  collect,
+  optional,
+  record,
+  warnOnCorpus,
+  warnOnReserved,
+  type IndexOptions
+} from './core.ts'
 
 export interface OramaOptions extends IndexOptions {
   /**
@@ -35,6 +42,7 @@ interface PersistenceModule {
 export function orama(options: OramaOptions): AfterBuildHook {
   return async (ctx: AfterBuildContext) => {
     warnOnCorpus(ctx, options, 'orama')
+    warnOnReserved(ctx, options, 'orama')
     const { create, insertMultiple } = await optional<OramaModule>('@orama/orama', 'orama()')
     const { persist } = await optional<PersistenceModule>(
       '@orama/plugin-data-persistence',
@@ -50,10 +58,7 @@ export function orama(options: OramaOptions): AfterBuildHook {
     // create() is synchronous in Orama 3 and returned a promise before it;
     // awaiting covers both without pinning a major.
     const db = await create({ schema: declared })
-    await insertMultiple(
-      db,
-      rows.map(row => ({ id: row.id, collection: row.collection, ...row.data }))
-    )
+    await insertMultiple(db, rows.map(record))
 
     await ctx.writeFile(options.out, await persist(db, 'json'))
     ctx.logger.info(`orama: indexed ${rows.length} document(s) to ${options.out}`)

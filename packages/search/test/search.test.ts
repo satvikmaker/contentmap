@@ -86,6 +86,73 @@ describe('minisearch', () => {
   })
 })
 
+describe('a document field named id or collection', () => {
+  // The hook's own `id` is `<collection>/<_meta.id>`, unique across
+  // collections. A frontmatter `id: 1` in two collections, spread over it,
+  // gave two documents the same id and MiniSearch refused the whole index.
+  const twoCollections = async (fixture: Fixture, hook: string): Promise<void> => {
+    await fixture.write(
+      'contentmap.config.ts',
+      `import { defineConfig, defineCollection } from ${JSON.stringify(CORE)}
+import { miniSearch, orama } from ${JSON.stringify(SEARCH)}
+import { z } from 'zod'
+const schema = z.object({ id: z.number(), title: z.string(), content: z.string() })
+const posts = defineCollection({ directory: 'content/posts', include: '**/*.md', schema })
+const notes = defineCollection({ directory: 'content/notes', include: '**/*.md', schema })
+export default defineConfig({ collections: { posts, notes }, afterBuild: ${hook} })
+`
+    )
+    await fixture.write('content/posts/a.md', '---\nid: 1\ntitle: Post one\n---\nalpha')
+    await fixture.write('content/notes/a.md', '---\nid: 1\ntitle: Note one\n---\nbeta')
+  }
+
+  const build = async (fixture: Fixture) => {
+    const warnings: string[] = []
+    const builder = createBuilder({ root: fixture.dir })
+    builder.on(event => {
+      if (event.type === 'log' && event.level === 'warn') warnings.push(event.message)
+    })
+    const result = await builder.build()
+    return { result, warnings: warnings.join('\n') }
+  }
+
+  fixtureTest('cannot override the id minisearch indexes by', async ({ fixture }) => {
+    await twoCollections(
+      fixture,
+      `miniSearch({ collections: [posts, notes], fields: ['title', 'content'], store: ['title', 'id'], out: 'public/ms.json' })`
+    )
+    const { result, warnings } = await build(fixture)
+    expect(result.diagnostics.filter(d => d.severity === 'error')).toEqual([])
+    // Said, rather than the field silently going missing from every hit.
+    expect(warnings).toContain('`id`')
+
+    const { options, index } = JSON.parse(await fixture.read('public/ms.json'))
+    const { default: MiniSearch } = await import('minisearch')
+    const search = MiniSearch.loadJSON(JSON.stringify(index), options)
+    const ids = [...search.search('alpha'), ...search.search('beta')].map(hit => hit.id)
+    expect(ids.sort()).toEqual(['notes/a', 'posts/a'])
+  })
+
+  fixtureTest('cannot override the id orama indexes by', async ({ fixture }) => {
+    await twoCollections(
+      fixture,
+      `orama({ collections: [posts, notes], fields: ['title', 'content'], store: ['title', 'id', 'collection'], out: 'public/orama.json' })`
+    )
+    const { result, warnings } = await build(fixture)
+    expect(result.diagnostics.filter(d => d.severity === 'error')).toEqual([])
+    expect(warnings).toContain('`id`')
+    expect(warnings).toContain('`collection`')
+
+    const { restore } = await import('@orama/plugin-data-persistence')
+    const { search } = await import('@orama/orama')
+    const db = await restore('json', await fixture.read('public/orama.json'))
+    const found = await search(db, { term: 'alpha' })
+    expect(
+      found.hits.map(hit => [hit.id, (hit.document as { collection: string }).collection])
+    ).toEqual([['posts/a', 'posts']])
+  })
+})
+
 describe('orama', () => {
   fixtureTest('builds an index a client can restore and search', async ({ fixture }) => {
     await seed(
