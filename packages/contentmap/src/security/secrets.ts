@@ -74,8 +74,11 @@ function secretEnvValues(): string[] {
 }
 
 /** The environment's secret values and `extra`, long enough to mean something. */
-function knownValues(extra: readonly string[] = []): string[] {
-  const out = new Set(secretEnvValues())
+function knownValues(
+  extra: readonly string[] = [],
+  env: Iterable<string> = secretEnvValues()
+): string[] {
+  const out = new Set(env)
   for (const value of extra) if (value.length >= MIN_SECRET_LENGTH) out.add(value)
   return [...out].sort((a, b) => b.length - a.length)
 }
@@ -120,20 +123,34 @@ export interface ScreenOptions {
  * that merely has a credential's shape is reported to it.
  */
 export function screenForSecrets(value: unknown, where: string, options: ScreenOptions = {}): void {
+  screener(options)(value, where)
+}
+
+/**
+ * `screenForSecrets` for many values under one set of options.
+ *
+ * Reading the environment is most of the cost of a small value: every
+ * `process.env` access crosses into C++, and 10,000 records screened one call
+ * each took about 1.5 s, against 40 ms for the walk itself. The environment
+ * is read once, when the screener is made.
+ */
+export function screener(options: ScreenOptions = {}): (value: unknown, where: string) => void {
   const env = new Set(secretEnvValues())
-  const known = knownValues(options.known)
-  const screen = (text: string, path: string): void => {
-    for (const secret of known) {
-      if (text.includes(secret)) {
-        throw new SecretLeakError(where, path, env.has(secret) ? KNOWN : SENT)
+  const known = knownValues(options.known, env)
+  return (value, where) => {
+    const screen = (text: string, path: string): void => {
+      for (const secret of known) {
+        if (text.includes(secret)) {
+          throw new SecretLeakError(where, path, env.has(secret) ? KNOWN : SENT)
+        }
       }
+      const reason = patternIn(text)
+      if (reason === undefined) return
+      if (options.onPattern) options.onPattern(path, reason)
+      else throw new SecretLeakError(where, path, reason)
     }
-    const reason = patternIn(text)
-    if (reason === undefined) return
-    if (options.onPattern) options.onPattern(path, reason)
-    else throw new SecretLeakError(where, path, reason)
+    walk(value, '$', screen, new Set())
   }
-  walk(value, '$', screen, new Set())
 }
 
 function walk(
