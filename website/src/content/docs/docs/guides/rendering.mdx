@@ -68,7 +68,7 @@ export default defineConfig({
 
 <Install pkg="@contentmap/markdown @contentmap/shiki" />
 
-Every helper in that transform shares **one** render. The first call renders the body; `excerpt()` and `readingTime()` reuse it, and so does a second `ctx.markdown()`. With `@contentmap/markdown`, `toc()` does not render at all: it reads headings from the source. The one extra render is an excerpt marker, below, which renders only the text before it.
+Every helper in that transform shares **one** render. The first call renders the body; `excerpt()` and `readingTime()` reuse it, and so does a second `ctx.markdown()`. `toc()` reads its headings from that render too, so every entry and id matches the HTML. Before 1.3.0 `@contentmap/markdown` read them from the source in a separate pass, which missed setext headings and dropped inline code from ids. The one extra render is an excerpt marker, below, which renders only the text before it.
 
 ## The helpers
 
@@ -81,7 +81,7 @@ It always renders the document's own body. It does not take a string; to render 
 | Option | Default | What it does |
 | --- | --- | --- |
 | `assets` | `true` | Rewrite relative asset URLs and copy the files. `false` leaves every URL as written. |
-| `renderer` | none | Passed to the renderer's `toHtml()` as its second argument. Neither first-party renderer reads it. |
+| `renderer` | none | Per-call options, passed to the renderer's `toHtml()` as its second argument. `@contentmap/markdown` and `@contentmap/unified` apply them over their configured options for this call, so `ctx.markdown({ renderer: { breaks: true } })` works; a list such as `extensions` or `remarkPlugins` replaces the configured one. Before 1.3.0 both ignored it. |
 
 A call with options renders again rather than reusing the memo, so that `ctx.markdown({ assets: false })` really gets unrewritten output.
 

@@ -137,7 +137,7 @@ Every document carries `_meta`, which says where it came from. For `content/post
 The absolute path of the source file is deliberately not in `_meta`, because `_meta` is written into every module and an absolute path would put your machine's directory layout into the output. A transform that needs it reads `ctx.sourcePath`.
 
 <Aside type="caution">
-The index carries a trimmed `_meta`: `id`, `path`, `slug` and `filePath`. `fileName`, `directory` and `extension` are only in the full document that `load()` returns, and in a `bundle`-format index. The generated types describe every row's `_meta` as the full `DocumentMeta`, so `_meta.fileName` on a row from `all()` type-checks and is `undefined` at runtime. Read those three after `load()`, or derive them from `filePath`.
+The index carries a trimmed `_meta`: `id`, `path`, `slug` and `filePath`. `fileName`, `directory` and `extension` are only in the full document that `load()` returns, and in a `bundle`-format index. From 1.3.0 the generated types say so: a `modules` row's `_meta` has the four index fields, so reading `_meta.fileName` on a row from `all()` is a type error, and a `bundle` row is typed as the whole document. Before 1.3.0 every row claimed the full `DocumentMeta`, and `_meta.fileName` type-checked and was `undefined` at runtime. Read those three after `load()`, or derive them from `filePath`.
 </Aside>
 
 ## Naming

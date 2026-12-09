@@ -53,6 +53,8 @@ The package exports `unifiedRenderer` as both a named and a default export, and 
 | `remarkPlugins` | `[]` | remark plugins, run on the Markdown tree. |
 | `rehypePlugins` | `[]` | rehype plugins, run on the HTML tree. |
 
+The same options can be given for one call, `ctx.markdown({ renderer: { headingIds: false } })`, which renders that call with them over the configured ones (from 1.3.0; before, the option was ignored). A list given per call, such as `remarkPlugins` or `rehypePlugins`, replaces the configured list. `ctx.toc()`, `ctx.plain()` and the other helpers keep using the configured render.
+
 Your plugins are added to the defaults, not swapped for them. To replace `remark-gfm` or `rehype-slug` with your own configuration, turn the default off (`gfm: false`, `headingIds: false`) and add the plugin yourself.
 
 ## Plugins with options

@@ -38,7 +38,7 @@ export default defineConfig({
 })
 ```
 
-`ctx.markdown()` renders the document's body, with frontmatter already stripped, and rewrites relative asset URLs in the result. Its output is memoised per document, so `ctx.plain()`, `ctx.excerpt()` and `ctx.readingTime()` reuse the same render instead of starting another. `ctx.toc()` does not render at all; see below.
+`ctx.markdown()` renders the document's body, with frontmatter already stripped, and rewrites relative asset URLs in the result. Its output is memoised per document, so `ctx.plain()`, `ctx.excerpt()` and `ctx.readingTime()` reuse the same render instead of starting another, and so does `ctx.toc()`; see below.
 
 The field is called `html` on purpose: `html` is one of the default heavy fields, so it stays out of the collection's index and is loaded only with `load()`. A rendered field under any other name lands in the index and ships with every list query. See [heavy fields](/contentmap/docs/guides/rendering/#keep-rendered-output-out-of-the-index).
 
@@ -66,11 +66,11 @@ markdown({
 
 ## Headings and the table of contents
 
-With `headingIds` on, each heading gets an id built from its visible text: lowercased, accents removed, punctuation dropped, spaces turned into hyphens. Inline markup is stripped first, so `## The **new** API` becomes `id="the-new-api"`. A repeated heading gets a numeric suffix (`first-section`, then `first-section-1`), and a heading with no usable text becomes `section`.
+With `headingIds` on, each heading gets an id built from its visible text: lowercased, accents removed, punctuation dropped, spaces turned into hyphens. Inline markup is stripped first, so `## The **new** API` becomes `id="the-new-api"`. A repeated heading gets a numeric suffix (`first-section`, then `first-section-1`), skipping any id another heading already has, as github-slugger does: `## Intro`, `## Intro`, `## Intro 1` give `intro`, `intro-1` and `intro-1-1`. A heading with no usable text becomes `section`. A heading written as HTML, `<h2>Credits</h2>`, gets an id too unless it has one.
 
-`ctx.toc()` reads headings from the source rather than rendering the document again, and uses the same slug function, so every TOC entry points at an id the HTML actually contains. Code is masked before it reads: a `# comment` line inside a fenced block does not become a phantom heading.
+`ctx.toc()` reads its headings from the rendered HTML, so every entry and every id is one the page contains: setext headings (`Title` over `===`), headings inside blockquotes and headings written as HTML included. Before 1.3.0 it read the source in a separate pass, which missed setext and blockquoted headings, dropped inline code from ids (`` ## Install `contentmap` `` gave `install` in the TOC and `install-contentmap` on the page), and could give two headings the same id.
 
-If you turn `headingIds` off, the HTML has no ids but `ctx.toc()` still returns them, so links from the TOC will not resolve. Leave it on unless something else assigns ids.
+If you turn `headingIds` off, the HTML has no ids and headings written as HTML are left as they are. `ctx.toc()` still returns an id for each heading, derived from its text, which the page does not contain, so links from the TOC will not resolve. Leave it on unless something else assigns ids.
 
 ## Raw HTML is passed through
 
@@ -85,7 +85,7 @@ If the content comes from people you do not control (contributors, a CMS, user s
 `ctx.markdown()` takes `{ assets, renderer }`:
 
 - `assets: false` skips the URL rewrite and asset copy for that call.
-- `renderer` is forwarded to the renderer's `toHtml()` as its second argument. `@contentmap/markdown` ignores it.
+- `renderer` takes the same four options as `markdown()` and renders this call with them over the configured ones, so `ctx.markdown({ renderer: { breaks: true } })` turns on line breaks for one document. A list given per call, such as `extensions`, replaces the configured list. `ctx.toc()`, `ctx.plain()` and the other helpers keep using the configured render. Before 1.3.0 `@contentmap/markdown` ignored it.
 
 Passing any options bypasses the memo, so that call renders again. Neither option lets you render some other string: `ctx.markdown()` always renders the document's own body.
 
