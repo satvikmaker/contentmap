@@ -52,9 +52,23 @@ export function pagefind(options: PagefindOptions): AfterBuildHook {
     const { index, errors: opened } = await pf.createIndex()
     report(ctx, opened, 'createIndex')
     try {
+      // Pagefind keeps one page per URL: a second record with the same URL
+      // replaces the first, says nothing, and the page count drops. The
+      // default URL makes that easy to hit, since `_meta.path` is only unique
+      // within a collection, so `posts/hello` and `docs/hello` are both
+      // `/hello`. The first one is indexed and the others are named.
+      const owners = new Map<string, string>()
+      const shadowed: string[] = []
       for (const row of rows) {
+        const url = options.url?.(row.document, row.collection) ?? `/${row.document._meta.path}`
+        const owner = owners.get(url)
+        if (owner !== undefined) {
+          shadowed.push(`${row.id} (${url}, as ${owner})`)
+          continue
+        }
+        owners.set(url, row.id)
         const { errors } = await index.addCustomRecord({
-          url: options.url?.(row.document, row.collection) ?? `/${row.document._meta.path}`,
+          url,
           // Pagefind takes one string; the searchable fields are joined in the
           // order they were declared.
           content: options.fields
@@ -68,13 +82,23 @@ export function pagefind(options: PagefindOptions): AfterBuildHook {
         report(ctx, errors, `addCustomRecord ${row.id}`)
       }
 
+      if (shadowed.length > 0) {
+        const shown = shadowed.slice(0, 5).join(', ')
+        const more = shadowed.length > 5 ? `, and ${shadowed.length - 5} more` : ''
+        ctx.logger.warn(
+          `pagefind: ${shadowed.length} document(s) link to a URL an earlier one already has, ` +
+            `and Pagefind keeps one page per URL, so they are not indexed: ${shown}${more}. ` +
+            'Pass `url` to give every document its own, for example one that includes the collection.'
+        )
+      }
+
       const { files, errors } = await index.getFiles()
       report(ctx, errors, 'getFiles')
       for (const file of files) {
         await ctx.writeFile(posix.join(options.out, file.path), file.content)
       }
       ctx.logger.info(
-        `pagefind: indexed ${rows.length} document(s) into ${files.length} file(s) under ${options.out}`
+        `pagefind: indexed ${owners.size} document(s) into ${files.length} file(s) under ${options.out}`
       )
     } finally {
       // Always: the binary is a child process, and in watch mode a leaked one
