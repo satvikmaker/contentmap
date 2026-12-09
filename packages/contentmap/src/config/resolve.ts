@@ -191,7 +191,7 @@ function refuseOutputOver(
 function countOption(name: string, value: unknown, configPath: string): number {
   if (typeof value === 'number' && !Number.isNaN(value)) return value
   throw new ConfigError(
-    `\`${name}\` must be a number, got ${typeof value === 'number' ? 'NaN' : JSON.stringify(value) ?? typeof value}`,
+    `\`${name}\` must be a number, got ${typeof value === 'number' ? 'NaN' : (JSON.stringify(value) ?? typeof value)}`,
     'A value read from an environment variable that is not set becomes NaN. Give it a default, or leave the option out.',
     configPath
   )
