@@ -1,7 +1,8 @@
 import { describe, expectTypeOf, it } from 'vitest'
 import { z } from 'zod'
 import { defineCollection, defineConfig } from '../src/config/define.ts'
-import type { InferIndex } from '../src/infer.ts'
+import type { InferDoc, InferIndex } from '../src/infer.ts'
+import type { Query } from '../src/runtime/index.ts'
 import type { AnyDocument, DocumentMeta, DocumentOf } from '../src/types.ts'
 import type { HasUnserializable, InvalidType, NotSerializable } from '../src/types.ts'
 
@@ -210,6 +211,48 @@ describe('the index type follows `index` and `heavy`', () => {
   it('still places a definition in the config unchanged', () => {
     const posts = defineCollection({ ...files, schema, index: ['title'] })
     expectTypeOf(defineConfig({ collections: { posts } }).collections.posts).toEqualTypeOf(posts)
+  })
+})
+
+describe('`_meta` is typed as what is emitted', () => {
+  // Every document type claimed the full DocumentMeta. A document module never
+  // carries `digest` (build-internal), and an index row carries only id, path,
+  // slug and filePath. So `row._meta.fileName` and `doc._meta.digest`
+  // compiled and read undefined.
+  const config = defineConfig({
+    collections: {
+      posts: defineCollection({
+        directory: 'content',
+        include: '**/*.md',
+        schema: z.object({ title: z.string(), summary: z.string().optional() })
+      })
+    }
+  })
+  type Post = InferDoc<typeof config, 'posts'>
+  type PostIndex = InferIndex<typeof config, 'posts'>
+  const posts = {} as Query<Post, keyof PostIndex>
+  type Identity = 'id' | 'path' | 'slug' | 'filePath'
+
+  it('gives a document everything but the digest', () => {
+    expectTypeOf<keyof Post['_meta']>().toEqualTypeOf<Exclude<keyof DocumentMeta, 'digest'>>()
+  })
+
+  it('gives an index row identity only, however it is reached', () => {
+    expectTypeOf<keyof PostIndex['_meta']>().toEqualTypeOf<Identity>()
+    expectTypeOf<
+      keyof (typeof posts.all extends () => (infer R)[] ? R : never)['_meta']
+    >().toEqualTypeOf<Identity>()
+    expectTypeOf(posts.first()).toEqualTypeOf<PostIndex | undefined>()
+    posts.where(row => expectTypeOf<keyof typeof row._meta>().toEqualTypeOf<Identity>() || true)
+    // The full document is one load() away.
+    expectTypeOf(posts.load('x')).resolves.toEqualTypeOf<Post>()
+  })
+
+  it('still hands a row to anything typed with the generated index type', () => {
+    expectTypeOf(posts.all()).toEqualTypeOf<PostIndex[]>()
+    // Optional fields stay optional through both mapped types.
+    expectTypeOf<PostIndex['summary']>().toEqualTypeOf<string | undefined>()
+    expectTypeOf<{ summary?: string }>().toExtend<Pick<PostIndex, 'summary'>>()
   })
 })
 

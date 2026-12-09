@@ -31,8 +31,8 @@
 - ImageMeasurement  interface ImageMeasurement { width: number; height: number; format: string; }
 - ImagePlaceholder  interface ImagePlaceholder { dataUri: string; color: string; opaque: boolean; }
 - ImageProcessor  interface ImageProcessor { name: string; measure(buffer: Uint8Array, path: string): Promisable<ImageMeasurement | undefined>; placeholder?(buffer: Uint8Array, path: string): Promisable<ImagePlaceholder | undefined>; }
-- InferDoc  type InferDoc<C, K extends keyof Collections<C> & string> = Collections<C>[K] extends CollectionDefinition<infer S, infer Out> ? (unknown extends Out ? InferSchema<S> : Out) extends (infer Data) ? Data extends Record<string, unknown> ? Data & { _meta: DocumentMeta; } : never : never : never;
-- InferIndex  type InferIndex<C, K extends keyof Collections<C> & string> = Pick<InferDoc<C, K>, IndexKeys<Collections<C>[K], InferDoc<C, K>> & keyof InferDoc<C, K>>;
+- InferDoc  type InferDoc<C, K extends keyof Collections<C> & string> = Collections<C>[K] extends CollectionDefinition<infer S, infer Out> ? (unknown extends Out ? InferSchema<S> : Out) extends (infer Data) ? Data extends Record<string, unknown> ? Data & { _meta: ModuleMeta; } : never : never : never;
+- InferIndex  type InferIndex<C, K extends keyof Collections<C> & string> = IndexRow<InferDoc<C, K>, IndexKeys<Collections<C>[K], InferDoc<C, K>>>;
 - InferSchema  type InferSchema<T> = T extends StandardSchemaV1<unknown, infer Out> ? Out : never;
 - InitOptions  interface InitOptions { root: string; force?: boolean; }
 - InitResult  interface InitResult { created: string[]; updated: string[]; skipped: string[]; detected: string; notes: string[]; install: string[]; }
@@ -55,7 +55,7 @@
 - Parser  interface Parser { name: string; extensions: readonly string[]; hasBody: boolean; parse(input: { content: string; path: string; }): Promisable<ParsedFile | ParsedFile[]>; }
 - Position  interface Position { line: number; column?: number; }
 - Promisable  type Promisable<T> = T | Promise<T>;
-- Query  interface Query<T, K extends keyof T = keyof T, I extends keyof T = K> { select<S extends keyof T>(...keys: S[]): Query<T, Extract<S, K>, I>; where(predicate: Partial<Pick<T, I>> | ((doc: Pick<T, I>) => boolean)): Query<T, K, I>; sortBy<F extends I>(field: F, direction?: "asc" | "desc"): Query<T, K, I>; limit(n: number): Query<T, K, I>; skip(n: number): Query<T, K, I>; groupBy<F extends I>(field: F): Map<T[F], Pick<T, K>[]>; all(): Pick<T, K>[]; first(): Pick<T, K> | undefined; count(): number; ids(): string[]; load(id: string): Promise<T>; loadAll(): Promise<T[]>; }
+- Query  interface Query<T, K extends keyof T = keyof T, I extends keyof T = K> { select<S extends keyof T>(...keys: S[]): Query<T, Extract<S, K>, I>; where(predicate: Partial<Row<T, I>> | ((doc: Row<T, I>) => boolean)): Query<T, K, I>; sortBy<F extends I>(field: F, direction?: "asc" | "desc"): Query<T, K, I>; limit(n: number): Query<T, K, I>; skip(n: number): Query<T, K, I>; groupBy<F extends I>(field: F): Map<T[F], Row<T, K>[]>; all(): Row<T, K>[]; first(): Row<T, K> | undefined; count(): number; ids(): string[]; load(id: string): Promise<T>; loadAll(): Promise<T[]>; }
 - ReadingTime  interface ReadingTime { minutes: number; words: number; characters: number; }
 - ReadingTimeOptions  interface ReadingTimeOptions { wpm?: number; }
 - RefreshOptions  interface RefreshOptions { loaders?: readonly string[]; context?: Record<string, unknown>; }
