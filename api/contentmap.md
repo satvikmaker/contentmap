@@ -32,7 +32,7 @@
 - ImagePlaceholder  interface ImagePlaceholder { dataUri: string; color: string; opaque: boolean; }
 - ImageProcessor  interface ImageProcessor { name: string; measure(buffer: Uint8Array, path: string): Promisable<ImageMeasurement | undefined>; placeholder?(buffer: Uint8Array, path: string): Promisable<ImagePlaceholder | undefined>; }
 - InferDoc  type InferDoc<C, K extends keyof Collections<C> & string> = Collections<C>[K] extends CollectionDefinition<infer S, infer Out> ? (unknown extends Out ? InferSchema<S> : Out) extends (infer Data) ? Data extends Record<string, unknown> ? Data & { _meta: DocumentMeta; } : never : never : never;
-- InferIndex  type InferIndex<C, K extends keyof Collections<C> & string> = [IndexListOf<C, K>] extends [never] ? Omit<InferDoc<C, K>, HeavyOf<C, K>> : Pick<InferDoc<C, K>, (IndexListOf<C, K> | "_meta") & keyof InferDoc<C, K>>;
+- InferIndex  type InferIndex<C, K extends keyof Collections<C> & string> = Pick<InferDoc<C, K>, IndexKeys<Collections<C>[K], InferDoc<C, K>> & keyof InferDoc<C, K>>;
 - InferSchema  type InferSchema<T> = T extends StandardSchemaV1<unknown, infer Out> ? Out : never;
 - InitOptions  interface InitOptions { root: string; force?: boolean; }
 - InitResult  interface InitResult { created: string[]; updated: string[]; skipped: string[]; detected: string; notes: string[]; install: string[]; }
@@ -88,7 +88,7 @@
 - collectionNameOf  declare function collectionNameOf(ref: unknown): string | undefined;
 - createBuilder  declare function createBuilder(options?: BuilderOptions): Builder;
 - createTransformContext  declare function createTransformContext(input: ContextInput): TransformContext;
-- defineCollection  declare function defineCollection<TSchema extends StandardSchemaV1, TOut = InferSchema<TSchema>>(collection: CollectionDefinition<TSchema, TOut>): HasUnserializable<TOut> extends true ? InvalidType<NotSerializable, TOut> : CollectionDefinition<TSchema, TOut>;
+- defineCollection  declare function defineCollection<TSchema extends StandardSchemaV1, TOut = InferSchema<TSchema>, const TIndex extends readonly string[] = readonly string[], const THeavy extends readonly string[] = readonly string[]>(collection: CollectionDefinition<TSchema, TOut> & { index?: TIndex; heavy?: THeavy; }): HasUnserializable<TOut> extends true ? InvalidType<NotSerializable, TOut> : CollectionDefinition<TSchema, TOut> & { index?: TIndex; heavy?: THeavy; };
 - defineConfig  declare function defineConfig<const T extends UserConfig>(config: NoExtra<T, UserConfig>): T;
 - defineLoader  declare function defineLoader(loader: Loader): Loader;
 - defineParser  declare function defineParser(parser: Parser): Parser;
