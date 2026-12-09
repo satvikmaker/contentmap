@@ -10,8 +10,18 @@
  *  - `load()` is the ONLY method that triggers a dynamic import
  */
 
+import type { IndexMeta } from '../infer.ts'
+
 /** A lazily imported document module, as the generated index emits it. */
 export type ModuleLoader<T> = () => Promise<{ default: T }>
+
+/**
+ * One row as a query hands it back: `Pick<T, K>`, except that `_meta` is what
+ * the index actually carries. `T` is the whole document, whose `_meta` has
+ * more, and reading `row._meta.fileName` compiled and gave undefined. The rest
+ * is on the document: `load(id)`.
+ */
+type Row<T, K extends keyof T> = { [P in K]: P extends '_meta' ? IndexMeta : T[P] }
 
 /**
  * `K` is what a row will be projected to; `I` is what the index actually
@@ -30,14 +40,14 @@ export type ModuleLoader<T> = () => Promise<{ default: T }>
 export interface Query<T, K extends keyof T = keyof T, I extends keyof T = K> {
   /** Narrow the projection. Chaining only ever narrows further. */
   select<S extends keyof T>(...keys: S[]): Query<T, Extract<S, K>, I>
-  where(predicate: Partial<Pick<T, I>> | ((doc: Pick<T, I>) => boolean)): Query<T, K, I>
+  where(predicate: Partial<Row<T, I>> | ((doc: Row<T, I>) => boolean)): Query<T, K, I>
   sortBy<F extends I>(field: F, direction?: 'asc' | 'desc'): Query<T, K, I>
   limit(n: number): Query<T, K, I>
   skip(n: number): Query<T, K, I>
-  groupBy<F extends I>(field: F): Map<T[F], Pick<T, K>[]>
+  groupBy<F extends I>(field: F): Map<T[F], Row<T, K>[]>
 
-  all(): Pick<T, K>[]
-  first(): Pick<T, K> | undefined
+  all(): Row<T, K>[]
+  first(): Row<T, K> | undefined
   count(): number
   ids(): string[]
 
@@ -146,14 +156,14 @@ function make<T, K extends keyof T, I extends keyof T>(state: State<T>): Query<T
         if (g) g.push(rows[i]!)
         else out.set(k, [rows[i]!])
       }
-      return out as Map<T[typeof field], Pick<T, K>[]>
+      return out as Map<T[typeof field], Row<T, K>[]>
     },
     all() {
-      return project(state.rows, state.keys) as Pick<T, K>[]
+      return project(state.rows, state.keys) as Row<T, K>[]
     },
     first() {
       const [row] = state.rows
-      return row === undefined ? undefined : (project([row], state.keys)[0] as Pick<T, K>)
+      return row === undefined ? undefined : (project([row], state.keys)[0] as Row<T, K>)
     },
     count() {
       return state.rows.length

@@ -176,7 +176,7 @@ try {
   )
   await writeFile(
     join(options, 'consumer.ts'),
-    `import { articles, bare, cards, notes, type Article } from './.contentmap/index.js'\n\n` +
+    `import { articles, bare, cards, notes, type Article, type NoteIndex } from './.contentmap/index.js'\n\n` +
       `type IsNever<T> = [T] extends [never] ? true : false\n\n` +
       `// A name that differs from the config key: the types were all \`never\`.\n` +
       `export const notNever: IsNever<Article> = false\n` +
@@ -190,7 +190,16 @@ try {
       `bare.all()[0]!.title\n` +
       `export const noteContent: string = notes.all()[0]!.content\n` +
       `// @ts-expect-error tag is heavy\n` +
-      `notes.all()[0]!.tag\n`
+      `notes.all()[0]!.tag\n\n` +
+      `// \`_meta\` claimed the full DocumentMeta on rows and documents alike.\n` +
+      `export const rowPath: string = notes.all()[0]!._meta.path\n` +
+      `// @ts-expect-error an index row carries id, path, slug and filePath only\n` +
+      `notes.all()[0]!._meta.fileName\n` +
+      `export const fileName = notes.load('first').then(doc => doc._meta.fileName)\n` +
+      `// @ts-expect-error digest is build-internal and never emitted\n` +
+      `notes.load('first').then(doc => doc._meta.digest)\n` +
+      `// A row still fits the generated index type.\n` +
+      `export const asIndex: NoteIndex = notes.all()[0]!\n`
   )
   const optionsBuilt = spawnSync(process.execPath, [cli, 'build'], {
     cwd: options,
@@ -211,7 +220,9 @@ try {
     console.log(optionsBuilt.stdout, optionsBuilt.stderr)
     process.exitCode = 1
   } else if (optionsTsc.status === 0) {
-    console.log('PASS  generated types follow the config key, `index` and `heavy`')
+    console.log(
+      'PASS  generated types follow the config key, `index`, `heavy` and what `_meta` holds'
+    )
   } else {
     console.log('FAIL  generated types do not match the collection options')
     console.log(optionsTsc.stdout.trim())
