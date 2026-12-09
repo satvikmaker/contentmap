@@ -392,12 +392,14 @@ export async function emitTypes(config: ResolvedConfig, stats: EmitStats): Promi
  * guaranteed by content digests rather than by freshness of the directory, so
  * keeping it across a clean is safe as well as faster.
  */
-export async function cleanOutput(config: ResolvedConfig): Promise<void> {
+/** Remove generated output, keeping the cache. Resolves to whether anything was removed. */
+export async function cleanOutput(config: ResolvedConfig): Promise<boolean> {
   const { dir, cacheDir } = config.output
   const nested = cacheDir === dir || cacheDir.startsWith(dir + sep)
   if (!nested) {
+    const had = await exists(dir)
     await rm(dir, { recursive: true, force: true })
-    return
+    return had
   }
 
   // The cache is inside the output directory: remove the siblings around it.
@@ -406,11 +408,9 @@ export async function cleanOutput(config: ResolvedConfig): Promise<void> {
   try {
     entries = await readdir(dir)
   } catch {
-    return // nothing to clean
+    return false // nothing to clean
   }
-  await Promise.all(
-    entries
-      .filter(entry => entry !== keep)
-      .map(entry => rm(join(dir, entry), { recursive: true, force: true }))
-  )
+  const doomed = entries.filter(entry => entry !== keep)
+  await Promise.all(doomed.map(entry => rm(join(dir, entry), { recursive: true, force: true })))
+  return doomed.length > 0
 }
