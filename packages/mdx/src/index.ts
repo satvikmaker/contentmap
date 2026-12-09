@@ -80,6 +80,7 @@ export function mdx(options: MdxOptions = {}): MdxCompiler {
     async compile(input: RenderInput, callOptions?: unknown): Promise<string> {
       const merged = { ...options, ...(callOptions as MdxOptions | undefined) }
       const imports: Import[] = []
+      const awaits: (number | undefined)[] = []
       // MDX bakes `baseUrl` into a function body that imports anything, and
       // without one `run()` must be given it or throws. The document's own
       // URL, as 1.2.1 used, put the build machine's directory into every such
@@ -95,13 +96,19 @@ export function mdx(options: MdxOptions = {}): MdxCompiler {
         development: merged.development ?? false,
         ...(merged.remarkPlugins ? { remarkPlugins: merged.remarkPlugins as never } : {}),
         // Last, so it also sees an import a user's plugin added.
-        rehypePlugins: [...(merged.rehypePlugins ?? []), collectImports(imports)] as never,
+        rehypePlugins: [...(merged.rehypePlugins ?? []), collectEsm(imports, awaits)] as never,
         ...(merged.recmaPlugins ? { recmaPlugins: merged.recmaPlugins as never } : {})
       })
       // The path is passed so plugins and error messages can name the real
       // file rather than an anonymous buffer.
       const source = { value: await asInFile(input), path: input.path }
       const body = String(await compile(source, settings('function-body')))
+      // getMDXComponent calls the code and uses what it returns, so nothing
+      // in it can be waited for. Without this the build passed and every
+      // renderer, run() included, threw a SyntaxError from the wrapper.
+      if (merged.compat === 'mdx-bundler' && awaits.length > 0) {
+        throw new TopLevelAwaitError(awaits[0])
+      }
       if (merged.compat === 'mdx-bundler' && imports.length > 0) {
         // mdx-bundler bundled what an MDX file imports, and nothing else can
         // make an import render under a synchronous `getMDXComponent`: the
@@ -155,12 +162,13 @@ interface Import {
 }
 
 /**
- * Record the source of every `import` and `export … from` in the document.
+ * Record the source of every `import` and `export … from` in the document,
+ * and the line of every top-level `await` in its ESM.
  *
  * Read from the tree rather than the output, where an `await import(` could
  * as easily be a code sample. ESM only ever sits at the top level of MDX.
  */
-function collectImports(into: Import[]) {
+function collectEsm(into: Import[], awaits: (number | undefined)[]) {
   return () => (tree: { children?: readonly unknown[] }) => {
     for (const child of tree.children ?? []) {
       const node = child as {
@@ -185,8 +193,60 @@ function collectImports(into: Import[]) {
           // node, so the node's line is the first import's, whichever this is.
           into.push({ source: source.value, line: loc?.start.line ?? node.position?.start.line })
         }
+        const awaited = topLevelAwait(statement)
+        if (awaited !== false) awaits.push(awaited ?? node.position?.start.line)
       }
     }
+  }
+}
+
+/**
+ * The line of the first `await` in a statement that is not inside a
+ * function, `undefined` for one with no location, or false for none.
+ *
+ * Only a function starts a new scope for `await`: a class field or static
+ * block may not contain one at all, and a method is a function.
+ */
+function topLevelAwait(node: unknown): number | undefined | false {
+  if (node === null || typeof node !== 'object') return false
+  if (Array.isArray(node)) {
+    for (const item of node) {
+      const found = topLevelAwait(item)
+      if (found !== false) return found
+    }
+    return false
+  }
+  const { type, loc } = node as { type?: unknown; loc?: { start: { line: number } } }
+  if (
+    type === 'FunctionDeclaration' ||
+    type === 'FunctionExpression' ||
+    type === 'ArrowFunctionExpression'
+  ) {
+    return false
+  }
+  if (
+    type === 'AwaitExpression' ||
+    (type === 'ForOfStatement' && (node as { await?: unknown }).await)
+  ) {
+    return loc?.start.line
+  }
+  for (const [key, value] of Object.entries(node)) {
+    if (key === 'loc' || key === 'range' || key === 'position' || key === 'data') continue
+    const found = topLevelAwait(value)
+    if (found !== false) return found
+  }
+  return false
+}
+
+class TopLevelAwaitError extends Error {
+  override readonly name = 'TopLevelAwaitError'
+  readonly hint =
+    'Compute the value in the transform and pass it in as a prop, or leave compat off if every page renders with run().'
+  constructor(line: number | undefined) {
+    super(
+      `Top-level await${line === undefined ? '' : ` (line ${line})`} cannot run under ` +
+        "compat: 'mdx-bundler': getMDXComponent calls the code synchronously, so nothing in it can be awaited."
+    )
   }
 }
 

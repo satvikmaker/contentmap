@@ -237,6 +237,21 @@ describe("compat: 'mdx-bundler'", () => {
     expect(await render(code)).toContain('arguments[0]')
   })
 
+  it('refuses a top-level await, which a synchronous getMDXComponent cannot wait for', async () => {
+    // The wrapper is a plain function, so the build passed and every
+    // renderer, run() included, threw a SyntaxError on the page.
+    const source = '# Hi\n\nexport const answer = await Promise.resolve(42)'
+    await expect(mdx({ compat: 'mdx-bundler' }).compile(input(source))).rejects.toThrow(
+      /Top-level await \(line 3\)/
+    )
+    // An await inside a function is fine, and the default mode keeps
+    // supporting the top-level one through run().
+    const inside = 'export const later = async () => await Promise.resolve(42)\n\n# Hi'
+    await expect(mdx({ compat: 'mdx-bundler' }).compile(input(inside))).resolves.toContain('later')
+    const mod = await run(await mdx().compile(input(source)), runtime as never)
+    expect(mod.answer).toBe(42)
+  })
+
   it('keeps named exports under both', async () => {
     const code = await mdx({ compat: 'mdx-bundler' }).compile(input('export const answer = 42'))
     expect((bundler(code) as unknown as { answer: number }).answer).toBe(42)
