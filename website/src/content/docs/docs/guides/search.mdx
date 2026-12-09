@@ -152,7 +152,7 @@ The point of keeping `content` in `fields` is that the browser downloads an inde
 gzip -c public/search.json | wc -c
 ```
 
-Storing a body field is the usual way an index gets large by accident. MiniSearch and Orama warn when `store` names one of `content`, `html`, `mdx`, `body` or `raw`. In 1.2.1 that warning only appears under `contentmap dev`; `contentmap build` and the framework integrations do not print log messages, so the size check above is the reliable one.
+Storing a body field is the usual way an index gets large by accident. MiniSearch and Orama warn when `store` names one of `content`, `html`, `mdx`, `body` or `raw`. `contentmap build`, `contentmap dev` and every framework integration print that warning. Before 1.3.0 only `contentmap dev` did, so on older versions the size check above is the reliable one.
 
 ## Choosing an engine
 
@@ -170,15 +170,13 @@ import { pagefind } from '@contentmap/search'
 afterBuild: pagefind({
   collections: [posts],
   fields: ['title', 'content'],
-  store: ['title', '_meta.path'],
-  url: row => `/blog/${row['_meta.path']}`,
+  store: ['title'],
+  url: doc => `/blog/${doc._meta.path}`,
   out: 'public/pagefind'
 })
 ```
 
-<Aside type="caution">
-In 1.2.1, Pagefind's `url` and `filters` see only the fields in `fields` and `store`, keyed by their dotted names. Store `'_meta.path'` and read `row['_meta.path']`, as above, and list any filter field in `store` as well. See the [package page](/contentmap/docs/packages/search/#pagefind) for the client code.
-</Aside>
+`url` and `filters` receive the whole document, so neither needs its fields in `store`. Before 1.3.0 they received only the stored and indexed fields, and `doc._meta.path` threw. See the [package page](/contentmap/docs/packages/search/#pagefind) for the client code.
 
 <Aside type="note">
 If your site is fully static and you are happy to index the rendered pages, Pagefind's own CLI can crawl the built HTML after your framework's build, and you do not need this hook. The hook is for indexing content rather than pages: server-rendered sites, search in development, and indexes that carry fields a page does not show.

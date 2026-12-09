@@ -25,7 +25,7 @@ The difference that decides most migrations is Next.js 16: `withContentlayer` ad
 | What `allPosts` or a listing imports | the index, without bodies                                     | `_index.json`, every body included                                       |
 | Querying                         | generated queries: `where`, `select`, `sortBy`, `groupBy`, `limit`, `load` | the array                                                       |
 | Markdown                         | rendered when a transform calls `ctx.markdown()`, by the renderer you choose | every Markdown body rendered to `body.html`                   |
-| MDX                              | `@contentmap/mdx`, compatible with `getMDXComponent`; imports in MDX are not bundled | mdx-bundler; imports in MDX are bundled               |
+| MDX                              | `@contentmap/mdx`, compatible with `getMDXComponent`; from 1.3.0 imports in MDX are bundled too | mdx-bundler; imports in MDX are bundled               |
 | Dates                            | `Date` objects                                                    | ISO strings                                                              |
 | Images                           | `ctx.image()`: dimensions and a thumbhash placeholder             | the `image` field: dimensions and a blurhash placeholder                 |
 | Remote content                   | the `http()` loader, with `revalidate` and `--frozen`             | `contentlayer2/source-remote-files`                                     |
@@ -138,7 +138,6 @@ contentmap follows semver, and since 1.0 every exported signature of every packa
 ## Where Contentlayer2 is the better choice
 
 - **A site that builds today.** On Next.js 15, or on 16 with `next build --webpack`, Contentlayer2 still works. If you are not changing the toolchain, staying is reasonable; the risk is the next Next.js or Node upgrade, with no release since May 2025.
-- **Imports inside MDX.** Contentlayer2 bundles them with mdx-bundler, so an `.mdx` file can import a component. `@contentmap/mdx` compiles each file on its own, and you pass components in when rendering.
 - **Libraries built on it.** pliny, used by tailwind-nextjs-starter-blog, depends on contentlayer2. Its MDX renderer keeps working with contentmap's output, but its Contentlayer helpers, such as `coreContent` and `sortPosts`, are written for Contentlayer's document shape; the [starter's migration](/contentmap/docs/migrate/from-contentlayer2/#a-real-migration-tailwind-nextjs-starter-blog) reimplemented them in a new `lib/content.ts`.
 
 ## Moving over
