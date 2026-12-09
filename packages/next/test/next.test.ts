@@ -213,7 +213,7 @@ describe('warnings', () => {
     await fixture.write('content/typo.md', '---\ntitel: Typo\n---\nbody')
     const output = await stderrOf(() => withContentmap({}, { root: fixture.dir, watch: false }))
     expect(output).toContain('typo.md')
-    expect(output).toContain(`Did you mean "titel"?`)
+    expect(output).toContain('"titel"')
   })
 
   fixtureTest('so does dev, on each build', async ({ fixture }) => {
@@ -225,7 +225,7 @@ describe('warnings', () => {
       const output = await stderrOf(() =>
         withContentmap({}, { root: fixture.dir, watch: false, logging: false })
       )
-      expect(output).toContain(`Did you mean "titel"?`)
+      expect(output).toContain('"titel"')
     } finally {
       process.env['NODE_ENV'] = env
     }

@@ -10,7 +10,10 @@ const SRC = pathToFileURL(join(import.meta.dirname, '../../contentmap/src/index.
 // `contentmap build` prints the warning; `vite build` printed nothing, since
 // the plugin reported only when there were errors.
 const TYPO = '---\ntitel: Typo\n---\nbody'
-const HINT = 'Did you mean "titel"?'
+// The misspelt key as the did-you-mean hint quotes it. Matching the key rather
+// than the sentence keeps these tests about whether the warning is printed,
+// not about the hint's wording, which core corrects separately.
+const HINT = '"titel"'
 
 async function seed(fixture: Fixture) {
   await fixture.write(
