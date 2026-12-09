@@ -15,12 +15,16 @@ Generated types:
 - A collection whose `name` differs from its key in `collections` now has types. Every type for it was `never`.
 - The index type follows a collection's `index` or `heavy` list. That is `PostIndex`, and what `all()`, `first()`, `where()` and `groupBy()` return. Collections declared with `defineCollection` had both lists ignored and got the default index type. `index: []` now types as `_meta` only.
 - `_meta` lists only what is emitted. On an index row it is `{ id, path, slug, filePath }`. On a loaded document it is everything except `digest`.
-- A collection built with `format: 'bundle'` (set in `output`, on the collection, or with `--format`) has whole documents in its index, and its rows are now typed that way: `PostIndex` is `Post`, with every field and the document's `_meta`, whatever `index` and `heavy` say. The two points above apply to `modules`, the default, and to `both`, which writes the same output as `modules`.
+- A collection built with `format: 'bundle'` (set in `output`, on the collection, or with `--format`) has whole documents in its index, and its rows are now typed that way: `PostIndex` is `Post`, with every field and the document's `_meta`, whatever `index` and `heavy` say. The `index`, `heavy` and `_meta` points above apply to `modules`, the default, and to `both`, which writes the same output as `modules`.
+- `AnyDocument` and `DocumentOf<C>`, what `afterBuild`'s `documents()` and a transform's `ctx.documents()`, `ctx.resolve()` and `ctx.resolveMany()` return, no longer declare `_meta.digest`. Those documents never carried it, and neither does a related document embedded in another.
 
 **Code that compiled before may stop compiling.** The old types promised fields that were not there, so this code read `undefined` at runtime:
 
 - Reading a field from an index row, or filtering or sorting on it, when the collection's `index` list leaves it out or its `heavy` list names it. `load(id)` returns the whole document.
 - Reading `fileName`, `directory`, `extension` or `digest` from an index row's `_meta`, or `digest` from a loaded document's `_meta`. Use `load(id)`, or derive the first three from `_meta.filePath`.
+- Reading `_meta.digest` from a document typed `AnyDocument` or `DocumentOf<C>`.
+
+One of those did hold a value: a `sort` comparator and `ctx.siblings()` still receive `_meta.digest`, typed `AnyDocument`. It is a build-internal hash of the source file, and the type no longer offers it there either.
 
 A `bundle` collection keeps everything its rows really carry. Only `digest` goes, which was never there. For one of those, a `PostIndex` built by hand, in a test or a story, now needs every field of the document.
 
