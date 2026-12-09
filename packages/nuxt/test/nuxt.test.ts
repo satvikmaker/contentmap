@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { describe, expect } from 'vitest'
+import { describe, expect, vi } from 'vitest'
 import { fixtureTest, type Fixture } from '../../contentmap/test/helpers.ts'
 import { contentmapModule } from '../src/index.ts'
 
@@ -16,7 +16,7 @@ const posts = defineCollection({
   name: 'posts', directory: 'content', include: '**/*.md',
   schema: z.object({ title: z.string() })
 })
-export default defineConfig({ collections: { posts } })
+export default defineConfig({ collections: { posts }, onValidationError: 'skip' })
 `
   )
   await fixture.write('content/a.md', '---\ntitle: A\n---\nbody')
@@ -73,6 +73,50 @@ describe('watching', () => {
       const index = join(fixture.dir, '.contentmap/posts/index.js')
       expect(await until(async () => (await readFile(index, 'utf8')).includes('"b"'))).toBe(true)
     } finally {
+      await hooks.get('close')?.()
+    }
+  })
+})
+
+// A misspelt key, kept with a warning under `onValidationError: 'skip'`.
+// `contentmap build` prints the warning; the integration printed nothing.
+const TYPO = '---\ntitel: Typo\n---\nbody'
+const HINT = 'Did you mean "titel"?'
+
+function stderr(): { output: string[]; restore(): void } {
+  const output: string[] = []
+  const spy = vi.spyOn(process.stderr, 'write').mockImplementation(chunk => {
+    output.push(String(chunk))
+    return true
+  })
+  return { output, restore: () => spy.mockRestore() }
+}
+
+describe('warnings', () => {
+  fixtureTest('nuxt build prints them', async ({ fixture }) => {
+    await seed(fixture)
+    await fixture.write('content/typo.md', TYPO)
+    const { nuxt } = nuxtFor(fixture.dir, false)
+    const err = stderr()
+    try {
+      await contentmapModule().setup({}, nuxt as never)
+    } finally {
+      err.restore()
+    }
+    expect(err.output.join('')).toContain('typo.md')
+    expect(err.output.join('')).toContain(HINT)
+  })
+
+  fixtureTest('nuxt dev prints them on a rebuild', async ({ fixture }) => {
+    await seed(fixture)
+    const { nuxt, hooks } = nuxtFor(fixture.dir, true)
+    const err = stderr()
+    try {
+      await contentmapModule().setup({}, nuxt as never)
+      await fixture.write('content/typo.md', TYPO)
+      expect(await until(async () => err.output.join('').includes(HINT))).toBe(true)
+    } finally {
+      err.restore()
       await hooks.get('close')?.()
     }
   })

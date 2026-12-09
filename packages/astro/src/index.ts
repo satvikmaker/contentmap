@@ -50,6 +50,8 @@ interface Session {
   timer?: ReturnType<typeof setTimeout> | undefined
   /** A config file changed: the next rebuild reads the config again. */
   reload?: boolean
+  /** The build last reported. load() runs per collection; one report is enough. */
+  reported?: Promise<BuildResult>
 }
 
 interface Subscription {
@@ -113,7 +115,7 @@ export function contentmapLoader(options: AstroLoaderOptions = {}): ContentmapAs
       const session = await acquire(options, dev || Boolean(context.refreshContextData))
 
       const result = await session.build
-      report(context, result)
+      report(context, session, result)
       await store(context, session, name)
 
       if (context.watcher) subscribe(context, session, name)
@@ -122,16 +124,23 @@ export function contentmapLoader(options: AstroLoaderOptions = {}): ContentmapAs
 
   let key: string | undefined
 
-  /** Errors fail a production build; in dev they are reported and the sync goes on. */
-  function report(context: AstroLoaderContext, result: BuildResult): void {
-    if (result.errors === 0) return
+  /**
+   * Errors fail a production build; in dev they are reported and the sync
+   * goes on. Warnings are reported in both, as `contentmap build` prints
+   * them: a misspelt key that the CLI warned about was silent under
+   * `astro build`.
+   */
+  function report(context: AstroLoaderContext, session: Session, result: BuildResult): void {
     // `astro build` fails on exactly what makes `contentmap build` exit 1;
     // this used to warn and carry on, so an invalid document vanished from
     // the site. Astro hands a loader a watcher only in dev, which reports and
     // carries on, as `contentmap dev` does.
-    if (context.watcher === undefined) throw new BuildFailedError(result)
+    if (result.errors > 0 && context.watcher === undefined) throw new BuildFailedError(result)
+    if (session.reported === session.build) return
+    session.reported = session.build
     const text = formatDiagnostics(result)
-    if (context.logger.error) context.logger.error(text)
+    if (!text) return
+    if (result.errors > 0 && context.logger.error) context.logger.error(text)
     else context.logger.warn(text)
   }
 
@@ -175,7 +184,7 @@ export function contentmapLoader(options: AstroLoaderOptions = {}): ContentmapAs
     for (const event of events) watcher.on(event, onEvent)
     session.collections.set(name, {
       refresh: async result => {
-        report(context, result)
+        report(context, session, result)
         await store(context, session, name)
       },
       off: () => {

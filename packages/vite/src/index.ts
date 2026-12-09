@@ -50,6 +50,7 @@ interface HotChannelLike {
 
 interface LoggerLike {
   info(msg: string): void
+  warn?(msg: string): void
   error?(msg: string): void
 }
 
@@ -188,16 +189,16 @@ export function contentmap(options: ContentmapPluginOptions = {}): VitePluginLik
         held = true
       }
       const result = await session.build
-      if (result.errors > 0) {
-        // `vite build` fails on exactly what makes `contentmap build` exit 1.
-        // Without this an invalid document simply vanished from the site, and
-        // the build reported success.
-        if (config.command === 'build') throw new BuildFailedError(result)
-        // Every environment awaits the same build; one report is enough.
-        if (!session.reported) {
-          session.reported = true
-          report(config.logger, result)
-        }
+      // `vite build` fails on exactly what makes `contentmap build` exit 1.
+      // Without this an invalid document simply vanished from the site, and
+      // the build reported success.
+      if (result.errors > 0 && config.command === 'build') throw new BuildFailedError(result)
+      // Warnings as well as errors, as `contentmap build` prints them: a
+      // misspelt key warned under the CLI and was silent under `vite build`.
+      // Every environment awaits the same build; one report is enough.
+      if (!session.reported) {
+        session.reported = true
+        report(config.logger, result)
       }
     },
 
@@ -217,9 +218,8 @@ export function contentmap(options: ContentmapPluginOptions = {}): VitePluginLik
       let live = false
       builder.on(event => {
         if (event.type !== 'build:end') return
-        if (event.result.errors > 0) {
-          if (live) report(server.config?.logger, event.result)
-        } else if (logging) {
+        if (live) report(server.config?.logger, event.result)
+        if (event.result.errors === 0 && logging) {
           server.config?.logger?.info(
             `contentmap: ${event.result.documents} document(s) in ${Math.round(event.result.durationMs)}ms`
           )
@@ -252,10 +252,12 @@ export function contentmap(options: ContentmapPluginOptions = {}): VitePluginLik
   return plugin
 }
 
-/** Print a failed build where the host prints its own errors. */
+/** Print a build's errors and warnings where the host prints its own. */
 function report(logger: LoggerLike | undefined, result: BuildResult): void {
   const text = formatDiagnostics(result)
-  if (logger?.error) logger.error(text)
+  if (!text) return
+  const print = result.errors > 0 ? logger?.error : (logger?.warn ?? logger?.error)
+  if (print) print.call(logger, text)
   else process.stderr.write(`${text}\n`)
 }
 

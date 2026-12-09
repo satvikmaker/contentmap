@@ -22,7 +22,7 @@ const posts = defineCollection({
   name: 'posts', directory: 'content', include: '**/*.md',
   schema: z.object({ title: z.string() })${transform}
 })
-export default defineConfig({ collections: { posts } })
+export default defineConfig({ collections: { posts }, onValidationError: 'skip' })
 `
 
 async function seed(fixture: Fixture) {
@@ -181,5 +181,33 @@ describe('production', () => {
       loader.load(contextFor('posts').context as never)
     ])
     expect(loader.buildCount).toBe(1)
+  })
+})
+
+// A misspelt key, kept with a warning under `onValidationError: 'skip'`.
+// `contentmap build` prints the warning; the integration printed nothing.
+const TYPO = '---\ntitel: Typo\n---\nbody'
+const HINT = 'Did you mean "titel"?'
+
+describe('warnings', () => {
+  fixtureTest('astro build prints them, once for several collections', async ({ fixture }) => {
+    await seed(fixture)
+    await fixture.write('content/typo.md', TYPO)
+    const loader = contentmapLoader({ root: fixture.dir })
+    const first = contextFor('posts')
+    const second = contextFor('posts')
+    await Promise.all([loader.load(first.context as never), loader.load(second.context as never)])
+    const reports = [...first.logged, ...second.logged].filter(line => line.includes(HINT))
+    expect(reports).toHaveLength(1)
+    expect(reports[0]).toContain('typo.md')
+  })
+
+  fixtureTest('astro dev prints them on a rebuild', async ({ fixture }) => {
+    await seed(fixture)
+    const watcher = new FakeWatcher()
+    const { context, logged } = contextFor('posts', { watcher })
+    await contentmapLoader({ root: fixture.dir }).load(context as never)
+    watcher.emit('add', await fixture.write('content/typo.md', TYPO))
+    expect(await until(() => logged.some(line => line.includes(HINT)))).toBe(true)
   })
 })

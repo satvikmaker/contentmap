@@ -2,6 +2,7 @@ import {
   BuildFailedError,
   createBuilder,
   formatDiagnostics,
+  type BuildResult,
   type Builder,
   type BuilderOptions
 } from 'contentmap'
@@ -83,20 +84,17 @@ export class ContentmapWebpackPlugin {
           // Awaited, unlike contentlayer's fire-and-forget dev path, which is
           // why its first dev render could show stale or missing data.
           const result = await builder.build()
-          if (result.errors > 0) {
-            // A one-off compile fails on exactly what makes `contentmap build`
-            // exit 1; a watching one reports and keeps watching, as
-            // `contentmap dev` does.
-            if (!watching) throw new BuildFailedError(result)
-            process.stderr.write(`${formatDiagnostics(result)}\n`)
-          }
+          // A one-off compile fails on exactly what makes `contentmap build`
+          // exit 1; a watching one reports and keeps watching, as
+          // `contentmap dev` does.
+          if (result.errors > 0 && !watching) throw new BuildFailedError(result)
+          // Warnings as well as errors, as `contentmap build` prints them.
+          report(result)
           if (watch && watching) {
             // A late subscriber is replayed the first build, reported above.
             let live = false
             builder.on(event => {
-              if (live && event.type === 'build:end' && event.result.errors > 0) {
-                process.stderr.write(`${formatDiagnostics(event.result)}\n`)
-              }
+              if (live && event.type === 'build:end') report(event.result)
             })
             live = true
             await builder.watch()
@@ -136,6 +134,12 @@ export class ContentmapWebpackPlugin {
  */
 function sessionKey(options: BuilderOptions): string {
   return JSON.stringify([options.root ?? process.cwd(), options.config ?? '', options.outDir ?? ''])
+}
+
+/** A build's errors and warnings, in the CLI's format. Nothing when it had none. */
+function report(result: BuildResult): void {
+  const text = formatDiagnostics(result)
+  if (text) process.stderr.write(`${text}\n`)
 }
 
 export default ContentmapWebpackPlugin
