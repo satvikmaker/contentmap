@@ -36,8 +36,10 @@ export interface MigrateOptions {
    * Where the generated config will be written.
    *
    * Imports carried over from the original config are relative to it, so they
-   * are re-pointed from here and still name the same files. Defaults to beside
-   * the original.
+   * are re-pointed from here and still name the same files. Anywhere but
+   * beside the original, the config also gets a `root` pointing back at the
+   * original's directory, which collection directories, the output and assets
+   * are read from. Defaults to beside the original.
    */
   outFile?: string
 }

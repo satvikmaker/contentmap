@@ -1,0 +1,9 @@
+{
+  "authors": { "jane": { "name": "Jane", "id": "jane" } },
+  "posts": { "hello": { "title": "Hello", "authorName": "Jane", "words": 3 } },
+  "notes": { "one": { "author": "jane", "by": "Jane" } },
+  "loud": { "one": { "author": "jane", "shouted": "JANE" } },
+  "pages": { "one": { "author": "jane", "path": "one", "by": "Jane" } },
+  "counts": { "one": { "author": "jane", "authors": 1 } },
+  "words": { "hello": { "title": "Hello", "author": "jane", "words": 3 } }
+}
