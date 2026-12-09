@@ -1,5 +1,32 @@
 # @contentmap/unified
 
+## 1.3.0
+
+### Minor Changes
+
+- 0539fc1: `ctx.markdown({ renderer })` options reach the renderer.
+
+  contentmap passes `renderer` to the renderer's `toHtml()` as its per-call options, and documents it that way, but `markdown()` and `unifiedRenderer()` read only the options they were configured with, so the option did nothing. Both now render that call with the given options over the configured ones, as `ctx.mdx(options)` does for MDX: `ctx.markdown({ renderer: { breaks: true } })` with `@contentmap/markdown`, `ctx.markdown({ renderer: { headingIds: false } })` with `@contentmap/unified`. An option the call gives replaces the configured one, so a list (`extensions`, `remarkPlugins`, `rehypePlugins`) given per call replaces the configured list. The same options object reused across documents builds its pipeline once. Anything other than an options object fails with a TypeError. `ctx.toc()`, `ctx.plain()` and the other helpers keep reading the configured render.
+
+  The unified README now lists its options.
+
+### Patch Changes
+
+- ed3e42e: Packages no longer ship sourcemaps, which were most of what they published. `contentmap` goes from 634.6 KB to 253.2 KB unpacked and `@contentmap/migrate` from 288.8 KB to 105.1 KB. The declaration maps pointed at `src/`, which was never published, so they could not resolve. The JavaScript in `dist/` is unminified ESM, so a stack trace into it stays readable without a map.
+
+  Every package now names its author, Satvik Jagannath, in `package.json`, and the root `package.json` points at the right repository.
+
+- f378299: `remarkPlugins` and `rehypePlugins` accept typed plugins, including the README's own example.
+
+  `UnifiedPlugin` was unified's bare `Plugin`, whose default transformer is typed over the unist `Node`. A plugin typed for hast's `Root`, as `rehype-slug`, `rehype-raw` and most of the ecosystem are, is not assignable to that under `strictFunctionTypes`. So `rehypePlugins: [rehypeSlug]` from the README failed to type-check. The type is now `Plugin<any[], any, any>`, bare or in an `[plugin, ...options]` tuple, which matches unified's own `Pluggable`. A string such as `'rehype-slug'` is still rejected.
+
+- Updated dependencies [6a6d738]
+- Updated dependencies [14b0ece]
+- Updated dependencies [ed3e42e]
+- Updated dependencies [d0f19a5]
+- Updated dependencies [f0f51d2]
+  - contentmap@1.3.0
+
 ## 1.2.1
 
 ### Patch Changes
