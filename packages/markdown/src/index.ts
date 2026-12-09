@@ -84,11 +84,24 @@ function slugify(text: string): string {
     .replace(/\s+/g, '-')
 }
 
+/**
+ * A slug no earlier heading in the document has, as github-slugger makes it.
+ *
+ * Counting repeats of the base alone gave `## Intro`, `## Intro`, `## Intro 1`
+ * the ids `intro`, `intro-1`, `intro-1`: two headings with one id, and a TOC
+ * link that lands on the wrong one. Every id handed out is taken, so a
+ * suffixed one is skipped past.
+ */
 function uniqueSlug(text: string, seen: Map<string, number>): string {
   const base = slugify(text) || 'section'
-  const count = seen.get(base) ?? 0
-  seen.set(base, count + 1)
-  return count === 0 ? base : `${base}-${count}`
+  let id = base
+  while (seen.has(id)) {
+    const count = (seen.get(base) ?? 0) + 1
+    seen.set(base, count)
+    id = `${base}-${count}`
+  }
+  seen.set(id, 0)
+  return id
 }
 
 function escapeAttr(value: string): string {
