@@ -59,8 +59,9 @@ jobs:
         env:
           # Lifts the GitHub API's anonymous rate limit for the releases page.
           GITHUB_TOKEN: ${{ github.token }}
-      - if: github.event_name != 'pull_request'
-        uses: actions/configure-pages@v5
+      # No configure-pages step: `site` and `base` are fixed in astro.config.mjs,
+      # so its outputs would go unused, and with this job's `contents: read`
+      # token it can't read the Pages settings it looks up.
       - if: github.event_name != 'pull_request'
         uses: actions/upload-pages-artifact@v4
         with:
