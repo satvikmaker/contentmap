@@ -128,13 +128,6 @@ export class ContentmapWebpackPlugin {
 }
 
 /**
- * Identity of the project a compiler is building.
- *
- * Only the fields that can point at different content; anything else is either
- * irrelevant to which builder to share, or already reflected in the config the
- * builder resolves.
- */
-/**
  * Report the builder's warnings on stderr, where this adapter reports
  * diagnostics. They are what the builder says when it carries on degraded, and
  * were dropped: only `build:end` was read, so a broken config edit changed
@@ -146,6 +139,13 @@ function warnOnStderr(event: BuilderEvent): void {
   }
 }
 
+/**
+ * Identity of the project a compiler is building.
+ *
+ * Only the fields that can point at different content; anything else is either
+ * irrelevant to which builder to share, or already reflected in the config the
+ * builder resolves.
+ */
 function sessionKey(options: BuilderOptions): string {
   return JSON.stringify([options.root ?? process.cwd(), options.config ?? '', options.outDir ?? ''])
 }
