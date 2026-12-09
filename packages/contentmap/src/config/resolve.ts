@@ -1,4 +1,4 @@
-import { stat } from 'node:fs/promises'
+import { realpath, stat } from 'node:fs/promises'
 import { availableParallelism } from 'node:os'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import type {
@@ -128,7 +128,7 @@ export async function resolveConfig(options: BuilderOptions = {}): Promise<Resol
   }
 
   const collections = validateCollections(user.collections, base)
-  refuseOutputOver(output.dir, base, configPath, collections)
+  await refuseOutputOver(output.dir, base, configPath, collections)
   const concurrency = countOption(
     'concurrency',
     options.concurrency ?? user.concurrency ?? availableParallelism(),
@@ -247,13 +247,18 @@ function oneOf<T extends string>(
  * `clean` removes it, and every build writes `index.js` and `package.json`
  * into it. Pointed at the project root or a content directory — one typo in
  * `output.dir` — `--clean` deleted the content and the config with it.
+ *
+ * Compared as written and, when the output directory exists, as the
+ * filesystem resolves both paths. On macOS and Windows `Content` and
+ * `content` are one directory, and a symlink can make two spellings one: the
+ * paths alone said "different", and `--clean` deleted the content.
  */
-function refuseOutputOver(
+async function refuseOutputOver(
   dir: string,
   root: string,
   configPath: string,
   collections: Record<string, ResolvedCollection>
-): void {
+): Promise<void> {
   const guarded: [string, string][] = [
     ['the project root', root],
     ['the config file', configPath]
@@ -263,13 +268,32 @@ function refuseOutputOver(
       guarded.push([`the directory of collection "${collection.name}"`, collection.directory])
     }
   }
+  const real = await onDisk(dir)
   for (const [what, path] of guarded) {
-    if (!isWithin(dir, path)) continue
+    let contains = isWithin(dir, path)
+    let target: string | undefined
+    if (!contains && real !== undefined) {
+      target = await onDisk(path)
+      contains = target !== undefined && isWithin(real, target)
+    }
+    if (!contains) continue
     throw new ConfigError(
-      `output.dir (${dir}) contains ${what}`,
+      `output.dir (${dir}) contains ${what}${target === undefined ? '' : ` (on disk, ${target})`}`,
       'The output directory is removed by `clean` and overwritten by every build. Point it at a directory of its own, such as `.contentmap` (the default).',
       configPath
     )
+  }
+}
+
+/**
+ * The path as the filesystem spells it, or undefined when it does not exist.
+ * `fs/promises` realpath is the native one, which also canonicalises case.
+ */
+async function onDisk(path: string): Promise<string | undefined> {
+  try {
+    return await realpath(path)
+  } catch {
+    return undefined
   }
 }
 
