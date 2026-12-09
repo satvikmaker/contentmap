@@ -22,7 +22,7 @@ export default defineConfig({
 })
 ```
 
-Content builds before Vite resolves the first module, rebuilds on change in dev, and triggers HMR. The `contentmap/generated` alias is registered for you.
+Content builds before Vite resolves the first module and rebuilds on change in dev. After a rebuild the generated modules are invalidated and the page does a full reload (SSR runners re-run too). It is not hot module replacement, so client state is not preserved. The `contentmap/generated` alias is registered for you.
 
 ```ts
 import { posts } from 'contentmap/generated'
