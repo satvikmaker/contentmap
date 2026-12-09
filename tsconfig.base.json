@@ -19,8 +19,12 @@
     "useUnknownInCatchVariables": true,
 
     "declaration": true,
-    "declarationMap": true,
-    "sourceMap": true,
+    // No sourcemaps in the packages. tsdown emits them whenever declarationMap
+    // is on, and they were 60% of contentmap's published bytes: the .d.ts maps
+    // point at src/, which isn't published, and dist/ is readable unminified
+    // ESM, so a stack trace into it is already legible.
+    "declarationMap": false,
+    "sourceMap": false,
     "skipLibCheck": true,
     "esModuleInterop": true,
     "resolveJsonModule": true,
