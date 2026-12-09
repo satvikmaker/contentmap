@@ -344,6 +344,38 @@ describe('vite dev server', () => {
     expect(fake.sent).toEqual([])
   })
 
+  fixtureTest('reports a config edit that failed to load', async ({ fixture }) => {
+    // The builder keeps the last good config and says so, as a warning. Only
+    // build:end was read here, so the warning went nowhere: the config was
+    // saved, nothing changed, and nothing said why.
+    await seed(fixture)
+    const warnings: string[] = []
+    const fake = fakeServer({ root: fixture.dir })
+    const plugin = vitePlugin({ root: fixture.dir })
+    await plugin.config?.({ root: fixture.dir })
+    await plugin.configResolved?.({
+      root: fixture.dir,
+      command: 'serve',
+      logger: { info() {}, warn: message => warnings.push(message) }
+    })
+    await plugin.buildStart?.()
+    await plugin.configureServer?.(fake.server as never)
+    try {
+      const path = await fixture.write(
+        'contentmap.config.ts',
+        "import broken from './does-not-exist.ts'\nexport default broken\n"
+      )
+      fake.touch(path)
+      await vi.waitFor(
+        () =>
+          expect(warnings.join('\n')).toContain('config reload failed, keeping the previous one'),
+        { timeout: 15_000, interval: 25 }
+      )
+    } finally {
+      await plugin.buildEnd?.()
+    }
+  })
+
   fixtureTest(
     'still works on Vite 5, which has one graph and no environments',
     async ({ fixture }) => {
@@ -591,6 +623,19 @@ describe('every integration fails where the CLI fails, and runs afterBuild alike
       "ctx.writeFile('public/titles.json', JSON.stringify(ctx.documents(posts).map(p => p.title))) })"
   )
 
+  // A remote collection whose fetch fails and is allowed to: the build carries
+  // on with no records, and warns. Port 9 is discard, so the connection is
+  // refused at once rather than timing out.
+  const DEGRADED = CONFIG.replace(
+    'import { defineConfig, defineCollection } from',
+    'import { defineConfig, defineCollection, http } from'
+  ).replace(
+    'export default defineConfig({ collections: { posts } })',
+    "const feed = defineCollection({ name: 'feed', schema: z.object({ title: z.string() }), " +
+      "loader: http({ url: 'http://127.0.0.1:9/feed.json', onError: 'empty' }) })\n" +
+      'export default defineConfig({ collections: { posts, feed } })'
+  )
+
   type Drive = (dir: string, dev: boolean, log: (text: string) => void) => Promise<unknown>
 
   /** Each adapter, driven the way its host drives it: a production build, or dev. */
@@ -602,7 +647,7 @@ describe('every integration fails where the CLI fails, and runs afterBuild alike
         await plugin.configResolved?.({
           root: dir,
           command: dev ? 'serve' : 'build',
-          logger: { info() {}, error: log }
+          logger: { info() {}, warn: log, error: log }
         })
       } finally {
         await plugin.buildEnd?.()
@@ -672,6 +717,25 @@ describe('every integration fails where the CLI fails, and runs afterBuild alike
         stderr.mockRestore()
       }
       expect(output.join('\n')).toContain('broken.md')
+    })
+
+    fixtureTest(`${name}: reports a warning the build carried on past`, async ({ fixture }) => {
+      // The http() loader warns when it serves a collection empty or from its
+      // last fetch, because a build that quietly ships stale content is how a
+      // bad deploy goes unnoticed. Through an adapter the warning was dropped.
+      await seed(fixture)
+      await fixture.write('contentmap.config.ts', DEGRADED)
+      const output: string[] = []
+      const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(chunk => {
+        output.push(String(chunk))
+        return true
+      })
+      try {
+        await drive(fixture.dir, false, text => output.push(text))
+      } finally {
+        stderr.mockRestore()
+      }
+      expect(output.join('\n')).toContain('feed: fetch failed')
     })
 
     fixtureTest(`${name}: runs afterBuild exactly as the CLI does`, async ({ fixture }) => {

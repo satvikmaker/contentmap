@@ -4,6 +4,7 @@ import {
   formatDiagnostics,
   type BuildResult,
   type Builder,
+  type BuilderEvent,
   type BuilderOptions
 } from 'contentmap'
 
@@ -81,6 +82,10 @@ export function contentmapModule(options: NuxtModuleOptions = {}): ContentmapNux
         {}) as NuxtModuleOptions
       const { watch = true, ...builderOptions } = { ...fromConfigKey, ...moduleOptions, ...options }
       const builder: Builder = createBuilder({ root: nuxt.options.rootDir, ...builderOptions })
+      // Before the first build, so its warnings are reported too: a remote
+      // collection served from its last fetch, and in watch mode a config
+      // edit that failed to load or a rebuild that threw.
+      builder.on(warnOnStderr)
       const config = await builder.resolve()
       const generated = config.output.dir
 
@@ -137,6 +142,18 @@ export function contentmapModule(options: NuxtModuleOptions = {}): ContentmapNux
     }
   })
   return self
+}
+
+/**
+ * Report the builder's warnings on stderr, where this adapter reports
+ * diagnostics. They are what the builder says when it carries on degraded, and
+ * were dropped: only `build:end` was read, so a broken config edit changed
+ * nothing and said nothing.
+ */
+function warnOnStderr(event: BuilderEvent): void {
+  if (event.type === 'log' && event.level === 'warn') {
+    process.stderr.write(`contentmap: warning: ${event.message}\n`)
+  }
 }
 
 /**
