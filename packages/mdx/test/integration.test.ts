@@ -67,6 +67,18 @@ describe('mdx through a real build', () => {
     expect(diagnostic?.message).toContain('closing tag')
   })
 
+  fixtureTest('reports the position in the file, not in the body', async ({ fixture }) => {
+    // Core strips the frontmatter and trims the body before the compiler sees
+    // it, so `<Unclosed>` on line 5 of the file was reported at 1:1.
+    await fixture.write('contentmap.config.ts', CONFIG)
+    await fixture.write('content/broken.mdx', '---\ntitle: Broken\n---\n\n<Unclosed>\n')
+
+    const result = await createBuilder({ root: fixture.dir }).build()
+
+    const diagnostic = result.diagnostics.find(d => d.code === 'CM_TRANSFORM')
+    expect(diagnostic?.message).toMatch(/\(5:1-5:11\)/)
+  })
+
   fixtureTest('fails a relative import with what to do instead', async ({ fixture }) => {
     // Compiled, it would import from the build machine's content directory
     // when the page renders, wherever that is.
@@ -83,6 +95,7 @@ describe('mdx through a real build', () => {
     const diagnostic = result.diagnostics.find(d => d.code === 'CM_TRANSFORM')
     expect(diagnostic?.file).toBe('post.mdx')
     expect(diagnostic?.message).toContain('./note.js')
+    expect(diagnostic?.message).toContain('line 5')
     expect(diagnostic?.hint).toContain("compat: 'mdx-bundler'")
   })
 

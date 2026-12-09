@@ -103,14 +103,14 @@ Options can also be passed per call — `ctx.mdx({ remarkPlugins: [...] })` — 
 
 ## Errors
 
-A document that will not parse fails the build and names the file:
+A document that will not parse fails the build, naming the file and the line in it, frontmatter included:
 
 ```
 ✖ contentmap — 1 error in 1 document
 
   Transform (1)
   └─ broken.mdx
-     Expected a closing tag for `<Unclosed>` (1:1-1:11)
+     Expected a closing tag for `<Unclosed>` (5:1-5:11)
 ```
 
 ## Just markdown?

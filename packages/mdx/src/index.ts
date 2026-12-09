@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises'
 import { basename, dirname } from 'node:path'
 import { compile } from '@mdx-js/mdx'
 import type { MdxCompiler, RenderInput } from 'contentmap'
@@ -92,7 +93,7 @@ export function mdx(options: MdxOptions = {}): MdxCompiler {
       })
       // The path is passed so plugins and error messages can name the real
       // file rather than an anonymous buffer.
-      const source = { value: input.body, path: input.path }
+      const source = { value: await asInFile(input), path: input.path }
       const body = String(await compile(source, settings('function-body')))
       if (merged.compat === 'mdx-bundler' && imports.length > 0) {
         // mdx-bundler bundled what an MDX file imports, and nothing else can
@@ -113,6 +114,32 @@ export function mdx(options: MdxOptions = {}): MdxCompiler {
       return merged.minify ? await minified(compatible) : compatible
     }
   }
+}
+
+/**
+ * The body, on the lines it occupies in its file.
+ *
+ * Core hands over the body with the frontmatter stripped and the whole thing
+ * trimmed, so every position MDX reports — a parse error, a dev-mode source
+ * location, a plugin's `node.position` — counted from the first line of the
+ * body rather than the file. Leading blank lines put it back where it was and
+ * change nothing in the output. A document that is not a file on disk, such
+ * as one a loader made, is compiled as it is.
+ */
+async function asInFile(input: RenderInput): Promise<string> {
+  if (input.body === '') return input.body
+  let file: string
+  try {
+    file = await readFile(input.path, 'utf8')
+  } catch {
+    return input.body
+  }
+  // The body is the trimmed tail of the file, so its last occurrence is it.
+  const at = file.lastIndexOf(input.body)
+  if (at <= 0) return input.body
+  let lines = 0
+  for (let i = file.indexOf('\n'); i !== -1 && i < at; i = file.indexOf('\n', i + 1)) lines++
+  return '\n'.repeat(lines) + input.body
 }
 
 interface Import {
