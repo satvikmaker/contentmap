@@ -2,14 +2,14 @@ import { readFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { BuildFailedError } from '../../contentmap/src/index.ts'
 import { fixtureTest, type Fixture } from '../../contentmap/test/helpers.ts'
 import { ContentmapWebpackPlugin } from '../src/index.ts'
 
 const SRC = pathToFileURL(join(import.meta.dirname, '../../contentmap/src/index.ts')).href
 
-async function seed(fixture: Fixture) {
+async function seed(fixture: Fixture, { skip = false } = {}) {
   await fixture.write(
     'contentmap.config.ts',
     `import { defineConfig, defineCollection } from ${JSON.stringify(SRC)}
@@ -18,7 +18,7 @@ const posts = defineCollection({
   name: 'posts', directory: 'content', include: '**/*.md',
   schema: z.object({ title: z.string() })
 })
-export default defineConfig({ collections: { posts } })
+export default defineConfig({ collections: { posts }${skip ? ", onValidationError: 'skip'" : ''} })
 `
   )
   await fixture.write('content/a.md', '---\ntitle: A\n---\nbody')
@@ -116,5 +116,50 @@ describe('README', () => {
     }
     new Function('require', 'module', code!)(require, module)
     expect(module.exports.plugins?.[0]).toBeInstanceOf(ContentmapWebpackPlugin)
+  })
+})
+
+// A misspelt key, kept with a warning under `onValidationError: 'skip'`.
+// `contentmap build` prints the warning; the integration printed nothing.
+const TYPO = '---\ntitel: Typo\n---\nbody'
+const HINT = 'Did you mean "titel"?'
+
+function stderr(): { output: string[]; restore(): void } {
+  const output: string[] = []
+  const spy = vi.spyOn(process.stderr, 'write').mockImplementation(chunk => {
+    output.push(String(chunk))
+    return true
+  })
+  return { output, restore: () => spy.mockRestore() }
+}
+
+describe('warnings', () => {
+  fixtureTest('a build prints them', async ({ fixture }) => {
+    await seed(fixture, { skip: true })
+    await fixture.write('content/typo.md', TYPO)
+    const run = compiler(fixture.dir, { mode: 'production', watchMode: false })
+    const err = stderr()
+    try {
+      await run.compile()
+    } finally {
+      err.restore()
+      await run.close()
+    }
+    expect(err.output.join('')).toContain('typo.md')
+    expect(err.output.join('')).toContain(HINT)
+  })
+
+  fixtureTest('watch mode prints them on a rebuild', async ({ fixture }) => {
+    await seed(fixture, { skip: true })
+    const run = compiler(fixture.dir, { mode: 'development', watchMode: true })
+    const err = stderr()
+    try {
+      await run.compile()
+      await fixture.write('content/typo.md', TYPO)
+      expect(await until(async () => err.output.join('').includes(HINT))).toBe(true)
+    } finally {
+      err.restore()
+      await run.close()
+    }
   })
 })

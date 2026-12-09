@@ -29,6 +29,21 @@ const built = async (dir: string): Promise<boolean> =>
     () => false
   )
 
+/** Everything written to stderr while `run` runs. */
+async function stderrOf(run: () => Promise<unknown>): Promise<string> {
+  const output: string[] = []
+  const spy = vi.spyOn(process.stderr, 'write').mockImplementation(chunk => {
+    output.push(String(chunk))
+    return true
+  })
+  try {
+    await run()
+  } finally {
+    spy.mockRestore()
+  }
+  return output.join('')
+}
+
 const MARKER = 'CONTENTMAP_NEXT_BUILD'
 let marker: string | undefined
 beforeEach(() => {
@@ -185,5 +200,34 @@ describe('one content build per next build', () => {
     process.env[MARKER] = `999999999:${fixture.dir}`
     await withContentmap({}, { root: fixture.dir, watch: false, logging: false })
     expect(await built(fixture.dir)).toBe(true)
+  })
+})
+
+describe('warnings', () => {
+  // `contentmap build` prints these. Under `next build` and `next dev` only
+  // errors were ever printed, so a misspelt key went unreported.
+  const SKIP = ", onValidationError: 'skip'"
+
+  fixtureTest('a production build prints them', async ({ fixture }) => {
+    await seed(fixture, SKIP)
+    await fixture.write('content/typo.md', '---\ntitel: Typo\n---\nbody')
+    const output = await stderrOf(() => withContentmap({}, { root: fixture.dir, watch: false }))
+    expect(output).toContain('typo.md')
+    expect(output).toContain(`Did you mean "titel"?`)
+  })
+
+  fixtureTest('so does dev, on each build', async ({ fixture }) => {
+    await seed(fixture, SKIP)
+    await fixture.write('content/typo.md', '---\ntitel: Typo\n---\nbody')
+    const env = process.env['NODE_ENV']
+    process.env['NODE_ENV'] = 'development'
+    try {
+      const output = await stderrOf(() =>
+        withContentmap({}, { root: fixture.dir, watch: false, logging: false })
+      )
+      expect(output).toContain(`Did you mean "titel"?`)
+    } finally {
+      process.env['NODE_ENV'] = env
+    }
   })
 })

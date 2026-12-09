@@ -200,13 +200,16 @@ async function run(
   const dev = process.env['NODE_ENV'] === 'development'
   builder.on(event => {
     if (event.type !== 'build:end') return
-    if (event.result.errors > 0) {
-      // In dev this is the only place a failed build is reported. A
-      // production build throws below instead, with the same report.
-      if (dev) process.stderr.write(`${formatDiagnostics(event.result)}\n`)
-    } else if (logging) {
+    const { result } = event
+    // A failed production build throws below instead, with the same report.
+    if (result.errors > 0 && !dev) return
+    // Warnings too, as `contentmap build` prints them: a misspelt key that
+    // the CLI warns about was silent under `next build` and `next dev`.
+    const report = formatDiagnostics(result)
+    if (report) process.stderr.write(`${report}\n`)
+    if (result.errors === 0 && logging) {
       process.stderr.write(
-        `contentmap: ${event.result.documents} document(s) in ${Math.round(event.result.durationMs)}ms\n`
+        `contentmap: ${result.documents} document(s) in ${Math.round(result.durationMs)}ms\n`
       )
     }
   })
