@@ -285,6 +285,17 @@ async function build(options: BuilderOptions, values: Values, checkOnly = false)
   const builder = createBuilder(options)
   const silent = values['silent'] === true
 
+  // What transforms and the builder log, as `dev` prints it. Only `dev`
+  // subscribed, so a warning from `ctx.logger` — or the builder's own, about
+  // an asset outside the root or a stale remote cache — never reached a
+  // `build` or a CI `check`. To stderr, so --json output stays parseable.
+  builder.on(event => {
+    if (silent || event.type !== 'log') return
+    if (event.level !== 'debug' || values['verbose'] === true) {
+      process.stderr.write(`${dim(event.message)}\n`)
+    }
+  })
+
   // Slow builds announce themselves; fast ones stay quiet. No spinner, no dep.
   const notice = setTimeout(() => {
     if (!silent && values['json'] !== true) process.stderr.write(dim('building…\n'))
