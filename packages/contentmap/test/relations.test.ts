@@ -354,6 +354,15 @@ describe('cache codec', () => {
     expect(out['$']).toBe('not-a-tag')
     expect(out['v']).toBe(1)
   })
+
+  it('keeps a key named __proto__ as a field', () => {
+    // Copied by assignment, `__proto__` set the copy's prototype: a cached
+    // value or a remote snapshot holding that key lost it on the next build.
+    const value = JSON.parse('{ "a": 1, "__proto__": { "polluted": true } }') as object
+    const out = decode(JSON.parse(JSON.stringify(encode(value)))) as Record<string, unknown>
+    expect(Object.getPrototypeOf(out)).toBe(Object.prototype)
+    expect(Object.getOwnPropertyDescriptor(out, '__proto__')?.value).toEqual({ polluted: true })
+  })
 })
 
 describe('sibling access', () => {

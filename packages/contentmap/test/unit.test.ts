@@ -243,6 +243,22 @@ describe('serialize', () => {
     expect(moduleNameFor('a/b')).toBe('a__b')
     expect(moduleNameFor('2024/post')).toBe('_2024__post')
   })
+
+  it('writes a key named __proto__ as a field', () => {
+    // `__proto__: v` and `"__proto__": v` both set the literal's prototype.
+    const code = serialize(JSON.parse('{ "a": 1, "__proto__": { "polluted": true } }'))
+    const out = new Function(`return ${code}`)() as Record<string, unknown>
+    expect(Object.getPrototypeOf(out)).toBe(Object.prototype)
+    expect(Object.getOwnPropertyDescriptor(out, '__proto__')?.value).toEqual({ polluted: true })
+  })
+
+  it('digests a key named __proto__', () => {
+    // Copied by assignment it vanished from the digest, so two inputs that
+    // differ only there shared a cache key.
+    expect(stableStringify(JSON.parse('{ "__proto__": { "x": 1 } }'))).not.toBe(
+      stableStringify(JSON.parse('{ "__proto__": { "x": 2 } }'))
+    )
+  })
 })
 
 describe('dotPath', () => {

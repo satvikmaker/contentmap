@@ -539,6 +539,56 @@ describe('a document named __proto__', () => {
   })
 })
 
+describe('a field named __proto__', () => {
+  const PASSTHROUGH = (format: string) => `
+const rows = defineCollection({
+  name: 'rows', directory: 'data', include: '*.{json,md}', format: '${format}',
+  schema: { '~standard': { version: 1, vendor: 'test', validate: value => ({ value }) } }
+})
+export default defineConfig({ collections: { rows } })`
+
+  for (const format of ['modules', 'bundle']) {
+    fixtureTest(`is emitted as a field, not a prototype (${format})`, async ({ fixture }) => {
+      // JSON.parse and YAML both give `__proto__` as an ordinary own key. The
+      // index row copied it by assignment, which set the row's prototype, and
+      // the build failed with "Class instances cannot be serialized (got
+      // Object)". Past that, the serializer wrote `__proto__: {...}`, which
+      // in an object literal sets the prototype instead of the field.
+      await fixture.write('contentmap.config.ts', config(PASSTHROUGH(format)))
+      await fixture.write('data/a.json', '{ "title": "A", "__proto__": { "polluted": true } }')
+      await fixture.write('data/b.md', '---\ntitle: B\n__proto__:\n  polluted: true\n---\nbody')
+
+      const result = await createBuilder({ root: fixture.dir }).build()
+      expect(result.diagnostics).toEqual([])
+
+      const index = await readFile(join(fixture.dir, '.contentmap/rows/index.js'), 'utf8')
+      const start = index.indexOf('const index = ') + 'const index = '.length
+      const rows = new Function(
+        `return ${index.slice(start, index.indexOf('\n]\n', start) + 2)}`
+      )() as Record<string, unknown>[]
+      const docs =
+        format === 'modules'
+          ? await Promise.all(
+              ['a', 'b'].map(async id => {
+                const path = join(fixture.dir, `.contentmap/rows/${id}.js`)
+                const source = await readFile(path, 'utf8')
+                return new Function(
+                  `return ${source.slice(source.indexOf('export default ') + 15)}`
+                )() as Record<string, unknown>
+              })
+            )
+          : rows
+      for (const value of [...rows, ...docs]) {
+        expect(Object.getPrototypeOf(value)).toBe(Object.prototype)
+        expect(Object.hasOwn(value, '__proto__')).toBe(true)
+        expect(Object.getOwnPropertyDescriptor(value, '__proto__')?.value).toEqual({
+          polluted: true
+        })
+      }
+    })
+  }
+})
+
 describe('module names cannot collide', () => {
   it('leaves an already-safe id readable', () => {
     // No digest suffix for the common case, or every filename in the output

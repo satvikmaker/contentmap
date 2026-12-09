@@ -10,6 +10,7 @@ import type {
 import { digest } from '../utils/digest.ts'
 import { withFdRetry } from '../utils/fd.ts'
 import { mapLimit } from '../utils/limit.ts'
+import { setOwn } from '../utils/own.ts'
 import { toPosix } from '../utils/paths.ts'
 import type { DiagnosticBag } from '../diagnostics/index.ts'
 import { moduleNameFor, serialize, SerializeError, serializeAt } from './serialize.ts'
@@ -118,7 +119,7 @@ function splitFields(
   for (const [k, v] of Object.entries(entry.data)) {
     if (heavy.has(k)) continue
     if (allow && !allow.has(k)) continue
-    index[k] = v
+    setOwn(index, k, v)
   }
   index['_meta'] = {
     id: meta.id,
