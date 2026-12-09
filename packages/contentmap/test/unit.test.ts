@@ -206,6 +206,22 @@ describe('runtime Query', () => {
     expect(q.count()).toBe(3)
   })
 
+  it('hands back a copy, so mutating a result cannot change later queries', () => {
+    // all() returned the backing array itself whenever nothing was selected,
+    // so sorting or popping the result rewrote the collection for every later
+    // query on the page. A fresh array here keeps the shared `rows` intact even
+    // while the bug is present.
+    const q = collection<Record<string, unknown>>([...rows], {})
+    q.all().pop()
+    expect(q.count()).toBe(3)
+    q.all().sort((a, b) => String(b['title']).localeCompare(String(a['title'])))
+    expect(q.first()?.['title']).toBe('Alpha')
+    // A filtered query holds its own array, and leaked it the same way.
+    const some = q.where(r => r['n'] !== 2)
+    some.all().length = 0
+    expect(some.ids()).toEqual(['b', 'c'])
+  })
+
   it('sorts null and undefined last', () => {
     const q = collection<Record<string, unknown>>(
       [

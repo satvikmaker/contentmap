@@ -57,7 +57,9 @@ function project(
   rows: readonly Record<string, unknown>[],
   keys: readonly string[] | null
 ): Record<string, unknown>[] {
-  if (!keys) return rows as Record<string, unknown>[]
+  // A copy, not the backing array: handing that out let `all().sort()` or
+  // `.pop()` rewrite the collection for every later query.
+  if (!keys) return rows.slice()
   const out: Record<string, unknown>[] = []
   for (const row of rows) {
     // `_meta` is always carried: it holds identity, so dropping it would break
