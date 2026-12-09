@@ -9,7 +9,7 @@ import { bold, cyan, dim, green, red, yellow } from '../utils/ansi.ts'
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
-import type { BuildResult, BuilderOptions, EmitFormat, Severity } from '../types.ts'
+import type { BuildResult, BuilderOptions, Diagnostic, EmitFormat, Severity } from '../types.ts'
 
 const HELP = `
 ${bold('contentmap')} — the type-safe content layer for every framework
@@ -281,6 +281,18 @@ function stripScheme(path: string): string {
   return path.replace(/^file:\/\//, '').replace(/^\/{2,}/, '/')
 }
 
+/** The diagnostic report; under --silent ("errors only") without warnings or notes. */
+function printDiagnostics(
+  result: { diagnostics: readonly Diagnostic[]; scanned: number },
+  silent: boolean
+): void {
+  const shown = silent ? result.diagnostics.filter(d => d.severity === 'error') : result.diagnostics
+  if (shown.length === 0) return
+  const bag = new DiagnosticBag()
+  for (const d of shown) bag.add(d)
+  process.stderr.write(`${renderDiagnostics(bag, { total: result.scanned })}\n`)
+}
+
 async function build(options: BuilderOptions, values: Values, checkOnly = false): Promise<number> {
   const builder = createBuilder(options)
   const silent = values['silent'] === true
@@ -315,16 +327,21 @@ async function build(options: BuilderOptions, values: Values, checkOnly = false)
     return result.errors > 0 ? 1 : 0
   }
 
-  if (result.diagnostics.length > 0) {
-    const bag = new DiagnosticBag()
-    for (const d of result.diagnostics) bag.add(d)
-    process.stderr.write(`${renderDiagnostics(bag, { total: result.scanned })}\n`)
-  }
+  printDiagnostics(result, silent)
 
   if (result.errors > 0) {
+    // Only a validation failure has a policy that builds anyway, so only it
+    // gets the hint. `skip` leaves the invalid documents out, as Contentlayer
+    // did; `warn` would emit documents that break their own types.
+    const invalid = result.diagnostics.some(
+      d => d.code === 'CM_VALIDATION' && d.severity === 'error'
+    )
+    const hint = invalid
+      ? ` ${dim('Run with --on-validation-error=skip to build without the invalid documents.')}`
+      : ''
     process.stderr.write(
-      `${red('✖')} ${bold('Build failed')} — ${result.errors} error${result.errors === 1 ? '' : 's'}. ` +
-        `${dim('Run with --on-validation-error=warn to build anyway.')}\n`
+      `${red('✖')} ${bold('Build failed')} — ${result.errors} error${result.errors === 1 ? '' : 's'}.` +
+        `${hint}\n`
     )
     return 1
   }
@@ -402,11 +419,7 @@ async function dev(
   })
 
   const report = (result: Awaited<ReturnType<typeof builder.build>>): void => {
-    if (result.diagnostics.length > 0) {
-      const bag = new DiagnosticBag()
-      for (const d of result.diagnostics) bag.add(d)
-      process.stderr.write(`${renderDiagnostics(bag, { total: result.scanned })}\n`)
-    }
+    printDiagnostics(result, silent)
     if (silent) return
     const ms = Math.round(result.durationMs)
     const mark = result.errors > 0 ? red('✖') : green('✔')

@@ -143,6 +143,51 @@ describe('cli', () => {
     expect(silent.err).not.toContain('heads up')
   })
 
+  fixtureTest('suggests a validation policy only for validation errors', async ({ fixture }) => {
+    // Every failed build ended with "Run with --on-validation-error=warn",
+    // even when nothing failed validation, and `warn` keeps documents that
+    // break their own types. `skip` builds the rest, as Contentlayer did.
+    const path = `${fixture.dir}/contentmap.config.ts`
+    await fixture.write('contentmap.config.ts', config(POSTS))
+    await fixture.write('content/a.md', '---\ntitle: 1\n---\nBody')
+
+    const invalid = await capture(() => run(['build', '--config', path]))
+    expect(invalid.code).toBe(1)
+    expect(invalid.err).toContain('--on-validation-error=skip')
+    expect(invalid.err).not.toContain('--on-validation-error=warn')
+
+    await fixture.write(
+      'contentmap.config.ts',
+      config(
+        POSTS.replace(
+          'transform: doc => ({ ...doc, upper: doc.title.toUpperCase() })',
+          "transform: () => { throw new Error('boom') }"
+        )
+      )
+    )
+    await fixture.write('content/a.md', '---\ntitle: A\n---\nBody')
+    const broken = await capture(() => run(['build', '--config', path]))
+    expect(broken.code).toBe(1)
+    expect(broken.err).toContain('boom')
+    expect(broken.err).not.toContain('--on-validation-error')
+  })
+
+  fixtureTest('--silent prints errors and nothing else', async ({ fixture }) => {
+    // "Errors only", says --help; the unknown-field warning printed anyway.
+    const path = `${fixture.dir}/contentmap.config.ts`
+    await fixture.write('contentmap.config.ts', config(POSTS))
+    await fixture.write('content/a.md', '---\ntitle: A\ncatgeory: x\n---\nBody')
+    const warned = await capture(() => run(['build', '--silent', '--config', path]))
+    expect(warned.code).toBe(0)
+    expect(warned.err).toBe('')
+
+    await fixture.write('content/b.md', '---\ntitle: 2\n---\nBody')
+    const failed = await capture(() => run(['build', '--silent', '--config', path]))
+    expect(failed.code).toBe(1)
+    expect(failed.err).toContain('b.md')
+    expect(failed.err).not.toContain('catgeory')
+  })
+
   fixtureTest('rejects a misspelled policy in the config', async ({ fixture }) => {
     for (const [key, value] of [
       ['onValidationError', "'wran'"],
