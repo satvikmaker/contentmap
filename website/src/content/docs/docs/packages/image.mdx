@@ -116,7 +116,7 @@ sharp is large, which is why it is optional and used only to decode the small sa
 
 ## Without an image processor
 
-If `images` is not set, `ctx.image()` still copies the file and returns its `src` and `size`, but `width`, `height` and `aspectRatio` are `0` and `format` is taken from the extension. Images inside rendered HTML are copied and rewritten without dimensions. Nothing warns you, so if your pages rely on the dimensions, check that `images: image()` is in the config.
+If `images` is not set, `ctx.image()` fails the document with `MissingImageProcessorError` and a hint to add `images: image()`; use `ctx.asset()` where you only need the URL. Images inside rendered HTML are still copied and rewritten, without dimensions. Before 1.3.0, `ctx.image()` returned a 0×0 image and nothing warned.
 
 <Aside type="note">
 `ctx.image()` and `ctx.asset()` take a path relative to the document. A URL (`https://…`), a rooted path (`/images/x.png`) or a file whose extension is not in the [asset allowlist](/contentmap/docs/guides/images-and-assets/#which-files-count-as-assets) is not resolved, and the call fails with `Image not found relative to this document` (`Asset not found…` from `ctx.asset()`). A path that resolves to no file fails with the file system's `ENOENT`. Files under `public/` are already served as they are; reference them directly instead.

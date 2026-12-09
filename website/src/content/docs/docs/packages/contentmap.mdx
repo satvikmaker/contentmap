@@ -143,7 +143,7 @@ The full list, with exact signatures, is generated into [`api/contentmap.md`](ht
 | `AfterBuildContext`, `AfterBuildHook` | What an [`afterBuild`](/contentmap/docs/guides/after-build/) hook receives, and its type. |
 | `InferDoc`, `InferIndex`, `InferSchema`, `DocumentOf`, `AnyDocument` | Types for a collection's full document, its index row, and a schema's output. |
 | `CollectionRef` | A collection named by its definition, its name, or `{ name }`. |
-| `Severity`, `EmitFormat` | `'fail' \| 'warn' \| 'skip' \| 'ignore'`, and `'modules' \| 'bundle' \| 'both'`. |
+| `Severity`, `EmitFormat` | `'fail' \| 'warn' \| 'skip' \| 'ignore'`, and `'modules' \| 'bundle' \| 'both'` (`'both'` is deprecated: it builds as `'modules'`). |
 
 ### Loaders and parsers
 
@@ -199,7 +199,7 @@ Each carries a `name` you can match on, and most carry a `hint` naming the fix.
 | `BuildFailedError` | An integration's production build has errors. Its `message` is the full report and `result` is the `BuildResult`. |
 | `MissingRendererError` | `ctx.markdown()` or `ctx.toc()` runs with no `renderer` configured. |
 | `MissingMdxCompilerError` | `ctx.mdx()` runs with no `mdx` compiler configured. |
-| `MissingImageProcessorError` | Exported for a `TransformContext` built without image support. In a normal build `ctx.image()` does not throw it; see [images](/contentmap/docs/guides/images-and-assets/#without-an-image-processor). |
+| `MissingImageProcessorError` | `ctx.image()` runs with no `images` processor configured. Before 1.3.0 it returned a 0×0 image instead; see [images](/contentmap/docs/guides/images-and-assets/#without-an-image-processor). |
 | `RemoteFetchError` | A remote source could not be fetched and `onError` is `'fail'`, or there is no cached copy to fall back on (including under `--frozen`). |
 | `SecretLeakError` | A value about to be written to the remote-content cache looks like a credential. |
 | `SerializeError` | A value cannot be written as JavaScript: a function, a symbol or a circular reference. Carries the field `path`. |

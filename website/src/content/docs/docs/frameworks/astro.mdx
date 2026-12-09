@@ -13,11 +13,11 @@ There are two ways in, and they suit different projects:
 | --- | --- | --- |
 | You query with | Astro's `getCollection()` and `getEntry()` | contentmap's `select`, `where`, `sortBy`, `load` |
 | Documents live in | Astro's content store | contentmap's generated modules |
-| Rebuilds in `astro dev` | No, see [caveats](#caveats) | Yes, with a full page reload |
+| Rebuilds in `astro dev` | Yes, from 1.3.0 | Yes, with a full page reload |
 | Fails `astro build` on invalid content | Yes | Yes |
 | Built in CI | [`examples/astro`](https://github.com/satvikmaker/contentmap/tree/main/examples/astro) | Plain Vite only; this website is the Astro user |
 
-Use the loader when you want Astro's collection API in front of contentmap's parsing, validation and transforms. Use the Vite plugin when you share one contentmap config across frameworks and want the same typed queries everywhere, or when you need rebuilds in dev.
+Use the loader when you want Astro's collection API in front of contentmap's parsing, validation and transforms. Use the Vite plugin when you share one contentmap config across frameworks and want the same typed queries everywhere.
 
 ## The loader
 
@@ -100,6 +100,9 @@ contentmap: no collection named "post". Known: posts, authors
 
 - `astro build`: if the content build has errors, the loader throws `BuildFailedError` with the same report `contentmap build` prints, and the build fails. Before 1.1.0 it only warned, so an invalid document disappeared from the site.
 - `astro dev`: errors go to Astro's logger and the dev server keeps running. The loader tells the two apart by whether Astro hands it a file watcher, which Astro does only in dev.
+- Rebuilds in dev: the loader listens on that watcher, which is Vite's, so no second watcher starts. Saving a file in a collection directory, the config, or a file the config imports rebuilds once, and every collection the loader serves is updated in Astro's store. Writes to the output and assets directories are ignored, so a build never starts another. Before 1.3.0 the loader built once and an edit reached `astro dev` only after a restart.
+
+With no `root` or `config`, the loader looks for `contentmap.config.ts` in Astro's project root. Before 1.3.0 it used the directory the command was started from.
 
 ### Options
 
@@ -167,6 +170,5 @@ Every value is typed from the site's [`contentmap.config.ts`](https://github.com
 
 ## Caveats
 
-- **The loader does not rebuild in `astro dev`.** It builds once per sync and does not subscribe to the watcher Astro hands it, so an edit to a content file does not reach a running dev server. Restart `astro dev`, or use the Vite plugin, which rebuilds and reloads. The package README says the dev server reloads on content changes; the 1.2.1 source does not do that.
 - **No `render()`.** The loader stores data only. Render your own `html` field with `set:html`, or compile MDX with `@contentmap/mdx` and evaluate it yourself.
 - **Two type systems.** With the loader, `getCollection()` returns Astro's entry type; contentmap's generated types are not used. With the Vite plugin, you get contentmap's types and not Astro's.

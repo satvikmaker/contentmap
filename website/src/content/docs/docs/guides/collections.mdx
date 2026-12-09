@@ -260,7 +260,7 @@ The comparator receives documents after the transform, with `_meta`, typed loose
 | --- | --- | --- |
 | `'modules'` (default) | A module per document, plus an index of light rows that imports them lazily | Anything a client might import, and any collection of real size |
 | `'bundle'` | One index holding every whole document, and no per-document modules | Small collections you always need in full: authors, tags, a glossary |
-| `'both'` | In 1.2.1, the same as `'modules'` | |
+| `'both'` | Deprecated: the same as `'modules'`, with a warning | Nothing; use `'modules'`. It will be removed in 2.0 |
 
 ```ts
 const authors = defineCollection({
@@ -296,6 +296,6 @@ The query API is the same in every format. Under `bundle`, `load()` resolves fro
 | `index` | `readonly string[]` | Every field that is not heavy |
 | `heavy` | `readonly string[]` | `['content', 'html', 'mdx', 'body', 'raw']` |
 | `sort` | `(a: AnyDocument, b: AnyDocument) => number` | Id order |
-| `format` | `'modules' \| 'bundle' \| 'both'` | `output.format`, which defaults to `'modules'` |
+| `format` | `'modules' \| 'bundle'` (`'both'` is deprecated) | `output.format`, which defaults to `'modules'` |
 
 The exact signatures are in the [configuration reference](/contentmap/docs/reference/configuration/).

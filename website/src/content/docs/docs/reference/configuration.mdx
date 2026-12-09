@@ -111,7 +111,7 @@ Infers the document type from the schema and the transform. If the transform ret
 | `heavy` | `string[]` | `['content', 'html', 'mdx', 'body', 'raw']` | Fields kept out of the index, available only through `load()`. Replaces the default. |
 | `index` | `string[]` | every field not in `heavy` | Fields carried in the index. When set, the index holds only these and `_meta`, and its type narrows to match. |
 | `sort` | `(a, b) => number` | by id | Order of the documents in the output, applied after the default sort by id. Receives each transformed document with `_meta`, typed loosely as `AnyDocument`, so fields are `unknown` and read with brackets. |
-| `format` | `'modules' \| 'bundle' \| 'both'` | `output.format` | Override the output format for this collection. |
+| `format` | `'modules' \| 'bundle'` | `output.format` | Override the output format for this collection. `'both'` is deprecated. |
 
 ### Built-in parsers
 
@@ -166,7 +166,7 @@ The default type name comes from a suffix rule: `posts` gives `Post`, `authors` 
 | `assets` | `string` | `'public/_content'` | Where `ctx.asset()`, `ctx.image()` and rewritten markdown links copy files to. |
 | `assetsBase` | `string` | `'/_content/'` | The public URL prefix of `assets`. |
 | `assetsName` | `string` | `'[name]-[hash:8].[ext]'` | File name template for copied assets. `[hash:N]` takes the first N characters of the content hash. |
-| `format` | `'modules' \| 'bundle' \| 'both'` | `'modules'` | How each collection is written. |
+| `format` | `'modules' \| 'bundle'` | `'modules'` | How each collection is written. `'both'` is deprecated. |
 | `types` | `'trampoline' \| false` | `'trampoline'` | Emit `index.d.ts`, which imports your config's types rather than restating them. `false` emits none. `'explicit'` is reserved and raises a config error. |
 | `clean` | `boolean` | `false` | Remove the output, keeping the cache, at the start of every build. |
 
@@ -174,9 +174,10 @@ The default type name comes from a suffix rule: `posts` gives `Post`, `authors` 
 | --- | --- | --- | --- |
 | `'modules'` | non-heavy fields | one per document | imports the module |
 | `'bundle'` | whole documents | none | returns the row from the index |
-| `'both'` | as `'modules'` | as `'modules'` | as `'modules'` |
 
-`'bundle'` is for small collections that are always shown whole, where one module is cheaper than many. `'both'` currently writes exactly what `'modules'` writes.
+`'bundle'` is for small collections that are always shown whole, where one module is cheaper than many.
+
+`'both'` is deprecated and will be removed in 2.0. It always wrote exactly what `'modules'` writes; from 1.3.0 it builds as `'modules'` and prints a `DeprecationWarning` (`CM_FORMAT_BOTH`). Use `'modules'`, or leave the option out.
 
 ## Path resolution
 
