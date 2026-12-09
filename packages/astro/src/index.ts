@@ -7,7 +7,8 @@ import {
   type AnyDocument,
   type BuildResult,
   type BuilderOptions,
-  type ResolvedConfig
+  type ResolvedConfig,
+  type WatchHandle
 } from 'contentmap'
 
 /** The slice of Astro's loader context this loader uses. */
@@ -54,6 +55,14 @@ interface Session {
   reload?: boolean
   /** The build last reported. load() runs per collection; one report is enough. */
   reported?: Promise<BuildResult>
+  /**
+   * Dev only: the builder's own record of what it depends on, which is the
+   * only place the files transforms named with `addWatchFile()` are known.
+   * It is handed an inert watcher, so it never rebuilds by itself.
+   */
+  watched?: WatchHandle
+  /** Dev only: add paths to the watcher Astro handed the latest load(). */
+  add?: (paths: readonly string[]) => void
 }
 
 interface Subscription {
@@ -124,7 +133,7 @@ export function contentmapLoader(options: AstroLoaderOptions = {}): ContentmapAs
       report(context, session, result)
       await store(context, session, name)
 
-      if (context.watcher) subscribe(context, session, name)
+      if (context.watcher) await subscribe(context, session, name)
     }
   }
 
@@ -177,11 +186,11 @@ export function contentmapLoader(options: AstroLoaderOptions = {}): ContentmapAs
    * back; a refresh calls load() without dropping them, so the previous one
    * is removed first.
    */
-  function subscribe(context: AstroLoaderContext, session: Session, name: string): void {
+  async function subscribe(context: AstroLoaderContext, session: Session, name: string): Promise<void> {
     const watcher = context.watcher!
     session.collections.get(name)?.off()
     const onEvent = (path: string): void => {
-      const kind = classify(session.config, path)
+      const kind = classify(session, path)
       if (kind === undefined) return
       if (kind === 'config') session.reload = true
       schedule(session, context)
@@ -197,8 +206,12 @@ export function contentmapLoader(options: AstroLoaderOptions = {}): ContentmapAs
         for (const event of events) watcher.off?.(event, onEvent)
       }
     })
-    // Content can live outside the directory Vite watches.
-    watcher.add?.(watchedPaths(session.config))
+    // Content, and files transforms read, can live outside the directory
+    // Vite watches. The builder adds what it learns after each build through
+    // `session.add`; a watcher Astro has just replaced gets everything again.
+    session.add = paths => watcher.add?.(paths)
+    if (session.watched) session.add(session.watched.paths)
+    else await track(session)
   }
 
   /** One rebuild for a burst of events, taken into every collection's store. */
@@ -294,6 +307,31 @@ async function renew(session: Session): Promise<void> {
   session.builder = builder
   session.config = config
   forward(session)
+  await track(session)
+}
+
+/**
+ * Have the builder keep its own list of what a rebuild depends on.
+ *
+ * The collection directories and the config are known from the config, but a
+ * file a transform reads and names with `ctx.addWatchFile()` is known only to
+ * the builder, after a build. Editing one rebuilt under `contentmap dev` and
+ * the Vite plugin and did nothing under `astro dev`. The builder's watch
+ * handle tracks exactly that set. It is handed a watcher that only forwards
+ * `add` to Astro's, so the paths get watched while the rebuilds stay here,
+ * one at a time with the syncs Astro asks for.
+ */
+async function track(session: Session): Promise<void> {
+  const inert = {
+    on: () => inert,
+    off: () => inert,
+    unwatch: () => inert,
+    add: (paths: string | readonly string[]) => {
+      session.add?.(typeof paths === 'string' ? [paths] : paths)
+      return inert
+    }
+  }
+  session.watched = await session.builder.watch({ watcher: inert as never })
 }
 
 /**
@@ -312,29 +350,35 @@ function forward(session: Session): void {
   })
 }
 
-/** The content, config and config dependencies a rebuild depends on. */
-function watchedPaths(config: ResolvedConfig): string[] {
-  const paths = new Set<string>([config.configPath, ...config.configDeps])
-  for (const collection of Object.values(config.collections)) {
-    if (collection.directory) paths.add(collection.directory)
-  }
-  return [...paths]
-}
-
 /**
  * Whether a changed path matters, and how.
  *
  * Vite's watcher reports the whole project, and the output directory is in
- * it: rebuilding on our own writes would rebuild on every build, forever.
+ * it: rebuilding on our own writes would rebuild on every build, forever. So
+ * is Astro's `.astro/`, which it rewrites after every sync: with a collection
+ * directory of `.` that was a rebuild loop. Paths are ignored as contentmap's
+ * own watcher ignores them, output and anything under a dot directory or
+ * `node_modules`, so `astro dev` rebuilds on what `contentmap dev` does.
  */
-function classify(config: ResolvedConfig, path: string): 'config' | 'content' | undefined {
+function classify(session: Session, path: string): 'config' | 'content' | undefined {
+  const { config } = session
   const absolute = resolve(path)
-  if (within(config.output.dir, absolute) || within(config.output.assets, absolute)) return undefined
+  if (ignored(config, absolute)) return undefined
   if (absolute === config.configPath || config.configDeps.includes(absolute)) return 'config'
   for (const collection of Object.values(config.collections)) {
     if (collection.directory && within(collection.directory, absolute)) return 'content'
   }
+  // A file a transform declared with addWatchFile().
+  if (session.watched?.paths.includes(absolute)) return 'content'
   return undefined
+}
+
+/** What contentmap's own watcher never rebuilds on. */
+function ignored(config: ResolvedConfig, absolute: string): boolean {
+  if (within(config.output.dir, absolute) || within(config.output.assets, absolute)) return true
+  const rel = relative(config.root, absolute)
+  if (!within(config.root, absolute)) return false
+  return rel.split(sep).some(part => part === 'node_modules' || (part.startsWith('.') && part !== '.'))
 }
 
 function within(parent: string, child: string): boolean {

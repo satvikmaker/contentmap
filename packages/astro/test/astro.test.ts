@@ -160,6 +160,55 @@ describe('dev', () => {
     expect(loader.buildCount).toBe(builds)
   })
 
+  fixtureTest('a file a transform watches rebuilds, as it does under contentmap dev', async ({ fixture }) => {
+    // `ctx.addWatchFile()` names a file only the builder knows about. The
+    // loader rebuilt on collection directories and the config alone, so
+    // editing that file changed nothing in `astro dev`.
+    const author = await fixture.write('data/author.json', '{"name":"Jane"}')
+    await fixture.write(
+      'contentmap.config.ts',
+      config(`,
+  transform: (doc, ctx) => {
+    ctx.addWatchFile(${JSON.stringify(author)})
+    return { ...doc, author: JSON.parse(readFileSync(${JSON.stringify(author)}, 'utf8')).name }
+  }`).replace('import { z }', "import { readFileSync } from 'node:fs'\nimport { z }")
+    )
+    await fixture.write('content/a.md', '---\ntitle: A\n---\nbody')
+    const watcher = new FakeWatcher()
+    const { context, store } = contextFor('posts', { watcher })
+    await contentmapLoader({ root: fixture.dir }).load(context as never)
+    expect(store.get('a')?.['author']).toBe('Jane')
+    // Watched even when it sits outside the directory Vite watches.
+    expect(await until(() => watcher.added.includes(author))).toBe(true)
+
+    await fixture.write('data/author.json', '{"name":"Bob"}')
+    watcher.emit('change', author)
+    expect(await until(() => store.get('a')?.['author'] === 'Bob')).toBe(true)
+  })
+
+  fixtureTest("ignores Astro's .astro and node_modules inside a collection directory", async ({ fixture }) => {
+    // Astro rewrites .astro/data-store.json after every sync. With a
+    // collection directory of '.', that write rebuilt, the rebuild updated the
+    // store, and the store was written again: a loop. contentmap's own
+    // watcher ignores dot directories and node_modules, and so does this.
+    await fixture.write('contentmap.config.ts', config().replace("directory: 'content', include: '**/*.md'", "directory: '.', include: 'content/**/*.md'"))
+    await fixture.write('content/a.md', '---\ntitle: A\n---\nbody')
+    const watcher = new FakeWatcher()
+    const loader = contentmapLoader({ root: fixture.dir })
+    const { context, store } = contextFor('posts', { watcher })
+    await loader.load(context as never)
+    const builds = loader.buildCount
+
+    watcher.emit('change', join(fixture.dir, '.astro/data-store.json'))
+    watcher.emit('change', join(fixture.dir, 'node_modules/.vite/deps/_metadata.json'))
+    await new Promise(resolve => setTimeout(resolve, 400))
+    expect(loader.buildCount).toBe(builds)
+
+    // Content in it still rebuilds. Ids are relative to the directory.
+    watcher.emit('add', await fixture.write('content/b.md', '---\ntitle: B\n---\nbody'))
+    expect(await until(() => store.has('content/b'))).toBe(true)
+  })
+
   fixtureTest('loading again replaces its listener rather than adding one', async ({ fixture }) => {
     // A refresh that names this loader re-runs load() without Astro removing
     // the listeners first.
