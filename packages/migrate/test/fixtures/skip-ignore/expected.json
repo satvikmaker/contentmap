@@ -1,0 +1,6 @@
+{
+  "posts": {
+    "kept": { "title": "Kept" },
+    "$missing": ["untitled"]
+  }
+}
