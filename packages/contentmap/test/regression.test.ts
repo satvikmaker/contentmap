@@ -334,6 +334,34 @@ export default defineConfig({ collections: { posts }, renderer: markdown() })`)
   )
 })
 
+describe('clean runs once per builder', () => {
+  fixtureTest('a rebuild keeps files emitted by unchanged documents', async ({ fixture }) => {
+    // `output.clean` ran before every build. A watch rebuild then reused the
+    // unchanged documents, whose transforms never ran again to re-emit their
+    // files, so every `ctx.emitFile()` output but the edited one vanished.
+    await fixture.write(
+      'contentmap.config.ts',
+      config(`
+const posts = defineCollection({
+  name: 'posts', directory: 'content', include: '**/*.md',
+  schema: z.object({ title: z.string() }),
+  transform: async (doc, ctx) => ({ ...doc, file: await ctx.emitFile(doc.title + '.txt', doc.title) })
+})
+export default defineConfig({ collections: { posts }, output: { clean: true } })`)
+    )
+    await fixture.write('content/a.md', '---\ntitle: A\n---\nbody')
+    await fixture.write('content/b.md', '---\ntitle: B\n---\nbody')
+    const builder = createBuilder({ root: fixture.dir })
+    await builder.build()
+
+    await fixture.write('content/b.md', '---\ntitle: B\n---\nedited')
+    const second = await builder.build()
+
+    expect(second.cacheHits).toBe(1)
+    await expect(readFile(join(fixture.dir, '.contentmap/files/A.txt'), 'utf8')).resolves.toBe('A')
+  })
+})
+
 describe('diagnostics survive an incremental build', () => {
   fixtureTest('a reused document still reports its warning', async ({ fixture }) => {
     // Reused documents skipped parse and validation, so their diagnostics were

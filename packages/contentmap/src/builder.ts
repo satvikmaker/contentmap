@@ -149,6 +149,8 @@ export class Builder {
   #watchHandle: WatchHandle | undefined
   /** Files afterBuild hooks wrote, which the watcher must not react to. */
   #hookOutputs = new Set<string>()
+  /** `output.clean` has run; it runs before the first build only. */
+  #cleaned = false
   /** Aborted on close; replaced per build so a closed builder can be reused. */
   #abort = new AbortController()
   #logger: Logger = {
@@ -232,7 +234,15 @@ export class Builder {
     this.#transformCache.reset()
     this.#remote ??= new RemoteStore(join(config.output.cacheDir, 'remote'))
 
-    if (config.output.clean) await cleanOutput(config)
+    // Once per builder, and never under `check`. `check` writes nothing, so
+    // cleaning first only deleted the output a previous build left. A watch
+    // rebuild reuses unchanged documents, whose transforms do not run again
+    // to re-emit their `ctx.emitFile()` output, so cleaning before each
+    // rebuild deleted every such file but the edited document's.
+    if (config.output.clean && !config.dryRun && !this.#cleaned) {
+      await cleanOutput(config)
+      this.#cleaned = true
+    }
 
     let documents = 0
     let cacheHits = 0

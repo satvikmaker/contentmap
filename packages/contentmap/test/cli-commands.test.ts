@@ -38,6 +38,21 @@ const seed = async (fixture: { write: (p: string, c: string) => Promise<string> 
 }
 
 describe('contentmap check', () => {
+  fixtureTest('--clean does not delete the output it never writes', async ({ fixture }) => {
+    // `check` writes nothing, but `--clean` still removed the output a
+    // previous build had produced, leaving a dev server with no modules.
+    await seed(fixture)
+    const path = `${fixture.dir}/contentmap.config.ts`
+    expect((await cli(['build', '--config', path])).code).toBe(0)
+
+    const { code } = await cli(['check', '--clean', '--config', path])
+
+    expect(code).toBe(0)
+    await expect(readFile(join(fixture.dir, '.contentmap/posts/a.js'), 'utf8')).resolves.toContain(
+      '"A"'
+    )
+  })
+
   fixtureTest('validates and writes absolutely nothing', async ({ fixture }) => {
     // The whole point of `check` is CI validation without artifacts. A single
     // stray file makes it unusable in a pipeline that then diffs the tree.
