@@ -2,8 +2,10 @@ import { defineDocumentType, makeSource } from 'contentlayer2/source-files'
 
 export const Post = defineDocumentType(() => ({
   name: 'Post',
+  // No contentType: Markdown, contentlayer's default. As `contentType: 'data'`
+  // this config built no documents at all in contentlayer2, since a data type
+  // reads JSON and YAML, so it described nothing contentlayer did.
   filePathPattern: '**/*.md',
-  contentType: 'data',
   fields: {
     title: { type: 'string', required: true }
   }
