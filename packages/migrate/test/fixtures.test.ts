@@ -466,6 +466,14 @@ export default defineConfig({ collections: [authors, posts] })
     )
   })
 
+  it('says a transform declared elsewhere was not rewritten', () => {
+    const result = single('withAuthor')
+    const found = note(result, 'posts.transform')
+    expect(found?.message).toContain('`withAuthor` is declared outside the config and was carried over unchanged')
+    expect(found?.hint).toContain('Nothing inside that function was rewritten')
+    expect(found?.hint).not.toContain('were rewritten for them')
+  })
+
   it('says so when documents() is called where it cannot be awaited', () => {
     const result = single('(doc, context) => ({ ...doc, all: [1].map(() => context.documents(authors)) })')
     expect(result.config).toContain('[1].map(() => context.documents(authors))')

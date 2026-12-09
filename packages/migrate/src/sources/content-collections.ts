@@ -189,18 +189,28 @@ export function migrateContentCollections(file: ts.SourceFile): EmitPlan {
             'so `doc._meta.path` becomes `ctx.meta.path` where that function is written.'
         })
       }
+      // Only a function written here is rewritten. One named here and
+      // declared elsewhere is carried over as it was, so saying its calls were
+      // rewritten sent the user to the first build to find `.find is not a
+      // function`.
+      const written = functionLike(transform) !== undefined
       notes.push({
         kind: 'manual',
         collection: key,
         subject: 'transform',
-        message: 'carried over, but the context object is not the same',
+        message: written
+          ? 'carried over, but the context object is not the same'
+          : `\`${short(transform)}\` is declared outside the config and was carried over unchanged, but the context object is not the same`,
         hint:
           'content-collections passes `{ documents, collection, cache, skip }`. contentmap passes ' +
           "the document's `meta` and `body`, `documents()`, `siblings()`, `cache()` and `skip()`, " +
-          'renderers such as `markdown()` and `image()`, and more. Two of those behave differently, ' +
-          'and the calls written in the transform were rewritten for them: `documents()` returns a ' +
-          'promise, and `cache(input, fn)` calls `fn` with no arguments. `collection.documents()` ' +
-          'has no direct equivalent; `siblings()` is the other documents in this collection, as validated.'
+          'renderers such as `markdown()` and `image()`, and more. Two of those behave differently' +
+          (written
+            ? ', and the calls written in the transform were rewritten for them: '
+            : '. Nothing inside that function was rewritten, so change its calls by hand: ') +
+          '`documents()` returns a promise, and `cache(input, fn)` calls `fn` with no arguments. ' +
+          '`collection.documents()` has no direct equivalent; `siblings()` is the other documents ' +
+          'in this collection, as validated.'
       })
     }
 
