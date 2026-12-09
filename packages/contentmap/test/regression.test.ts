@@ -334,6 +334,53 @@ export default defineConfig({ collections: { posts }, renderer: markdown() })`)
   )
 })
 
+describe('diagnostics survive an incremental build', () => {
+  fixtureTest('a reused document still reports its warning', async ({ fixture }) => {
+    // Reused documents skipped parse and validation, so their diagnostics were
+    // simply not produced again: the second build of a dev session reported a
+    // clean bill of health for a file that still had the problem.
+    await fixture.write('contentmap.config.ts', config(POSTS()))
+    await fixture.write('content/a.md', '---\ntitle: A\ncatgeory: x\n---\nbody')
+    await fixture.write('content/b.md', '---\ntitle: B\n---\nbody')
+    const builder = createBuilder({ root: fixture.dir })
+
+    const first = await builder.build()
+    expect(first.diagnostics.map(d => d.code)).toEqual(['CM_UNKNOWN_FIELD'])
+
+    await fixture.write('content/b.md', '---\ntitle: B2\n---\nbody')
+    const second = await builder.build()
+    expect(second.cacheHits).toBe(1)
+    expect(second.diagnostics.map(d => d.code)).toEqual(['CM_UNKNOWN_FIELD'])
+  })
+
+  fixtureTest('a failed record in a reused data file still fails', async ({ fixture }) => {
+    // The file's other records survived, so it counted as built and was
+    // reused: the error vanished and the build passed without the record.
+    await fixture.write(
+      'contentmap.config.ts',
+      config(`
+const tags = defineCollection({
+  name: 'tags', directory: 'tags', include: '*.yaml', schema: z.object({ name: z.string() })
+})
+const posts = defineCollection({
+  name: 'posts', directory: 'content', include: '*.md', schema: z.object({ title: z.string() })
+})
+export default defineConfig({ collections: { tags, posts } })`)
+    )
+    await fixture.write('tags/all.yaml', '- name: one\n- name: 2\n- name: three\n')
+    await fixture.write('content/a.md', '---\ntitle: A\n---\nbody')
+    const builder = createBuilder({ root: fixture.dir })
+
+    const first = await builder.build()
+    expect(first.errors).toBe(1)
+
+    await fixture.write('content/a.md', '---\ntitle: A2\n---\nbody')
+    const second = await builder.build()
+    expect(second.errors).toBe(1)
+    expect(second.diagnostics[0]?.file).toBe('all.yaml')
+  })
+})
+
 describe('module names cannot collide', () => {
   it('leaves an already-safe id readable', () => {
     // No digest suffix for the common case, or every filename in the output
