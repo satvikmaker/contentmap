@@ -54,7 +54,8 @@ const MARKER = 'CONTENTMAP_NEXT_BUILD'
  * reads. That is the only resolution mechanism common to every Next bundler.
  *
  * Returns a thenable: `await`ing it blocks until the first build has been
- * written, while spreading or enumerating it sees a plain config.
+ * written. A plugin that copies the config copies the `then` too, so the
+ * order plugins wrap in does not matter.
  */
 export function withContentmap<C extends (...args: never[]) => unknown>(
   nextConfig: C,
@@ -106,26 +107,29 @@ export function withContentmap(nextConfig: object = {}, options: NextPluginOptio
     }
   }
 
-  // Non-enumerable: `Object.keys`, spreads and JSON see an ordinary config,
-  // while Next — which awaits the config — waits for generation to finish.
-  // An enumerable `then` would make the config itself look like a promise to
-  // every other consumer.
-  return Object.defineProperty({ ...nextConfig }, 'then', {
-    enumerable: false,
-    configurable: true,
-    writable: true,
-    value(
+  // Enumerable, so it survives the plugins that copy a config. `@next/mdx`
+  // returns `{ ...config, webpack }` and `@next/bundle-analyzer` uses
+  // `Object.assign`; both left a non-enumerable `then` behind, so with
+  // `withMDX(withContentmap(config))` Next stopped waiting for the first
+  // build, and a build that failed no longer failed `next build`. It resolves
+  // to the object it is called on, minus itself, so what those plugins added
+  // reaches Next, and Next never sees a `then` key.
+  return {
+    ...nextConfig,
+    then(
+      this: unknown,
       onFulfilled?: (value: NextConfigLike) => unknown,
       onRejected?: (reason: unknown) => unknown
     ) {
+      const self = typeof this === 'object' && this !== null ? this : nextConfig
       return Promise.resolve(ready)
         .then(() => {
-          const { then: _then, ...clean } = { ...nextConfig } as Record<string, unknown>
-          return clean
+          const { then: _then, ...clean } = { ...self } as Record<string, unknown>
+          return clean as NextConfigLike
         })
         .then(onFulfilled, onRejected)
     }
-  })
+  }
 }
 
 /** Next's config file names, and the name it gives a transpiled next.config.ts. */

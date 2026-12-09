@@ -24,6 +24,8 @@ export default withContentmap(nextConfig)
 
 A config written as a function, `withContentmap((phase, { defaultConfig }) => ({ … }))`, works the same way.
 
+It composes with other config plugins in either order: `withMDX(withContentmap(nextConfig))` and `withContentmap(withMDX(nextConfig))` both make Next wait for the first content build.
+
 Content builds once per `next build`, before the first compile, and watches in `next dev`. Next's worker processes and threads reuse that build instead of running it again. `contentmap.config.ts` is looked up next to `next.config`, so `next build apps/web` from a repository root finds it. Pass `root` to look somewhere else.
 
 ## Turbopack

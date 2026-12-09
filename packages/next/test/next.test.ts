@@ -86,6 +86,45 @@ describe('a function next.config', () => {
   })
 })
 
+describe('a config another plugin copies', () => {
+  // `withMDX(withContentmap(config))`: @next/mdx returns `{ ...config, webpack }`,
+  // which dropped a non-enumerable `then`. Next stopped waiting for the first
+  // build, and a failed build no longer failed `next build`.
+  const webpack = (config: unknown) => config
+
+  fixtureTest('still makes Next wait, and keeps what the plugin added', async ({ fixture }) => {
+    await seed(fixture)
+    const copied = {
+      ...withContentmap(
+        { reactStrictMode: true },
+        { root: fixture.dir, watch: false, logging: false }
+      ),
+      webpack
+    }
+    const resolved = (await copied) as Record<string, unknown>
+    expect(await built(fixture.dir)).toBe(true)
+    expect(resolved).toEqual({ reactStrictMode: true, webpack })
+    expect('then' in resolved).toBe(false)
+    // Object.assign, as @next/bundle-analyzer does, copies it the same way.
+    const assigned = Object.assign(
+      {},
+      withContentmap({ basePath: '/docs' }, { root: fixture.dir, watch: false, logging: false }),
+      { webpack }
+    )
+    expect(await assigned).toEqual({ basePath: '/docs', webpack })
+  })
+
+  fixtureTest('still fails next build when the content build fails', async ({ fixture }) => {
+    await seed(fixture, ", onValidationError: 'fail'")
+    await fixture.write('content/b.md', '---\ntitle: 1\n---\nbody')
+    const copied = {
+      ...withContentmap({}, { root: fixture.dir, watch: false, logging: false }),
+      webpack
+    }
+    await expect(stderrOf(async () => await copied)).rejects.toThrow()
+  })
+})
+
 describe('the project directory', () => {
   // Next does not chdir: `next build apps/web` from the repository root
   // evaluates apps/web/next.config with the root as cwd, and contentmap looked
