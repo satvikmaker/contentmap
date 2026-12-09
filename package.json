@@ -9,9 +9,10 @@
     "node": "^22.11.0 || >=24"
   },
   "license": "MIT",
+  "author": "Satvik Jagannath (https://github.com/satvikmaker)",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/sa7vik/contentmap.git"
+    "url": "git+https://github.com/satvikmaker/contentmap.git"
   },
   "scripts": {
     "build": "pnpm -r --filter \"./packages/*\" --fail-if-no-match run build",

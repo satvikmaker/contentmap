@@ -4,6 +4,7 @@
   "description": "remark/rehype renderer for contentmap, for the plugin ecosystem.",
   "type": "module",
   "license": "MIT",
+  "author": "Satvik Jagannath (https://github.com/satvikmaker)",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/satvikmaker/contentmap.git",
