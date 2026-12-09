@@ -1,10 +1,55 @@
 # contentmap roadmap
 
-What is built, what is coming, and roughly in what order. Ticked items are live on npm today.
+What is built, what is coming, and roughly in what order. The same roadmap is on the website at [satvikmaker.github.io/contentmap/roadmap](https://satvikmaker.github.io/contentmap/roadmap/), generated from [`website/content/roadmap.yaml`](website/content/roadmap.yaml); edit that file and both follow.
 
-Dates are deliberately absent. Items move when they are ready, and the ordering below reflects what unlocks the most for the most people rather than what is easiest.
+Dates are deliberately absent. Items move when they are ready, and the order reflects what unlocks the most for the most people rather than what is easiest.
 
-**Want something moved up?** [Open an issue](https://github.com/satvikmaker/contentmap/issues) — real use cases reorder this list faster than anything else.
+**Want something moved up?** [Open an issue](https://github.com/satvikmaker/contentmap/issues). Real use cases reorder this list faster than anything else.
+
+---
+
+## Now
+
+Being built for the next minor release.
+
+- [ ] **`@contentmap/git`** — last-modified dates, authors and full history read from git, so "updated on" stops depending on frontmatter someone forgot to touch. Exposed as `ctx.git()`, cached by blob digest, and a shallow clone in CI is reported rather than silently producing wrong dates.
+- [ ] **Drafts and preview builds** — a first-class draft convention: included by `contentmap dev`, excluded by `contentmap build`, with a `--drafts` flag for preview deployments. One option on the collection, honoured by the CLI and every integration.
+- [ ] **Feeds and sitemaps** — RSS, Atom, JSON Feed and `sitemap.xml` from collections you already declared, as ready-made `afterBuild` hooks in a `@contentmap/feed` package. Each format validated against its spec in CI.
+- [ ] **Frontmatter autocomplete** — JSON Schema emitted for every collection, derived from the validator you already wrote, so VS Code and any YAML language server complete and check frontmatter as you type.
+- [ ] **Migration guides from the ten most-used content tools** — a guide and an honest comparison page for each of the ten most-downloaded alternatives: Fumadocs MDX, next-mdx-remote, mdx-bundler, Nuxt Content, Content Collections, Keystatic, Velite, Contentlayer2, Contentlayer and Astro's content collections. The three incumbents' guides are codemod-backed and proven on a real project each; every comparison page ends with where the other tool is the better choice.
+
+## Next
+
+Committed, and starts once Now ships.
+
+- [ ] **llms.txt from your content** — `llms.txt` and `llms-full.txt` generated from your collections, respecting `select()` projections so you choose exactly which fields reach a model.
+- [ ] **Build-time embeddings** — semantic search and RAG indexes computed at build time and cached by content digest, so an unchanged document is never re-embedded. Bring your own embedding function.
+- [ ] **Typed references everywhere** — `ctx.documents()` and references narrowed to the referenced collection's exact type, with no annotations.
+- [ ] **Explicit `.d.ts` emission** — structural declarations as an alternative to the trampoline, for projects whose tooling cannot resolve the config type.
+- [ ] **Codemods for more tools** — `@contentmap/migrate` extended to Fumadocs MDX, Nuxt Content and Astro's content collections, whose configs declare collections and schemas the codemod can convert. Each converter with fixtures built in CI and a report of what needs a human.
+- [ ] **Responsive images** — AVIF and WebP variants and `srcset` generation in `@contentmap/image`, optional and sharp-backed, so a project that only wants dimensions keeps today's footprint.
+- [ ] **Bun and Deno in CI** — both runtimes verified in the CI matrix with the same gates as Node, instead of assumed to work.
+- [ ] **Performance history for every release** — the pinned benchmark container already runs on a dedicated server and the website keeps every dated run; next is running it automatically for each release and failing on a regression.
+
+## Later
+
+Committed, not yet scheduled.
+
+- [ ] **First-party CMS loaders** — Sanity, Contentful, Storyblok, Payload and Notion on top of the `http()` primitive: typed, cached and safe under `--frozen`.
+- [ ] **Localised collections** — locale-aware collections with fallback chains and per-locale queries.
+- [ ] **More frameworks proven in CI** — Remix, Eleventy, Docusaurus and Angular (Analog) added to the example applications built on every commit.
+- [ ] **Monorepo support** — several configs in one repository, shared collections and project references, without builds stepping on each other.
+- [ ] **Broken-link and reference checks** — `contentmap check` catches a link to a document that does not exist, or a reference to one that was renamed, before a reader does.
+
+## Exploring
+
+A real use case exists; not yet committed to. Weigh in on any of these in an issue.
+
+- [ ] **Static query extraction** — scan application code for `select()` calls and emit exactly the projected shape, skipping the index entirely.
+- [ ] **An MCP server for your content** — `contentmap mcp` exposes your collections to AI agents as typed, queryable tools, through the same query API your app uses.
+- [ ] **Live collections** — request-time loaders with in-band errors, for content that cannot be built ahead of time.
+- [ ] **Editor integration** — go to definition from a reference to the document it names, and hover cards with a document's validated data.
+- [ ] **A documented plugin API** — a stable surface for third-party renderers, loaders and parsers, recorded under `api/` like everything else.
 
 ---
 
@@ -98,142 +143,28 @@ Dates are deliberately absent. Items move when they are ready, and the ordering 
 
 - [x] CI matrix: Linux, macOS, Windows on Node 22 and 24
 - [x] Gates for silent data loss, bundle size, install footprint, runtime budget, and user-project typechecking
-- [x] Head-to-head benchmark against all three incumbents
+- [x] Head-to-head benchmark against all three incumbents, dated and reproducible
+- [x] A documentation gate that type-checks every config example in the README, the package READMEs, the release notes and the website
+
+### Documentation
+
+- [x] [Documentation site](https://satvikmaker.github.io/contentmap/) — guides, every package, every framework, the full API reference and migration guides, built with contentmap itself
+- [x] Release notes written for upgraders, published as GitHub releases and as a feed on the site
+- [x] This roadmap, published as a page on the site from [`website/content/roadmap.yaml`](website/content/roadmap.yaml)
 
 ---
 
-## Next
+## Proven on real projects
 
-The near-term list. These are the things most likely to change someone's mind about adopting.
+Three applications nobody here wrote have been migrated and built, one per incumbent, with the numbers published and every part that needed a human written down. Each one found bugs the test suite had passed over, and each is now a fixture.
 
-### Content
+| Project                                                                                | From                | Through            | Write-up                                                                                                                                              |
+| -------------------------------------------------------------------------------------- | ------------------- | ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [tailwind-nextjs-starter-blog](https://github.com/timlrx/tailwind-nextjs-starter-blog) | Contentlayer2       | `@contentmap/next` | [Migrating from Contentlayer](https://satvikmaker.github.io/contentmap/docs/migrate/from-contentlayer/#a-real-migration-tailwind-nextjs-starter-blog) |
+| [svgl](https://github.com/pheralb/svgl)                                                | Content Collections | `@contentmap/vite` | [Migrating from Content Collections](https://satvikmaker.github.io/contentmap/docs/migrate/from-content-collections/#a-real-migration-svgl)           |
+| [neobrutalism-components](https://github.com/ekmas/neobrutalism-components)            | Velite              | `@contentmap/next` | [Migrating from Velite](https://satvikmaker.github.io/contentmap/docs/migrate/from-velite/#a-real-migration-neobrutalism-components)                  |
 
-- [ ] **`@contentmap/git`** — last-modified dates, authors and history from git rather than from frontmatter people forget to update
-- [ ] **Draft and preview modes** — a first-class way to include drafts in dev and exclude them in production
-- [ ] **RSS, sitemap and feed helpers** — `afterBuild` hooks derived from collections you already declared
-
-### Types and editors
-
-- [ ] **`$schema` autocomplete** — emit JSON Schema so editors complete and validate frontmatter as you type it
-- [ ] **Explicit `.d.ts` emission** — structural declarations rather than the trampoline, for projects that cannot resolve the config type
-- [ ] **Better transform inference** — narrow `ctx.documents()` to the referenced collection's type
-
-### Performance
-
-- [ ] **Per-commit performance tracking** — a published history, so a regression is visible the day it lands rather than at the next release
-- [ ] **Published build timings on idle hardware** — deliberately absent today, because numbers taken under load are worse than none
-- [ ] **Static query extraction** — scan app source, emit exactly the projected shape, skip the index entirely
-- [ ] **Optional query index** — only if published before-and-after numbers justify it
-
-### Ecosystem
-
-- [ ] **Documentation site** — searchable, versioned, with runnable examples
-- [ ] **More framework examples in CI** — Angular, Remix, Eleventy, Docusaurus
-- [ ] **Bun and Deno** — verified in the CI matrix rather than assumed
-- [ ] **Monorepo support** — multiple configs, shared collections, project references
-
----
-
-## 1.0
-
-Reached. The API is frozen and contentmap follows semver from here.
-
-- [x] **API freeze** — every exported symbol of every package is recorded under [`api/`](api), and CI fails on an unintended signature change
-- [x] **Semver commitment** and a deprecation policy — see [CONTRIBUTING.md](CONTRIBUTING.md)
-- [x] **Five frameworks proven in CI**, each by a real build of a real application
-- [x] **A codemod per incumbent**, which is more use than a prose migration guide
-- [ ] **Documentation site** — still the README
-- [ ] **Real-world validation** — production sites, with their numbers published
-
-### The gate was revised, not met
-
-The original bar asked for ten frameworks in CI, a documentation site, and a written migration guide for each incumbent before 1.0. Two of those were cut, and it is worth saying why rather than quietly moving the line.
-
-**Ten frameworks was a number, not a threshold.** Five are proven by real builds of real applications — Vite, Next on both bundlers, Nuxt, Astro and webpack — which is more end-to-end verification than any of the three incumbents ever had. The sixth through tenth would have been more of the same evidence, not different evidence.
-
-**A migration guide per incumbent was superseded by the codemod**, which converts the config, rewrites what has an exact equivalent, and reports what does not with the replacement named. Prose would restate it less precisely.
-
-**The documentation site was not cut**, and neither was real-world validation. Both remain open. Neither is a stability question, and holding the version at 0.x until they land was itself the problem: `0.x` says _no stability promise_, and nobody builds a content pipeline on that. The API is what needed freezing, and it is frozen.
-
-### Real-world validation
-
-Applications nobody here wrote, migrated and built. The item stays open until there are several more.
-
-#### contentlayer2 → contentmap: tailwind-nextjs-starter-blog
-
-[tailwind-nextjs-starter-blog](https://github.com/timlrx/tailwind-nextjs-starter-blog) at [`b45bef6`](https://github.com/timlrx/tailwind-nextjs-starter-blog/commit/b45bef66b40c63b6f57c15ee8cd090682238df4c) — 13 documents, MDX, a search index, an RSS feed, tag counts, nobody here wrote a line of it. Migrated with `@contentmap/migrate`, then built with `next build`. Reproduce all of it with [`scripts/real-world.mjs`](scripts/real-world.mjs), which clones that pin, migrates it, applies the application patch beside it and measures both sides.
-
-|                                           | contentlayer2            | contentmap              |
-| ----------------------------------------- | ------------------------ | ----------------------- |
-| Install, added to a Next + React baseline | +394 packages, +119.4 MB | +148 packages, +13.7 MB |
-| Generated data                            | 1.66 MB                  | 0.91 MB                 |
-| Application code changed                  | —                        | 20 files, +88 −44       |
-| Routes built                              | 21                       | 21                      |
-| Shared First Load JS                      | 102 kB                   | 102 kB                  |
-
-Most of that application diff is one new 38-line `lib/content.ts`, standing in for the `allBlogs` and `allAuthors` exports contentlayer generated. The other nineteen files change an import line or two each; no page's logic was rewritten.
-
-It is the same site afterwards, which is the part worth checking hardest: `public/feed.xml` is byte-identical, `app/tag-data.json` is identical as data, and `public/search.json` is identical on every field both tools emit.
-
-Three things those numbers do not say, because a measurement without its conditions is advertising:
-
-- **The project's whole `node_modules` grew**, 573.4 MB to 582.4 MB. The starter depends on `pliny`, which depends on contentlayer2, so the old tool stays installed regardless. The install row measures each content layer against a 306-package, 314.7 MB baseline that already holds next, react and react-dom — the part a project actually chooses. It has to be a difference rather than a raw closure, because `next-contentlayer2` declares `next` as a dependency where `@contentmap/next` takes it as a peer: measured raw, contentlayer is charged 434 MB for carrying Next around inside its own closure, which flatters contentmap by about 300 MB and is not a real cost.
-- **There is no build-time row**, and the reason is worth more than the number would have been. `real-world.mjs` times the two sides in alternating pairs and discards any pair whose load average moved between its halves; on the run that produced this table all three pairs were discarded, so it reported nothing. What the discarded pairs show is why: builds came in at 23.6s and 95.4s on contentlayer, and at 22.7s, 91.6s and 17.4s on contentmap. The spikes land on both sides because they are not the content layer — `app/layout.tsx` pulls Space Grotesk through `next/font/google`, a cold build deletes `.next` and its font cache with it, and every build therefore refetches from Google. A number goes in this row when there is idle hardware and a warm font cache to produce it honestly.
-- **The migration was not automatic.** The codemod converted the config and reported the rest: this starter sorts and formats dates as strings, so its `z.coerce.date()` fields needed a `.transform()` back to ISO, and the old `contentlayer.config.ts` had to be deleted before `next build` would pass, because it type-checks files nothing imports. Both are in the report it prints. Three fixes here came out of the attempt — documents now carry contentlayer's `type` field, the generated directory is marked ESM, and the CLI now names the integration to install, the packages to remove, and the config to delete.
-
-#### content-collections → contentmap: svgl
-
-[svgl](https://github.com/pheralb/svgl) at [`b496499`](https://github.com/pheralb/svgl/commit/b49649915224db817b89ff400b940a2a93bdb3d3) — a SvelteKit site whose docs run through shiki, autolinked headings, external-link rewriting and two rehype plugins of its own. A different incumbent and a different integration from the entry above: this one goes through `@contentmap/vite`, and its markdown goes through `@contentmap/unified` because of those plugins.
-
-|                                            | content-collections     | contentmap              |
-| ------------------------------------------ | ----------------------- | ----------------------- |
-| Install, added to a Svelte + Vite baseline | +122 packages, +56.4 MB | +116 packages, +11.9 MB |
-| Generated data                             | 196 kB                  | 116 kB                  |
-| Application code changed                   | —                       | 6 files, +19 −14        |
-| Whole `node_modules`                       | 341.6 MB                | 333.5 MB                |
-
-Every field the two tools derive from content came out identical — `html` (shiki highlighting included), `content`, `tableOfContents`, `title`, `description` and both URL fields. The only two that differ, `createdAt` and `updatedAt`, are read with `fs.stat` from the source file, and the two checkouts were written to disk four seconds apart.
-
-Two things worth saying plainly:
-
-- **The package count barely moves**, because `@contentmap/unified` brings the remark/rehype tree with it — that renderer is the heavy option and its own documentation says so. The size is what changes, 56.4 MB to 11.9 MB. A project that does not need rehype plugins uses `@contentmap/markdown` and pays far less than either.
-- **Two bugs came out of this one, both found by building rather than by reading.** The codemod spelled the transform's context `ctx` no matter what the config called it, so svgl's `(document, context) => …` produced a config referencing a parameter that did not exist. And `@contentmap/unified` could not accept `[plugin, options]` — the way the entire remark/rehype ecosystem configures a plugin — so every document failed on the first real config that used it.
-
-#### velite → contentmap: neobrutalism-components
-
-[neobrutalism-components](https://github.com/ekmas/neobrutalism-components) at [`532ebeb`](https://github.com/ekmas/neobrutalism-components/commit/532ebeb) — 54 MDX documents on Next, compiled through `remark-code-import`, `rehype-pretty-code` with a theme read off disk, an extracted table of contents and two tree visitors the project wrote itself.
-
-|                                           | velite                  | contentmap              |
-| ----------------------------------------- | ----------------------- | ----------------------- |
-| Install, added to a Next + React baseline | +150 packages, +40.3 MB | +148 packages, +13.7 MB |
-| Generated data                            | 3.04 MB                 | 3.30 MB                 |
-| Application code changed                  | —                       | 3 files, +12 −15        |
-| Static pages                              | 65 of 65                | 65 of 65                |
-| Shared First Load JS                      | 102 kB                  | 102 kB                  |
-
-All 53 prerendered documentation pages come out identical, `rehype-pretty-code`'s syntax highlighting included — the only bytes that differ between the two builds are Next's own per-build ids and chunk hashes.
-
-Three things worth saying plainly:
-
-- **The generated-data row is the reason `@contentmap/mdx` now minifies.** Measured the first time, contentmap wrote 7.69 MB against velite's 3.04 MB — 2.5× more, because velite runs its compiled MDX through esbuild and this did not. One page's body was 20,693 characters out of velite and 52,316 out of contentmap. `mdx({ minify: true })` closes it to the 3.30 MB above, with all 53 pages still rendering identically; esbuild is an optional peer, so nobody who leaves the option alone pays for it.
-- **The build went red on content velite had been shipping.** velite reports a schema violation as `info`, keeps the document and exits 0; contentmap fails. 53 of 54 documents built and the whole thing stopped on one description three characters past the `.max(100)` the project's own schema asks for. A migrated config now carries `onValidationError: 'warn'` so the first build after a migration behaves the way the last build before it did, with a note saying how to tighten it once the content is clean.
-- **The `output` block used to vanish.** velite's `data`, `assets`, `base` and `name` were never read by the codemod, which is the one way "nothing is dropped silently" actually broke. They map field for field and are carried now.
-
----
-
-## Exploring
-
-Ideas with a real case behind them, not yet committed to. Weigh in on any of these in an issue.
-
-- [ ] **First-party CMS loaders** — Contentful, Sanity, Storyblok, Payload on top of the `http()` primitive
-- [ ] **i18n** — locale-aware collections with fallback chains. No tool in this space supports it properly
-- [ ] **Live collections** — request-time loaders with in-band errors, for content that cannot be built ahead
-- [ ] **Page trees and navigation** — build emits files, a pure runtime assembles the tree
-- [ ] **CMS field derivation** — generate a CMS schema from the one you already wrote
-- [ ] **Image transforms** — AVIF and WebP conversion, responsive `srcset` generation
-- [ ] **Content relations linting** — catch a broken cross-reference before it reaches a page
-- [ ] **Plugin API** — a documented surface for third-party renderers, loaders and parsers
-- [ ] **LSP integration** — go-to-definition from a reference to the document it names
+`scripts/real-world.mjs` reproduces the first from its pinned commit.
 
 ---
 
@@ -246,5 +177,5 @@ The constraints that decide what gets built, and what gets refused.
 | **The CLI is the product**       | Bundler plugins are a convenience and are diffed against the CLI in CI. Contentlayer stopped executing the day Turbopack arrived; that must never be possible here |
 | **Small on purpose**             | Every dependency is argued for. No forks of other people's libraries, no FP framework, plain TypeScript that any TypeScript developer can maintain                 |
 | **Silence is the enemy**         | A build that cannot read its content must never report success. Gated in CI, not merely intended                                                                   |
-| **Measured, not asserted**       | Every number in the README is reproducible from a script in this repository. Benchmarks state their hardware                                                       |
+| **Measured, not asserted**       | Every published number is reproducible from a script in this repository. Benchmarks state their date and hardware                                                  |
 | **Maintainable by someone else** | Documented internals, tests as executable specification, no exotic abstractions. Bus factor is what killed the last one                                            |

@@ -1,23 +1,25 @@
 <div align="center">
 
+<img src="website/public/logo.svg" alt="" width="72" height="72">
+
 # contentmap
 
 **Your Markdown, as typed TypeScript modules.**
 
 [![npm](https://img.shields.io/npm/v/contentmap?color=black&label=npm)](https://www.npmjs.com/package/contentmap)
 [![CI](https://img.shields.io/github/actions/workflow/status/satvikmaker/contentmap/ci.yml?branch=main&label=CI)](https://github.com/satvikmaker/contentmap/actions)
-[![install size](https://img.shields.io/badge/install-7.0%20MB-black)](#the-numbers)
+[![install size](https://img.shields.io/badge/install-8.6%20MB-black)](#how-it-compares)
 [![license](https://img.shields.io/npm/l/contentmap?color=black)](LICENSE)
 
-[Quick look](#quick-look) · [Why switch](#why-people-switch) · [Install](#install) · [Frameworks](#frameworks) · [Migrating](#coming-from-contentlayer-velite-or-content-collections) · [FAQ](#faq)
+[Documentation](https://satvikmaker.github.io/contentmap/) · [Quick start](https://satvikmaker.github.io/contentmap/docs/start/quick-start/) · [Comparison](#how-it-compares) · [Releases](https://satvikmaker.github.io/contentmap/releases/) · [Roadmap](https://satvikmaker.github.io/contentmap/roadmap/)
 
 </div>
 
 ---
 
-contentmap is a **type-safe content layer** for JavaScript and TypeScript. It reads Markdown, MDX, YAML, JSON, TOML and remote APIs, validates every document against a schema you write, and emits typed modules your app imports directly.
+contentmap is a **type-safe content layer** for JavaScript and TypeScript. It reads Markdown, MDX, YAML, JSON, TOML and remote APIs, validates every document against a schema you write, and emits typed modules your app imports directly — on any framework, or none.
 
-It replaces [Contentlayer](https://github.com/timlrx/contentlayer2) (unmaintained), [Velite](https://velite.js.org) and [Content Collections](https://www.content-collections.dev) — and `npx @contentmap/migrate` converts your config from any of them.
+It is a drop-in successor to [Contentlayer](https://github.com/timlrx/contentlayer2), and an alternative to [Velite](https://velite.js.org) and [Content Collections](https://www.content-collections.dev). `npx @contentmap/migrate` converts a config from any of the three.
 
 ## Quick look
 
@@ -26,6 +28,7 @@ It replaces [Contentlayer](https://github.com/timlrx/contentlayer2) (unmaintaine
 ```ts
 // contentmap.config.ts
 import { defineCollection, defineConfig } from 'contentmap'
+import { markdown } from '@contentmap/markdown'
 import { z } from 'zod'
 
 const posts = defineCollection({
@@ -45,10 +48,12 @@ const posts = defineCollection({
   })
 })
 
-export default defineConfig({ collections: { posts } })
+export default defineConfig({ renderer: markdown(), collections: { posts } })
 ```
 
-**You get a typed query.** No codegen step to remember, no `any` anywhere.
+Rendering is opt-in: `ctx.markdown()` uses the renderer you configure, here [`@contentmap/markdown`](packages/markdown).
+
+**You get a typed query.** No `any`, and nothing to regenerate by hand: the framework integrations and `contentmap dev` rebuild as you edit.
 
 ```ts
 import { posts } from 'contentmap/generated'
@@ -63,89 +68,72 @@ const recent = posts
 const full = await posts.load('hello-world') // loads ONE document's body
 ```
 
-That last line is the whole design. Every document is its own module, so listing posts never loads their contents.
-
-## Why people switch
-
-### Your bundle stays small
-
-Rendering **10 cards from a 5,000-document collection** — a 7.5 MB corpus:
-
-|                     | JavaScript shipped                             |
-| ------------------- | ---------------------------------------------- |
-| **contentmap**      | **1.3 MB** · 146 KB gzip — 17.9% of the corpus |
-| Content Collections | 16.7 MB — _the entire corpus_                  |
-
-Tools that emit one big array can't avoid this: importing a single field imports everything. contentmap emits a module per document plus a lazy index, so reading titles never touches bodies.
-
-The client runtime that makes it work is **684 bytes** minified and gzipped — no dependencies, no `eval`, no `Proxy`. It runs under a strict CSP and on React Native.
-
-### Your build fails when it should
-
-Under a low file-descriptor limit, Content Collections **silently lost 2,758 of 3,000 documents and exited 0**. contentmap reads the full corpus, and a truncated build is structurally impossible — it's gated in CI on every commit.
-
-> A document that violates its schema **fails the build by default.** Velite emits schema-violating data and exits 0.
-
-That holds through every integration too: `next build`, `vite build`, `nuxt build`, `astro build` and webpack stop on the same report `contentmap build` prints.
-
-### Your install doesn't balloon
-
-<a name="the-numbers"></a>1,000 Markdown documents, every tool configured for frontmatter plus schema validation. Reproduce with `pnpm bench:compare`.
-
-|                     | Install    | Packages | Maintained              |
-| ------------------- | ---------- | -------- | ----------------------- |
-| **contentmap**      | **7.0 MB** | **10**   | ✅                      |
-| Content Collections | 62.7 MB    | 41       | ✅                      |
-| Velite              | 54.6 MB    | 131      | ⚠️ quiet since Aug 2025 |
-| Contentlayer2       | 134.0 MB   | 287      | ❌ unmaintained         |
-
-**19× smaller than Contentlayer, 9× smaller than Content Collections.** contentmap and its eight dependencies come to 2.7 MB; the tenth package is your validator.
-
-### It keeps working when your bundler changes
-
-`contentmap build` is the product. Plugins are convenience, and CI diffs their output against the CLI's to keep that true — which is what kept Contentlayer alive for exactly as long as webpack was the only option.
+That last line is the design. Every document is its own module, so listing posts never loads their contents.
 
 ## Install
 
 ```sh
 npm i contentmap zod
 npx contentmap init
-```
-
-`init` detects your framework, writes a config and a sample document, registers the tsconfig path, and updates `.gitignore`.
-
-```sh
 npx contentmap build
 ```
 
+`init` detects your framework, writes a config and a sample document, registers the tsconfig path and updates `.gitignore`. The [quick start](https://satvikmaker.github.io/contentmap/docs/start/quick-start/) walks through the rest.
+
+## Why contentmap
+
+- **The bundle stays small.** One module per document plus a lazy index, so a page that lists titles never ships bodies. The client runtime is **684 bytes** gzipped, with no dependencies, no `eval` and no `Proxy`; it runs under a strict CSP and on React Native.
+- **The build fails when it should.** A document that violates its schema fails the build by default, and an unreadable corpus can never produce a "successful" truncated build — a regression gate runs on every commit. Every integration fails exactly where `contentmap build` does.
+- **The install stays small.** 8.6 MB and 10 packages including zod; the core and its dependencies are 2.7 MB.
+- **It doesn't depend on your bundler.** `contentmap build` is the product. The five framework integrations run the same builder, and CI diffs their output against the CLI's, so a toolchain change can't strand your content the way webpack-only plugins did.
+
+## How it compares
+
+Measured on **9 December 2026** on a dedicated Linux server, in a container pinned by digest (`node:22.23.5-bookworm-slim`, 4 CPUs, 6 GB). Each tool's latest release did the same job over the same 1,000 Markdown documents: frontmatter, schema validation and typed output, body kept. Build times are medians of 7 rounds. Reproduce it with `pnpm bench:docker`. The [benchmarks page](https://satvikmaker.github.io/contentmap/docs/compare/benchmarks/) has the method, the machine and every earlier run.
+
+|                                     | **contentmap** 1.2       | Content Collections 0.15 | Velite 0.4               | Contentlayer2 0.5                    |
+| ----------------------------------- | ------------------------ | ------------------------ | ------------------------ | ------------------------------------ |
+| Installed size                      | **8.6 MB**               | 55.5 MB                  | 46.7 MB                  | 123.9 MB                             |
+| Packages installed                  | **10**                   | 38                       | 131                      | 287                                  |
+| Cold build, 1,000 documents         | **287 ms**               | 345 ms                   | 360 ms                   | 2,709 ms                             |
+| Shipped to render 10 of 5,000 posts | **0.9 MB** (139 KB gzip) | 8.5 MB (2.3 MB gzip)     | 8.2 MB (2.3 MB gzip)     | 16.9 MB (2.7 MB gzip)                |
+| A document fails its schema         | **the build fails**      | the build fails          | the build exits 0        | the build exits 0                    |
+| Output                              | a module per document    | one array per collection | one array per collection | one array per type, with HTML bodies |
+| Validators                          | any Standard Schema      | any Standard Schema      | its own `s` (zod-based)  | its own field DSL                    |
+| Activity, as of 9 Dec 2026          | released 9 Dec 2026      | released 2 Dec 2026      | last release June 2026   | last commit May 2025                 |
+
+The original Contentlayer 0.3.4 was measured in the same run: 130.2 MB, 299 packages, a 2,761 ms cold build, and it exits 0 on an invalid document too.
+
+Content Collections is the closest alternative and a good tool; contentmap's differences there are per-document output, the install, and the build-failure guarantees. The [comparison page](https://satvikmaker.github.io/contentmap/docs/compare/alternatives/) goes through each tool in detail, including where it is the better choice.
+
 ## Features
 
-|                         |                                                                                                                                                              |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **Any validator**       | zod, valibot, arktype, effect — all four tested for parity                                                                                                   |
-| **Any source**          | Markdown, MDX, YAML, JSON, JSONC, TOML, raw text, HTTP APIs, or your own via `defineLoader` / `defineParser`                                                 |
-| **Typed projections**   | `select()` narrows the row type; `where`, `sortBy` and `groupBy` still reach the whole index                                                                 |
-| **MDX**                 | JSX in content, components imported in, values exported out — via [`@contentmap/mdx`](packages/mdx)                                                          |
-| **Syntax highlighting** | VS Code grammars and themes at build time, light/dark aware — via [`@contentmap/shiki`](packages/shiki)                                                      |
-| **Images**              | Dimensions read at build time so pages stop jumping, plus [thumbhash](https://evanw.github.io/thumbhash/) placeholders — 21 bytes, zero client JS            |
-| **Assets**              | Content-hashed copying, URL rewriting in rendered HTML, orphan cleanup                                                                                       |
-| **References**          | Cross-collection lookups with cycle detection, resolved on demand                                                                                            |
-| **Remote content**      | Digest-keyed revalidation, `--frozen` for offline CI, credentials screened out of the cache                                                                  |
-| **Incremental**         | Transform cache keyed by content digest — never by mtime alone                                                                                               |
-| **Watch mode**          | Debounced, coalesced, one build at a time; a broken config keeps the last good output                                                                        |
-| **After the build**     | A hook with every document in hand — search indexes, feeds, tag counts — run identically by the CLI and every integration                                    |
-| **Search**              | Pagefind, Orama or MiniSearch built from your collections — via [`@contentmap/search`](packages/search), which keeps the body searchable without shipping it |
-| **Diagnostics**         | Grouped by kind, with code frames, did-you-mean hints, and `--json` for CI                                                                                   |
+|                         |                                                                                                                                                                       |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Any validator**       | zod, valibot, arktype, effect — all four tested for parity                                                                                                            |
+| **Any source**          | Markdown, MDX, YAML, JSON, JSONC, TOML, raw text, HTTP APIs, or your own via `defineLoader` / `defineParser`                                                          |
+| **Typed projections**   | `select()` narrows the row type; `where`, `sortBy` and `groupBy` still reach the whole index                                                                          |
+| **MDX**                 | JSX in content, components imported in, values exported out — [`@contentmap/mdx`](packages/mdx)                                                                       |
+| **Syntax highlighting** | VS Code grammars and themes at build time, light and dark — [`@contentmap/shiki`](packages/shiki)                                                                     |
+| **Images**              | Dimensions read at build time so pages stop jumping, and 21-byte [thumbhash](https://evanw.github.io/thumbhash/) placeholders — [`@contentmap/image`](packages/image) |
+| **Assets**              | Content-hashed copying, URL rewriting in rendered HTML, orphan cleanup                                                                                                |
+| **References**          | Cross-collection lookups with cycle detection, resolved on demand                                                                                                     |
+| **Remote content**      | ETag revalidation, `--frozen` for offline CI, credentials kept out of the cache                                                                                       |
+| **Incremental**         | A transform cache keyed by content digest, never by mtime alone                                                                                                       |
+| **Watch mode**          | Debounced, coalesced, one build at a time; a broken config keeps the last good output                                                                                 |
+| **After the build**     | A hook with every document in hand — search indexes, feeds, tag counts — run identically by the CLI and every integration                                             |
+| **Search**              | Pagefind, Orama or MiniSearch indexes from your collections — [`@contentmap/search`](packages/search)                                                                 |
+| **Diagnostics**         | Grouped by kind, with code frames, did-you-mean hints, and `--json` for CI                                                                                            |
 
 ### Transform context
 
 Inside `transform`, `ctx` gives you: `meta`, `sourcePath`, `body`, `markdown()`, `mdx()`, `plain()`, `excerpt()`, `toc()`, `readingTime()`, `image()`, `asset()`, `emitFile()`, `documents()`, `siblings()`, `reference()`, `addWatchFile()`, `cache()` and `skip()`.
 
-`meta.filePath` is relative to the collection's directory; `sourcePath` is the absolute path of the file on disk, for a transform that wants to `stat` its own source, read a sibling, or ask git about it. It is `undefined` for documents a loader produced, which never had a file.
+`meta.filePath` is relative to the collection's directory; `sourcePath` is the absolute path of the file on disk, and `undefined` for documents a loader produced. The [transform guide](https://satvikmaker.github.io/contentmap/docs/guides/transforms/) covers every member.
 
 ### After the build
 
-`afterBuild` runs once a build has succeeded, with every document in hand — the place for a search index, a feed, or tag counts.
+`afterBuild` runs once a build has succeeded, with every document in hand.
 
 ```ts
 import { defineCollection, defineConfig } from 'contentmap'
@@ -166,7 +154,7 @@ export default defineConfig({
 })
 ```
 
-It runs inside the build, so `contentmap build`, `contentmap dev` and every framework integration run it the same way, and CI diffs its output between them. `ctx.writeFile` skips unchanged bytes, so a dev server doesn't reload for nothing, and the watcher never mistakes it for an edit. A hook that throws fails the build; none runs after a build that failed, because its documents are incomplete.
+`contentmap build`, `contentmap dev` and every integration run it the same way. `ctx.writeFile` skips unchanged bytes, so a dev server doesn't reload for nothing. A hook that throws fails the build.
 
 ### CLI
 
@@ -178,99 +166,80 @@ contentmap clean      Remove generated output, keeping the cache.
 contentmap init       Scaffold config, sample content and tsconfig path.
 ```
 
-Useful flags: `--frozen` (refuse the network), `--json` (machine-readable), `--verbose` (per-phase timings), `--cache-dir`, `--concurrency`, `--on-validation-error`.
+Useful flags: `--frozen` (refuse the network), `--json` (machine-readable), `--verbose` (per-phase timings), `--cache-dir`, `--concurrency`, `--on-validation-error`. All of them are in the [CLI reference](https://satvikmaker.github.io/contentmap/docs/reference/cli/).
+
+## Packages
+
+All thirteen are versioned and released together. Everything beyond the core is opt-in, so you install only what you use.
+
+| Package                                     | What it's for                                                           |
+| ------------------------------------------- | ----------------------------------------------------------------------- |
+| [`contentmap`](packages/contentmap)         | The builder, CLI, runtime, parsers and `http()` loader                  |
+| [`@contentmap/vite`](packages/vite)         | Vite, SvelteKit, SolidStart, Qwik, React Router, TanStack Start, Analog |
+| [`@contentmap/next`](packages/next)         | Next.js, on Turbopack and webpack                                       |
+| [`@contentmap/nuxt`](packages/nuxt)         | Nuxt                                                                    |
+| [`@contentmap/astro`](packages/astro)       | A loader for Astro's content layer                                      |
+| [`@contentmap/webpack`](packages/webpack)   | webpack and Rspack                                                      |
+| [`@contentmap/markdown`](packages/markdown) | Markdown rendering with marked                                          |
+| [`@contentmap/unified`](packages/unified)   | Markdown rendering with remark and rehype plugins                       |
+| [`@contentmap/mdx`](packages/mdx)           | MDX compilation, compatible with mdx-bundler's runtime                  |
+| [`@contentmap/shiki`](packages/shiki)       | Build-time syntax highlighting                                          |
+| [`@contentmap/image`](packages/image)       | Image dimensions and thumbhash placeholders                             |
+| [`@contentmap/search`](packages/search)     | Pagefind, Orama and MiniSearch indexes                                  |
+| [`@contentmap/migrate`](packages/migrate)   | The codemod from Contentlayer, Velite and Content Collections           |
 
 ## Frameworks
 
-| Framework                                                                     | Package               | Proven by                                   |
-| ----------------------------------------------------------------------------- | --------------------- | ------------------------------------------- |
-| Vite · SvelteKit · SolidStart · Qwik · React Router · TanStack Start · Analog | `@contentmap/vite`    | a real `vite build`                         |
-| Next.js — Turbopack **and** webpack                                           | `@contentmap/next`    | [`examples/next`](examples/next)            |
-| Nuxt                                                                          | `@contentmap/nuxt`    | [`examples/nuxt`](examples/nuxt)            |
-| Astro                                                                         | `@contentmap/astro`   | [`examples/astro`](examples/astro)          |
-| webpack · Rspack                                                              | `@contentmap/webpack` | [`examples/webpack`](examples/webpack)      |
-| Anything else                                                                 | —                     | run `contentmap build` in your build script |
+| Framework                                                                     | Package               | Proven by                               |
+| ----------------------------------------------------------------------------- | --------------------- | --------------------------------------- |
+| Vite · SvelteKit · SolidStart · Qwik · React Router · TanStack Start · Analog | `@contentmap/vite`    | a real `vite build` in CI               |
+| Next.js — Turbopack **and** webpack                                           | `@contentmap/next`    | [`examples/next`](examples/next)        |
+| Nuxt                                                                          | `@contentmap/nuxt`    | [`examples/nuxt`](examples/nuxt)        |
+| Astro                                                                         | `@contentmap/astro`   | [`examples/astro`](examples/astro)      |
+| webpack · Rspack                                                              | `@contentmap/webpack` | [`examples/webpack`](examples/webpack)  |
+| Anything else                                                                 | —                     | `contentmap build` in your build script |
 
-`pnpm verify:examples` builds all four applications with their real toolchains on every commit. That gate isn't decoration — writing those examples turned up four bugs every hook-level test had passed straight over, including a Nuxt module that never ran.
+Each example application is built with its real toolchain on every commit.
 
-## Coming from Contentlayer, Velite or Content Collections?
+## Migrating
 
 ```sh
 npx @contentmap/migrate
 ```
 
-Reads your existing config, writes a contentmap one beside it, and writes a report of anything needing a human. **Your original config is never modified.**
-
-Contentlayer's field DSL becomes a Zod schema, `computedFields` become a transform, and `_raw.flattenedPath` becomes `ctx.meta.path` — exact equivalents, which is what makes rewriting them automatically safe. Your documents keep the shape your pages already read (`body.raw`, `body.code`, `body.html`), MDX compiles so `useMDXComponent` keeps rendering it, the helpers and imports your config uses come along, and `onSuccess` becomes `afterBuild`. Every pattern it handles is a fixture that CI migrates and builds for real. [Details](packages/migrate).
-
-**It has been done to whole applications.** [tailwind-nextjs-starter-blog](https://github.com/timlrx/tailwind-nextjs-starter-blog) — MDX, a search index, an RSS feed, tag counts — migrated off Contentlayer and built with `next build`: 20 files of application code changed, the generated data down from 1.66 MB to 0.91 MB, and `feed.xml` byte-identical. [svgl](https://github.com/pheralb/svgl) — a SvelteKit site with a shiki-highlighted docs pipeline — migrated off Content Collections in 6 files, every field it derives from content identical. [neobrutalism-components](https://github.com/ekmas/neobrutalism-components) — 54 MDX documents — migrated off Velite in 3 files, all 53 prerendered pages identical. None of them was automatic, and [the write-up](ROADMAP.md#real-world-validation) says exactly which parts needed a human, and which bugs each migration found here — including the one number that came out worse, which is why `@contentmap/mdx` now minifies.
-
-## FAQ
-
-<details>
-<summary><strong>What is contentmap?</strong></summary>
-
-A build-time content layer: it reads your content files, validates them against a schema you define, and emits typed TypeScript modules your app imports.
-</details>
-
-<details>
-<summary><strong>Is it a replacement for Contentlayer?</strong></summary>
-
-Yes. Contentlayer is unmaintained — it died when its sponsor withdrew, and a volunteer maintainer's offer was closed by a stale bot. contentmap installs 19× smaller, works on Turbopack, and `npx @contentmap/migrate` converts your config.
-</details>
-
-<details>
-<summary><strong>Does it support MDX?</strong></summary>
-
-Yes, via [`@contentmap/mdx`](packages/mdx). It compiles to the function body that Velite produces and `run()` evaluates. With `compat: 'mdx-bundler'`, the same string also renders under mdx-bundler's `getMDXComponent` — what Contentlayer and Content Collections pages use — so rendering code ports across unchanged.
-</details>
-
-<details>
-<summary><strong>Do I have to use Zod?</strong></summary>
-
-No. Any [Standard Schema](https://standardschema.dev) validator works — valibot, arktype and effect are all tested for parity.
-</details>
-
-<details>
-<summary><strong>Does it work without a bundler plugin?</strong></summary>
-
-Yes, and that's the point. `contentmap build` is the product; plugins are a convenience whose output CI diffs against the CLI's.
-</details>
-
-<details>
-<summary><strong>How much JavaScript reaches my users?</strong></summary>
-
-684 bytes, minified and gzipped. Zero dependencies, no `eval`, no `Proxy`.
-</details>
-
-<details>
-<summary><strong>Does it work on Windows?</strong></summary>
-
-Yes. CI runs Linux, macOS and Windows on Node 22 and 24.
-</details>
+It reads your Contentlayer, Velite or Content Collections config, writes a contentmap one beside it, and reports anything that needs a human with the exact replacement. **Your original config is never modified.** Documents keep the shape your pages already read — Contentlayer's `body.raw`, `body.code` and `body.html` included — so most pages port unchanged. The [migration guides](https://satvikmaker.github.io/contentmap/docs/migrate/) cover each tool.
 
 ## Stability
 
-**1.0 — semver from here.** Every exported symbol of every package is recorded under [`api/`](api), and CI fails on a signature change that wasn't deliberate. Patches fix bugs; minors add options and packages without breaking existing code; anything being removed is deprecated first with its replacement named. See [CONTRIBUTING.md](CONTRIBUTING.md).
+**1.x follows semver.** Every exported symbol of every package is recorded under [`api/`](api), and CI fails on a signature change that wasn't deliberate. Anything being removed is deprecated first, with its replacement named. CI runs Linux, macOS and Windows on Node 22 and 24. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Roadmap
 
-Shipped, and what's next — the detail lives in [ROADMAP.md](ROADMAP.md).
+Shipped:
 
-- [x] Typed pipeline, per-document output, typed projections
-- [x] Markdown, MDX, YAML, JSON, JSONC, TOML, raw, and custom parsers
-- [x] Syntax highlighting, images, assets, cross-collection references
-- [x] Remote sources, watch mode, incremental cache
-- [x] Five framework adapters, each proven against its real toolchain, failing a build exactly where the CLI would
-- [x] A codemod for all three incumbents, built for real against every config pattern it handles
-- [x] `afterBuild` — search indexes, feeds and tag counts, run identically everywhere
-- [ ] Real-world validation — [three applications migrated so far](ROADMAP.md#real-world-validation), one per incumbent, with their numbers published
-- [x] Search index helpers for Pagefind, Orama and MiniSearch — [`@contentmap/search`](packages/search)
-- [ ] `@contentmap/git` — dates and authors from history
-- [ ] Documentation site
+- [x] A typed pipeline with per-document output and typed projections
+- [x] Markdown, MDX, YAML, JSON, JSONC, TOML, raw text and custom parsers
+- [x] Syntax highlighting, images, assets and cross-collection references
+- [x] Remote sources, watch mode and an incremental cache
+- [x] Five framework integrations, each proven against its real toolchain
+- [x] A codemod for Contentlayer, Velite and Content Collections
+- [x] `afterBuild` for search indexes, feeds and tag counts
+- [x] Search indexes for Pagefind, Orama and MiniSearch
+- [x] A [documentation site](https://satvikmaker.github.io/contentmap/), with release notes for every version
 
-[Open an issue](https://github.com/satvikmaker/contentmap/issues) to move something up the list.
+Building now:
+
+- [ ] `@contentmap/git` — last-modified dates, authors and history from git
+- [ ] Drafts and preview builds
+- [ ] Feeds and sitemaps as ready-made `afterBuild` hooks
+- [ ] JSON Schema for frontmatter autocomplete in your editor
+
+The [roadmap](https://satvikmaker.github.io/contentmap/roadmap/) has what comes after. [Open an issue](https://github.com/satvikmaker/contentmap/issues) to move something up the list.
+
+## Author
+
+contentmap is built and maintained by **Satvik Jagannath** ([satvikmaker](https://github.com/satvikmaker) on GitHub). Contributions are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
-MIT
+MIT © Satvik Jagannath and contentmap contributors
