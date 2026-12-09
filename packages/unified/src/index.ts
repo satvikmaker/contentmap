@@ -11,8 +11,14 @@ import type { Renderer, RenderInput } from 'contentmap'
  *
  * `[plugin, options]` is how every remark/rehype config in the ecosystem
  * configures a plugin, so it has to be accepted here too.
+ *
+ * `Plugin<any[], any, any>`, as unified's own `Pluggable` spells it, rather
+ * than the bare `Plugin`: that one's transformer takes any `Node`, and a
+ * published rehype plugin's takes a hast `Root`, so every typed rehype plugin
+ * was rejected.
  */
-export type UnifiedPlugin = Plugin | readonly [Plugin, ...unknown[]]
+export type UnifiedPlugin =
+  Plugin<any[], any, any> | readonly [Plugin<any[], any, any>, ...unknown[]]
 
 export interface UnifiedOptions {
   /** GitHub Flavored Markdown. Default true. */
