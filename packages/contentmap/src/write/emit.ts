@@ -340,13 +340,17 @@ export async function emitTypes(config: ResolvedConfig, stats: EmitStats): Promi
   ]
   for (const [name, def] of Object.entries(config.collections)) {
     const type = def.typeName ?? name
-    lines.push(`export type ${type} = InferDoc<typeof __config, ${JSON.stringify(name)}>\n`)
+    // The config key, not the name: the type is read out of the config, where
+    // `collections: { blog: defineCollection({ name: 'articles' }) }` has no
+    // "articles". Looking that up typed the whole collection `never`.
+    const key = JSON.stringify(def.key)
+    lines.push(`export type ${type} = InferDoc<typeof __config, ${key}>\n`)
     if (def.single) {
       // A singleton is one document, not a queryable collection.
       lines.push(`export declare const ${name}: ${type}\n\n`)
       continue
     }
-    lines.push(`export type ${type}Index = InferIndex<typeof __config, ${JSON.stringify(name)}>\n`)
+    lines.push(`export type ${type}Index = InferIndex<typeof __config, ${key}>\n`)
     lines.push(`export declare const ${name}: Query<${type}, keyof ${type}Index>\n\n`)
   }
   lines.push('export {}\n')

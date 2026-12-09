@@ -169,6 +169,32 @@ export default defineConfig({ collections: { site } })`)
     expect(dts).not.toContain('Query<Site')
   })
 
+  fixtureTest('types a collection by its config key when its name differs', async ({ fixture }) => {
+    await fixture.write(
+      'contentmap.config.ts',
+      config(`
+const posts = defineCollection({
+  name: 'articles', directory: 'content', include: '**/*.md',
+  schema: z.object({ title: z.string() })
+})
+export default defineConfig({ collections: { blog: posts } })`)
+    )
+    await fixture.write('content/a.md', '---\ntitle: A\n---\nbody')
+    const r = await createBuilder({ root: fixture.dir }).build()
+    expect(r.errors).toBe(0)
+
+    // The declaration looks the definition up in the config, where it lives
+    // under `blog`. Emitting the name, "articles", indexed a key that does
+    // not exist, and every type for the collection came out `never`.
+    // verify:types compiles this against the built package.
+    const dts = await readFile(join(fixture.dir, '.contentmap/index.d.ts'), 'utf8')
+    expect(dts).toContain('export type Article = InferDoc<typeof __config, "blog">')
+    expect(dts).toContain('export type ArticleIndex = InferIndex<typeof __config, "blog">')
+    // The export is still the name, matching the module that defines it.
+    expect(dts).toContain('export declare const articles: Query<Article, keyof ArticleIndex>')
+    expect(dts).not.toContain('"articles"')
+  })
+
   fixtureTest('a single collection matching several files is an error', async ({ fixture }) => {
     await fixture.write(
       'contentmap.config.ts',
