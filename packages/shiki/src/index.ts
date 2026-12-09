@@ -10,9 +10,10 @@ export interface ShikiOptions {
   /**
    * A single theme, or a light/dark pair.
    *
-   * A pair emits CSS variables rather than inline colours, so the page can
-   * switch without re-highlighting — which a build-time highlighter otherwise
-   * cannot do, having already committed to one palette.
+   * A pair colours every token for both: the light colour inline and the
+   * dark one as a `--shiki-dark` CSS variable, so the page can switch without
+   * re-highlighting — which a build-time highlighter otherwise cannot do,
+   * having already committed to one palette.
    */
   theme?: BundledTheme | { light: BundledTheme; dark: BundledTheme }
   /**

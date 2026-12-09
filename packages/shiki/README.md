@@ -41,7 +41,7 @@ It is a marked extension, so it goes through the renderer's existing `extensions
 await shiki({ theme: { light: 'github-light', dark: 'github-dark' } })
 ```
 
-Emits CSS variables instead of inline colours, so the page can switch themes without re-highlighting — something a build-time highlighter otherwise cannot do, having already committed to one palette. Add the matching CSS:
+Colours each token for both themes: the light colour inline, the dark one as a CSS variable beside it (`style="color:#D73A49;--shiki-dark:#F97583"`, and `--shiki-dark-bg` on the block). The page can then switch themes without re-highlighting — something a build-time highlighter otherwise cannot do, having already committed to one palette. Without CSS the light theme shows; add this to switch to the dark one:
 
 ```css
 @media (prefers-color-scheme: dark) {
