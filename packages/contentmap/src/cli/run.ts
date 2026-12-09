@@ -3,7 +3,7 @@ import { createBuilder } from '../builder.ts'
 import { ConfigError, FORMATS, notOneOf, SEVERITIES } from '../config/resolve.ts'
 import { codeFrame, DiagnosticBag, renderDiagnostics } from '../diagnostics/index.ts'
 import { init } from './init.ts'
-import { cleanOutput, exists } from '../write/emit.ts'
+import { cleanOutput } from '../write/emit.ts'
 import { resolveConfig } from '../config/resolve.ts'
 import { bold, cyan, dim, green, red, yellow } from '../utils/ansi.ts'
 import { readFile } from 'node:fs/promises'
@@ -477,10 +477,11 @@ async function scaffold(options: BuilderOptions, values: Values): Promise<number
 
 async function clean(options: BuilderOptions): Promise<number> {
   const config = await resolveConfig(options)
-  const had = await exists(config.output.dir)
-  await cleanOutput(config)
+  // Whether anything went, not whether the directory existed: the cache
+  // usually lives inside it and survives, so it always exists afterwards.
+  const removed = await cleanOutput(config)
   process.stdout.write(
-    had ? `${green('✔')} removed ${cyan(config.output.dir)}\n` : `${dim('nothing to clean')}\n`
+    removed ? `${green('✔')} removed ${cyan(config.output.dir)}\n` : `${dim('nothing to clean')}\n`
   )
   return 0
 }

@@ -100,6 +100,20 @@ describe('contentmap clean', () => {
     await expect(readFile(join(fixture.dir, '.contentmap/posts/a.js'), 'utf8')).rejects.toThrow()
   })
 
+  fixtureTest('a second clean has nothing to remove', async ({ fixture }) => {
+    // The cache survives a clean and lives inside the output directory, so
+    // the directory always existed afterwards and every run said "removed".
+    await seed(fixture)
+    await cli(['build', '--config', `${fixture.dir}/contentmap.config.ts`])
+    await cli(['clean', '--config', `${fixture.dir}/contentmap.config.ts`])
+
+    const { code, out } = await cli(['clean', '--config', `${fixture.dir}/contentmap.config.ts`])
+
+    expect(code).toBe(0)
+    expect(out).toContain('nothing to clean')
+    expect(out).not.toContain('removed')
+  })
+
   fixtureTest('says so when there is nothing to remove', async ({ fixture }) => {
     await seed(fixture)
 
