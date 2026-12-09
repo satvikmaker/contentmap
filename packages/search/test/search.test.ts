@@ -84,6 +84,152 @@ describe('minisearch', () => {
     const raw = await readFile(join(fixture.dir, 'public/search.json'), 'utf8')
     expect(raw).toContain(PROSE)
   })
+
+  /** Build with a hook, then restore the shipped index the way a client does. */
+  const shipped = async (fixture: Fixture, extra: string) => {
+    await seed(
+      fixture,
+      `miniSearch({ collections: [posts], fields: ['title', 'content'], store: ['title'], out: 'public/search.json', ${extra} })`
+    )
+    const warnings: string[] = []
+    const builder = createBuilder({ root: fixture.dir })
+    builder.on(event => {
+      if (event.type === 'log' && event.level === 'warn') warnings.push(event.message)
+    })
+    const result = await builder.build()
+    expect(result.diagnostics.filter(d => d.severity === 'error')).toEqual([])
+    const { options, index } = JSON.parse(await fixture.read('public/search.json'))
+    const { default: MiniSearch } = await import('minisearch')
+    return {
+      options,
+      search: MiniSearch.loadJSON(JSON.stringify(index), options),
+      warnings: warnings.join('\n')
+    }
+  }
+
+  fixtureTest('searchOptions are the search options a client gets', async ({ fixture }) => {
+    // They were spread into the constructor options, where `prefix` means
+    // nothing, so a prefix query found nothing unless nested one level down.
+    const { search, warnings } = await shipped(fixture, 'searchOptions: { prefix: true }')
+    expect(search.search('pelic').map(hit => hit.id)).toEqual(['posts/a'])
+    expect(warnings).toBe('')
+  })
+
+  fixtureTest('constructor options go in options', async ({ fixture }) => {
+    const { options } = await shipped(fixture, 'options: { autoSuggestOptions: { prefix: true } }')
+    expect(options.autoSuggestOptions).toEqual({ prefix: true })
+  })
+
+  fixtureTest(
+    'still reads constructor options from searchOptions, and says to move them',
+    async ({ fixture }) => {
+      // The workaround the misnamed option forced: nesting the real ones.
+      const { search, warnings } = await shipped(
+        fixture,
+        'searchOptions: { searchOptions: { prefix: true } }'
+      )
+      expect(search.search('pelic').map(hit => hit.id)).toEqual(['posts/a'])
+      expect(warnings).toContain('`options`')
+    }
+  )
+
+  fixtureTest(
+    'still indexes with a tokenize or processTerm given in searchOptions',
+    async ({ fixture }) => {
+      // 1.2.1 handed searchOptions to the constructor, so a processTerm there
+      // decided what was indexed. Read as a search option only, it did
+      // nothing: nothing searches at build time, and a function does not
+      // ship. The stop word this one drops was indexed again.
+      const { search, warnings } = await shipped(
+        fixture,
+        "searchOptions: { prefix: true, processTerm: t => (t === 'the' ? null : t.toLowerCase()) }"
+      )
+      expect(search.search('the')).toEqual([])
+      expect(search.search('pelic').map(hit => hit.id)).toEqual(['posts/a'])
+      expect(warnings).toContain('processTerm')
+      expect(warnings).toContain('`options`')
+    }
+  )
+
+  fixtureTest('says which options JSON cannot carry to the client', async ({ fixture }) => {
+    // A function does not survive JSON.stringify. The index was built with a
+    // processTerm the client never receives, and nothing said so.
+    const { options, warnings } = await shipped(
+      fixture,
+      'options: { processTerm: t => t.toLowerCase() }, searchOptions: { boostDocument: () => 1 }'
+    )
+    expect(options).not.toHaveProperty('processTerm')
+    expect(warnings).toContain('processTerm')
+    expect(warnings).toContain('searchOptions.boostDocument')
+    expect(warnings).toContain('loadJSON')
+  })
+})
+
+describe('a document field named id or collection', () => {
+  // The hook's own `id` is `<collection>/<_meta.id>`, unique across
+  // collections. A frontmatter `id: 1` in two collections, spread over it,
+  // gave two documents the same id and MiniSearch refused the whole index.
+  const twoCollections = async (fixture: Fixture, hook: string): Promise<void> => {
+    await fixture.write(
+      'contentmap.config.ts',
+      `import { defineConfig, defineCollection } from ${JSON.stringify(CORE)}
+import { miniSearch, orama } from ${JSON.stringify(SEARCH)}
+import { z } from 'zod'
+const schema = z.object({ id: z.number(), title: z.string(), content: z.string() })
+const posts = defineCollection({ directory: 'content/posts', include: '**/*.md', schema })
+const notes = defineCollection({ directory: 'content/notes', include: '**/*.md', schema })
+export default defineConfig({ collections: { posts, notes }, afterBuild: ${hook} })
+`
+    )
+    await fixture.write('content/posts/a.md', '---\nid: 1\ntitle: Post one\n---\nalpha')
+    await fixture.write('content/notes/a.md', '---\nid: 1\ntitle: Note one\n---\nbeta')
+  }
+
+  const build = async (fixture: Fixture) => {
+    const warnings: string[] = []
+    const builder = createBuilder({ root: fixture.dir })
+    builder.on(event => {
+      if (event.type === 'log' && event.level === 'warn') warnings.push(event.message)
+    })
+    const result = await builder.build()
+    return { result, warnings: warnings.join('\n') }
+  }
+
+  fixtureTest('cannot override the id minisearch indexes by', async ({ fixture }) => {
+    await twoCollections(
+      fixture,
+      `miniSearch({ collections: [posts, notes], fields: ['title', 'content'], store: ['title', 'id'], out: 'public/ms.json' })`
+    )
+    const { result, warnings } = await build(fixture)
+    expect(result.diagnostics.filter(d => d.severity === 'error')).toEqual([])
+    // Said, rather than the field silently going missing from every hit.
+    expect(warnings).toContain('`id`')
+
+    const { options, index } = JSON.parse(await fixture.read('public/ms.json'))
+    const { default: MiniSearch } = await import('minisearch')
+    const search = MiniSearch.loadJSON(JSON.stringify(index), options)
+    const ids = [...search.search('alpha'), ...search.search('beta')].map(hit => hit.id)
+    expect(ids.sort()).toEqual(['notes/a', 'posts/a'])
+  })
+
+  fixtureTest('cannot override the id orama indexes by', async ({ fixture }) => {
+    await twoCollections(
+      fixture,
+      `orama({ collections: [posts, notes], fields: ['title', 'content'], store: ['title', 'id', 'collection'], out: 'public/orama.json' })`
+    )
+    const { result, warnings } = await build(fixture)
+    expect(result.diagnostics.filter(d => d.severity === 'error')).toEqual([])
+    expect(warnings).toContain('`id`')
+    expect(warnings).toContain('`collection`')
+
+    const { restore } = await import('@orama/plugin-data-persistence')
+    const { search } = await import('@orama/orama')
+    const db = await restore('json', await fixture.read('public/orama.json'))
+    const found = await search(db, { term: 'alpha' })
+    expect(
+      found.hits.map(hit => [hit.id, (hit.document as { collection: string }).collection])
+    ).toEqual([['posts/a', 'posts']])
+  })
 })
 
 describe('orama', () => {
@@ -104,6 +250,71 @@ describe('orama', () => {
     expect(found.hits.length).toBe(1)
     expect((found.hits[0]!.document as { title: string }).title).toBe('Estuary')
   })
+
+  fixtureTest('indexes the body without shipping it', async ({ fixture }) => {
+    // Orama stores every document it is given and keeps a sort copy of every
+    // string, so a field that was only meant to be searchable shipped whole —
+    // the corpus, with no warning, under the README's "indexed is not stored".
+    await seed(
+      fixture,
+      `orama({ collections: [posts], fields: ['title', 'content'], store: ['title'], out: 'public/orama.json' })`
+    )
+    await createBuilder({ root: fixture.dir }).build()
+    const raw = await fixture.read('public/orama.json')
+
+    expect(raw).not.toContain(PROSE)
+    expect(raw).not.toContain('wheeled above')
+
+    // Still searchable, and a hit still renders from what was stored.
+    const { restore } = await import('@orama/plugin-data-persistence')
+    const { search } = await import('@orama/orama')
+    const db = await restore('json', raw)
+    const found = await search(db, { term: 'pelican' })
+    expect(found.hits.map(hit => hit.document)).toEqual([
+      { id: 'posts/a', collection: 'posts', title: 'Estuary' }
+    ])
+  })
+
+  fixtureTest('types fields from their values, not all as strings', async ({ fixture }) => {
+    // Every field was declared `'string'`, and Orama refuses a document whose
+    // value does not match: a date, a tag list or a number failed the build.
+    await fixture.write(
+      'contentmap.config.ts',
+      `import { defineConfig, defineCollection } from ${JSON.stringify(CORE)}
+import { orama } from ${JSON.stringify(SEARCH)}
+import { z } from 'zod'
+const posts = defineCollection({
+  directory: 'content', include: '**/*.md',
+  schema: z.object({ title: z.string(), date: z.coerce.date(), tags: z.array(z.string()), rank: z.number(), draft: z.boolean(), series: z.string().nullable(), content: z.string() })
+})
+export default defineConfig({
+  collections: { posts },
+  afterBuild: orama({ collections: [posts], fields: ['title', 'tags'], store: ['title', 'date', 'rank', 'draft', 'series'], out: 'public/orama.json' })
+})
+`
+    )
+    await fixture.write(
+      'content/a.md',
+      `---\ntitle: Estuary\ndate: 2026-01-02\ntags: [birds, coast]\nrank: 3\ndraft: false\nseries: null\n---\n${PROSE}`
+    )
+
+    const result = await createBuilder({ root: fixture.dir }).build()
+    expect(result.diagnostics.filter(d => d.severity === 'error')).toEqual([])
+
+    const { restore } = await import('@orama/plugin-data-persistence')
+    const { search } = await import('@orama/orama')
+    const db = await restore('json', await fixture.read('public/orama.json'))
+    // A tag is searchable, and a number can be filtered on as one.
+    const found = await search(db, { term: 'coast', where: { rank: { gte: 3 } } })
+    expect(found.hits.map(hit => hit.document)).toEqual([
+      expect.objectContaining({
+        title: 'Estuary',
+        date: '2026-01-02T00:00:00.000Z',
+        rank: 3,
+        draft: false
+      })
+    ])
+  })
 })
 
 describe('pagefind', () => {
@@ -123,6 +334,117 @@ describe('pagefind', () => {
     // The entry point a browser loads, plus the chunked index beside it.
     expect(written.some(name => name === 'pagefind.js')).toBe(true)
     expect(written.length).toBeGreaterThan(1)
+  })
+
+  /** Every record in a bundle: Pagefind's fragments are gzipped JSON. */
+  const fragments = async (dir: string) => {
+    const { readdir } = await import('node:fs/promises')
+    const { gunzipSync } = await import('node:zlib')
+    const names = await readdir(join(dir, 'fragment'))
+    const out: { url: string; meta: Record<string, string>; filters: Record<string, string[]> }[] =
+      []
+    for (const name of names) {
+      const raw = gunzipSync(await readFile(join(dir, 'fragment', name))).toString('utf8')
+      out.push(JSON.parse(raw.replace(/^pagefind_dcd/, '')))
+    }
+    return out.sort((a, b) => a.url.localeCompare(b.url))
+  }
+
+  const tagged = async (fixture: Fixture, options: string): Promise<void> => {
+    await fixture.write(
+      'contentmap.config.ts',
+      `import { defineConfig, defineCollection } from ${JSON.stringify(CORE)}
+import { pagefind } from ${JSON.stringify(SEARCH)}
+import { z } from 'zod'
+const posts = defineCollection({
+  directory: 'content/posts', include: '**/*.md',
+  schema: z.object({ title: z.string(), tags: z.array(z.string()), content: z.string() })
+})
+export default defineConfig({
+  collections: { posts },
+  afterBuild: pagefind({ collections: [posts], fields: ['title', 'content'], store: ['title'], out: 'public/pagefind', ${options} })
+})
+`
+    )
+    await fixture.write(
+      'content/posts/a.md',
+      `---\ntitle: Estuary\ntags: [birds, coast]\n---\n${PROSE}`
+    )
+  }
+
+  fixtureTest('hands url the whole document, not the projected row', async ({ fixture }) => {
+    // `url` is typed as taking the document, and `_meta` is not one of the
+    // indexed fields, so `doc._meta.path` threw on the projection.
+    await tagged(fixture, 'url: doc => `/blog/${doc._meta.path}`')
+    const result = await createBuilder({ root: fixture.dir }).build()
+    expect(result.diagnostics.filter(d => d.severity === 'error')).toEqual([])
+
+    const [record] = await fragments(join(fixture.dir, 'public/pagefind'))
+    expect(record?.url).toBe('/blog/a')
+  })
+
+  fixtureTest('reads filters from the document, as the README shows them', async ({ fixture }) => {
+    // `filters: ['tags']` read the projection too, where `tags` only existed
+    // if it was also searchable or stored; the README's example wrote none.
+    await tagged(fixture, "filters: ['tags']")
+    await createBuilder({ root: fixture.dir }).build()
+
+    const [record] = await fragments(join(fixture.dir, 'public/pagefind'))
+    expect(record?.filters).toEqual({ tags: ['birds', 'coast'] })
+    // ...and a filter is not thereby stored.
+    expect(record?.meta).not.toHaveProperty('tags')
+  })
+
+  fixtureTest('points a hit at /<_meta.path> by default, as documented', async ({ fixture }) => {
+    // It read `_meta.path` off the projection, found nothing, and fell back
+    // to `/<collection>/<id>`.
+    await tagged(fixture, "language: 'en'")
+    await createBuilder({ root: fixture.dir }).build()
+
+    const [record] = await fragments(join(fixture.dir, 'public/pagefind'))
+    expect(record?.url).toBe('/a')
+  })
+
+  fixtureTest('names a document whose URL another one already has', async ({ fixture }) => {
+    // `_meta.path` is unique within a collection, not across two, so the
+    // default URL gives posts/hello and docs/hello both `/hello`. Pagefind
+    // keeps one page per URL and drops the other without a word, and the
+    // hook still said it had indexed both.
+    await fixture.write(
+      'contentmap.config.ts',
+      `import { defineConfig, defineCollection } from ${JSON.stringify(CORE)}
+import { pagefind } from ${JSON.stringify(SEARCH)}
+import { z } from 'zod'
+const schema = z.object({ title: z.string(), content: z.string() })
+const posts = defineCollection({ directory: 'content/posts', include: '**/*.md', schema })
+const docs = defineCollection({ directory: 'content/docs', include: '**/*.md', schema })
+export default defineConfig({
+  collections: { posts, docs },
+  afterBuild: pagefind({ collections: [posts, docs], fields: ['title', 'content'], store: ['title'], out: 'public/pagefind' })
+})
+`
+    )
+    await fixture.write('content/posts/hello.md', `---\ntitle: Post\n---\n${PROSE}`)
+    await fixture.write('content/docs/hello.md', '---\ntitle: Doc\n---\nsnow on the ridge')
+    await fixture.write('content/docs/other.md', '---\ntitle: Other\n---\nanother page')
+
+    const logs: string[] = []
+    const builder = createBuilder({ root: fixture.dir })
+    builder.on(event => {
+      if (event.type === 'log') logs.push(`${event.level}: ${event.message}`)
+    })
+    const result = await builder.build()
+    expect(result.diagnostics.filter(d => d.severity === 'error')).toEqual([])
+
+    const warning = logs.find(line => line.startsWith('warn: pagefind'))
+    expect(warning).toContain('docs/hello (/hello, as posts/hello)')
+    expect(warning).toContain('`url`')
+    expect(logs.find(line => line.startsWith('info: pagefind'))).toContain('indexed 2 document(s)')
+    const records = await fragments(join(fixture.dir, 'public/pagefind'))
+    expect(records.map(record => [record.url, record.meta.title])).toEqual([
+      ['/hello', 'Post'],
+      ['/other', 'Other']
+    ])
   })
 
   fixtureTest('coerces metadata Pagefind would otherwise reject', async ({ fixture }) => {
