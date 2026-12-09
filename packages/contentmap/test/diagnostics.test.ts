@@ -120,6 +120,15 @@ describe('DiagnosticBag', () => {
     expect(bag.size).toBe(1)
   })
 
+  it('keeps the same problem in two collections', () => {
+    // One file read by two collections with different schemas is two
+    // problems: fixing it for one collection does not fix it for the other.
+    const bag = new DiagnosticBag()
+    bag.add(d({ file: 'a.md', field: 'title', collection: 'posts' }))
+    bag.add(d({ file: 'a.md', field: 'title', collection: 'drafts' }))
+    expect(bag.size).toBe(2)
+  })
+
   it('keeps diagnostics that differ by field', () => {
     const bag = new DiagnosticBag()
     bag.add(d({ file: 'a.md', field: 'title' }))
