@@ -355,6 +355,37 @@ describe('remote collections', () => {
     )
   })
 
+  fixtureTest('screens every record, whatever digest the loader gives it', async ({ fixture }) => {
+    // Clean records were remembered by collection and digest alone, so a
+    // loader giving two records one digest had the second skipped.
+    await fixture.write(
+      'contentmap.config.ts',
+      `import { defineConfig, defineCollection } from ${JSON.stringify(SRC)}
+const schema = { '~standard': { version: 1, vendor: 'test', validate: (value) => ({ value }) } }
+const items = defineCollection({
+  name: 'items', schema,
+  loader: {
+    name: 'same-digest',
+    load: async (ctx) => {
+      ctx.secret('plain-token-0123456789')
+      return {
+        fromCache: false,
+        records: [
+          { id: 'a', digest: 'v1', data: { text: 'clean' } },
+          { id: 'b', digest: 'v1', data: { text: 'echo plain-token-0123456789' } }
+        ]
+      }
+    }
+  }
+})
+export default defineConfig({ collections: { items } })
+`
+    )
+    await expect(createBuilder({ root: fixture.dir }).build()).rejects.toThrow(
+      /collection "items", record "b"/
+    )
+  })
+
   describe('a value that only looks like a credential', () => {
     const DOCS = JSON.stringify({
       items: [
