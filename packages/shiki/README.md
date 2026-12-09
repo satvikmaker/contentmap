@@ -76,14 +76,11 @@ Every language is a grammar that has to be parsed and held in memory, so this is
 
 Anything after the language reaches your transformers, so line highlighting and the rest work as they do elsewhere:
 
-`````md
-````ts {1,3}
+````md
+```ts {1,3}
 ```ts{1,3}
 ```ts twoslash
 ````
-`````
-
-```
 
 All three forms are read — the brace-attached one because VitePress and others write it that way.
 
@@ -95,7 +92,7 @@ Pass [`@shikijs/rehype`](https://shiki.style/packages/rehype) in `rehypePlugins`
 
 |                     | packages | install size |
 | ------------------- | -------- | ------------ |
-| `contentmap` + zod  | 10       | 7.0 MB       |
+| `contentmap` + zod  | 10       | 8.6 MB       |
 | `@contentmap/shiki` | 46       | 25 MB        |
 
 Where it goes, measured:
@@ -121,4 +118,3 @@ That is also why it is a separate package: a project that does not highlight cod
 - [Report an issue](https://github.com/satvikmaker/contentmap/issues)
 
 MIT
-```
