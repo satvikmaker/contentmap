@@ -387,6 +387,48 @@ export default defineConfig({
     expect(record?.url).toBe('/a')
   })
 
+  fixtureTest('names a document whose URL another one already has', async ({ fixture }) => {
+    // `_meta.path` is unique within a collection, not across two, so the
+    // default URL gives posts/hello and docs/hello both `/hello`. Pagefind
+    // keeps one page per URL and drops the other without a word, and the
+    // hook still said it had indexed both.
+    await fixture.write(
+      'contentmap.config.ts',
+      `import { defineConfig, defineCollection } from ${JSON.stringify(CORE)}
+import { pagefind } from ${JSON.stringify(SEARCH)}
+import { z } from 'zod'
+const schema = z.object({ title: z.string(), content: z.string() })
+const posts = defineCollection({ directory: 'content/posts', include: '**/*.md', schema })
+const docs = defineCollection({ directory: 'content/docs', include: '**/*.md', schema })
+export default defineConfig({
+  collections: { posts, docs },
+  afterBuild: pagefind({ collections: [posts, docs], fields: ['title', 'content'], store: ['title'], out: 'public/pagefind' })
+})
+`
+    )
+    await fixture.write('content/posts/hello.md', `---\ntitle: Post\n---\n${PROSE}`)
+    await fixture.write('content/docs/hello.md', '---\ntitle: Doc\n---\nsnow on the ridge')
+    await fixture.write('content/docs/other.md', '---\ntitle: Other\n---\nanother page')
+
+    const logs: string[] = []
+    const builder = createBuilder({ root: fixture.dir })
+    builder.on(event => {
+      if (event.type === 'log') logs.push(`${event.level}: ${event.message}`)
+    })
+    const result = await builder.build()
+    expect(result.diagnostics.filter(d => d.severity === 'error')).toEqual([])
+
+    const warning = logs.find(line => line.startsWith('warn: pagefind'))
+    expect(warning).toContain('docs/hello (/hello, as posts/hello)')
+    expect(warning).toContain('`url`')
+    expect(logs.find(line => line.startsWith('info: pagefind'))).toContain('indexed 2 document(s)')
+    const records = await fragments(join(fixture.dir, 'public/pagefind'))
+    expect(records.map(record => [record.url, record.meta.title])).toEqual([
+      ['/hello', 'Post'],
+      ['/other', 'Other']
+    ])
+  })
+
   fixtureTest('coerces metadata Pagefind would otherwise reject', async ({ fixture }) => {
     // meta is strictly flat strings there, and frontmatter is full of numbers
     // and dates. Unguarded, Pagefind does not skip the record: the service

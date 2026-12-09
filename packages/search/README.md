@@ -101,7 +101,7 @@ pagefind({
 })
 ```
 
-A hit links to `/<_meta.path>` unless you pass `url: (doc, collection) => string`. `url` and `filters` are given the whole document, so a filter field does not have to be in `fields` or `store`, and `language` (default `'en'`) picks Pagefind's stemmer.
+A hit links to `/<_meta.path>` unless you pass `url: (doc, collection) => string`. `_meta.path` is unique within a collection, not across collections, so pass `url` when you index more than one: Pagefind keeps one page per URL, and a document whose URL an earlier one already has is left out, with a warning that names it. `url` and `filters` are given the whole document, so a filter field does not have to be in `fields` or `store`, and `language` (default `'en'`) picks Pagefind's stemmer.
 
 Two things this does that a hand-written hook usually does not.
 
