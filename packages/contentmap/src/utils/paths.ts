@@ -1,4 +1,4 @@
-import { relative, sep } from 'node:path'
+import { isAbsolute, relative, sep } from 'node:path'
 
 /** POSIX-normalised path. Windows separators are a portability trap. */
 export function toPosix(p: string): string {
@@ -19,6 +19,12 @@ export function idFromPath(relativePath: string): string {
   if (id.endsWith('/index')) id = id.slice(0, -'/index'.length)
   else if (id === 'index') id = ''
   return id
+}
+
+/** `child` is `parent` itself or somewhere below it. */
+export function isWithin(parent: string, child: string): boolean {
+  const rel = relative(parent, child)
+  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))
 }
 
 /** Levenshtein distance, capped — powers did-you-mean hints. */

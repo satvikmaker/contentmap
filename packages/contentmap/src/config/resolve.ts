@@ -11,7 +11,7 @@ import type {
   ResolvedCollection
 } from '../types.ts'
 import { DEFAULT_ASSET_EXTENSIONS } from '../assets/index.ts'
-import { isIdentifier } from '../utils/paths.ts'
+import { isIdentifier, isWithin } from '../utils/paths.ts'
 import { loadModule } from './load.ts'
 
 export class ConfigError extends Error {
@@ -117,6 +117,7 @@ export async function resolveConfig(options: BuilderOptions = {}): Promise<Resol
   }
 
   const collections = validateCollections(user.collections, base)
+  refuseOutputOver(output.dir, base, configPath, collections)
   const concurrency = countOption(
     'concurrency',
     options.concurrency ?? user.concurrency ?? availableParallelism(),
@@ -145,6 +146,38 @@ export async function resolveConfig(options: BuilderOptions = {}): Promise<Resol
     onValidationError: options.onValidationError ?? user.onValidationError ?? 'fail',
     onUnknownField: user.onUnknownField ?? 'warn',
     afterBuild: afterBuildHooks(user.afterBuild, configPath)
+  }
+}
+
+/**
+ * The output directory must hold nothing but output.
+ *
+ * `clean` removes it, and every build writes `index.js` and `package.json`
+ * into it. Pointed at the project root or a content directory — one typo in
+ * `output.dir` — `--clean` deleted the content and the config with it.
+ */
+function refuseOutputOver(
+  dir: string,
+  root: string,
+  configPath: string,
+  collections: Record<string, ResolvedCollection>
+): void {
+  const guarded: [string, string][] = [
+    ['the project root', root],
+    ['the config file', configPath]
+  ]
+  for (const collection of Object.values(collections)) {
+    if (collection.directory) {
+      guarded.push([`the directory of collection "${collection.name}"`, collection.directory])
+    }
+  }
+  for (const [what, path] of guarded) {
+    if (!isWithin(dir, path)) continue
+    throw new ConfigError(
+      `output.dir (${dir}) contains ${what}`,
+      'The output directory is removed by `clean` and overwritten by every build. Point it at a directory of its own, such as `.contentmap` (the default).',
+      configPath
+    )
   }
 }
 
