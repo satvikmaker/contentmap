@@ -215,6 +215,31 @@ describe('asset pipeline', () => {
     expect(d?.hint).toMatch(/@contentmap\/image/)
   })
 
+  fixtureTest('a corrupt asset manifest warns', async ({ fixture }) => {
+    // Unreadable, it was taken for "nothing emitted yet", so files that were
+    // no longer referenced stayed in public/ forever, without a word.
+    await fixture.write(
+      'contentmap.config.ts',
+      config(
+        COLLECTION('async (doc, ctx) => ({ title: doc.title, hero: await ctx.asset("hero.png") })')
+      ) + `\nexport default defineConfig({ collections: { posts } })`
+    )
+    await fixture.writeBytes('content/hero.png', PNG)
+    await fixture.write('content/a.md', '---\ntitle: A\n---\nx')
+    await createBuilder({ root: fixture.dir }).build()
+    await writeFile(join(fixture.dir, '.contentmap/.cache/assets.json'), '{"hero-')
+
+    const builder = createBuilder({ root: fixture.dir })
+    const warnings: string[] = []
+    builder.on(e => {
+      if (e.type === 'log' && e.level === 'warn') warnings.push(e.message)
+    })
+    const result = await builder.build()
+
+    expect(result.errors).toBe(0)
+    expect(warnings.some(w => w.includes('assets.json'))).toBe(true)
+  })
+
   fixtureTest('deleting content removes its assets', async ({ fixture }) => {
     await fixture.write(
       'contentmap.config.ts',

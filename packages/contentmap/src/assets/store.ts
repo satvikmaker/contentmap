@@ -1,7 +1,7 @@
 import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { digest as hashOf } from '../utils/digest.ts'
-import { withFdRetry } from '../utils/fd.ts'
+import { readCacheFile, withFdRetry, writeFileAtomic } from '../utils/fd.ts'
 import { mapLimit } from '../utils/limit.ts'
 import { expandTemplate, joinUrl } from './naming.ts'
 
@@ -44,6 +44,13 @@ interface Entry {
  * work rather than leaving orphans behind forever.
  */
 export class AssetStore {
+  /** Told when the manifest of what was emitted cannot be read. */
+  #warn: ((message: string) => void) | undefined
+
+  constructor(warn?: (message: string) => void) {
+    this.#warn = warn
+  }
+
   /** name -> what to copy there. */
   #entries = new Map<string, Entry>()
   /** documentId -> names it referenced this build. */
@@ -208,7 +215,7 @@ export class AssetStore {
   ): Promise<{ written: number; removed: number }> {
     if (dryRun) return { written: 0, removed: 0 }
 
-    const previous = await readManifest(manifestPath)
+    const previous = await readManifest(manifestPath, this.#warn)
     if (this.#entries.size === 0) {
       const removed = await this.#removeUnreferenced(outDir, [...previous.keys()])
       await writeManifest(manifestPath, this.#entries)
@@ -259,28 +266,28 @@ export class AssetStore {
 }
 
 /** Emitted name -> digest of the bytes written under it. */
-async function readManifest(path: string): Promise<Map<string, string | undefined>> {
-  try {
-    const parsed: unknown = JSON.parse(await readFile(path, 'utf8'))
-    // Older manifests were a bare list of names, with no digests.
-    if (Array.isArray(parsed)) {
-      return new Map(parsed.filter(n => typeof n === 'string').map(n => [n, undefined]))
-    }
-    if (parsed && typeof parsed === 'object') {
-      return new Map(
-        Object.entries(parsed).filter((e): e is [string, string] => typeof e[1] === 'string')
-      )
-    }
-  } catch {
-    // absent or unreadable — nothing recorded
+async function readManifest(
+  path: string,
+  warn: ((message: string) => void) | undefined
+): Promise<Map<string, string | undefined>> {
+  // Absent means nothing recorded. Corrupt means the same, but is reported:
+  // the files it listed can no longer be cleaned up.
+  const parsed = await readCacheFile(path, warn)
+  // Older manifests were a bare list of names, with no digests.
+  if (Array.isArray(parsed)) {
+    return new Map(parsed.filter(n => typeof n === 'string').map(n => [n, undefined]))
+  }
+  if (parsed && typeof parsed === 'object') {
+    return new Map(
+      Object.entries(parsed).filter((e): e is [string, string] => typeof e[1] === 'string')
+    )
   }
   return new Map()
 }
 
 async function writeManifest(path: string, entries: ReadonlyMap<string, Entry>): Promise<void> {
-  await mkdir(dirname(path), { recursive: true })
   const sorted = [...entries.keys()].sort().map(name => [name, entries.get(name)!.digest])
-  await writeFile(path, JSON.stringify(Object.fromEntries(sorted)), 'utf8')
+  await writeFileAtomic(path, JSON.stringify(Object.fromEntries(sorted)))
 }
 
 export interface AssetDependency {

@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest'
+import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { mapLimit } from '../src/utils/limit.ts'
+import { writeFileAtomic } from '../src/utils/fd.ts'
 import { stableStringify } from '../src/utils/digest.ts'
 import { idFromPath, isIdentifier, suggest } from '../src/utils/paths.ts'
 import { splitFrontmatter, parseFrontmatterBlock } from '../src/parsers/frontmatter.ts'
@@ -50,6 +54,22 @@ describe('mapLimit', () => {
     // no workers at all, so every result came back undefined and a build
     // reported 0 documents with exit code 0.
     expect(await mapLimit([1, 2, 3], Number.NaN, async n => n * 2)).toEqual([2, 4, 6])
+  })
+})
+
+describe('writeFileAtomic', () => {
+  it('replaces the file whole and leaves no temp file behind', async () => {
+    // Cache files were written in place, so a build killed mid-write left
+    // half a JSON file for the next one to read.
+    const dir = await mkdtemp(join(tmpdir(), 'contentmap-atomic-'))
+    try {
+      const path = join(dir, 'nested/cache.json')
+      await Promise.all(Array.from({ length: 8 }, (_, i) => writeFileAtomic(path, `{"n":${i}}`)))
+      expect(JSON.parse(await readFile(path, 'utf8'))).toHaveProperty('n')
+      expect(await readdir(join(dir, 'nested'))).toEqual(['cache.json'])
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
   })
 })
 
