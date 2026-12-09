@@ -249,6 +249,12 @@ describe('`_meta` is typed as what is emitted', () => {
     >().toEqualTypeOf<Identity>()
     expectTypeOf(posts.first()).toEqualTypeOf<PostIndex | undefined>()
     posts.where(row => expectTypeOf<keyof typeof row._meta>().toEqualTypeOf<Identity>() || true)
+    // groupBy keys are the index row's values. They were typed from the
+    // document, so a `_meta` key offered fileName and read undefined.
+    expectTypeOf<
+      keyof (ReturnType<typeof posts.groupBy<'_meta'>> extends Map<infer G, unknown> ? G : never)
+    >().toEqualTypeOf<Identity>()
+    expectTypeOf(posts.groupBy('summary')).toEqualTypeOf<Map<string | undefined, PostIndex[]>>()
     // The full document is one load() away.
     expectTypeOf(posts.load('x')).resolves.toEqualTypeOf<Post>()
   })
