@@ -1,0 +1,316 @@
+---
+title: Migrating from mdx-bundler
+description: Move bundleMDX into a contentmap config with compat 'mdx-bundler', so getMDXComponent keeps rendering. Imports, frontmatter in the body, and every option.
+sidebar:
+  order: 9
+---
+
+import { Steps } from '@astrojs/starlight/components'
+import Install from '~/components/Install.astro'
+
+With mdx-bundler, your app reads each MDX file, calls `bundleMDX()` on it, and hands the resulting `code` to a component that calls `getMDXComponent(code)`. After the migration, contentmap reads and validates the files and compiles them during the build with [`@contentmap/mdx`](/contentmap/docs/packages/mdx/), and the component that renders them does not change: with `compat: 'mdx-bundler'`, the compiled code runs under mdx-bundler's own `getMDXComponent` and `getMDXExport`. What you do change is the loading code that called `bundleMDX()`, any MDX file that imports something, and any MDX file that reads `frontmatter` in its body.
+
+There is no codemod for this. `npx @contentmap/migrate` converts Contentlayer, Velite and Content Collections configs; mdx-bundler's options live in your own `bundleMDX()` call, so the move is by hand. If a codemod would help you, [open an issue](https://github.com/satvikmaker/contentmap/issues).
+
+## Steps
+
+<Steps>
+
+1. Install contentmap, a validator, the MDX compiler and your framework's integration (here Next.js):
+
+   <Install pkg="contentmap zod @contentmap/mdx @contentmap/next" />
+
+   Keep `esbuild`, which mdx-bundler already required: `minify: true` uses it. Set up the integration as its [framework page](/contentmap/docs/frameworks/) describes, including the `contentmap/generated` path in `tsconfig.json`.
+
+2. Write `contentmap.config.ts` with `mdx({ compat: 'mdx-bundler', minify: true })` and the remark and rehype plugins from your `mdxOptions`. The [config below](#after) is the usual shape.
+
+3. Remove every `import` from your MDX files, and register those components in the `components` you pass when rendering. This is the one change to content most projects need; see [imports inside MDX](#imports-inside-mdx).
+
+4. Replace `{frontmatter.…}` in MDX bodies with props; see [frontmatter in the body](#frontmatter-in-the-body).
+
+5. Run `npx contentmap build`. Fix what it reports, or build anyway while you move with `--on-validation-error=warn`.
+
+6. Replace the code that called `bundleMDX()` with queries on `contentmap/generated`, and pass `post.code` to your existing component.
+
+7. Delete the loading code. Keep `mdx-bundler` installed if you still import `getMDXComponent` from `mdx-bundler/client`, or switch to `run()` and uninstall it; see [dropping mdx-bundler entirely](#dropping-mdx-bundler-entirely).
+
+</Steps>
+
+## What maps to what
+
+| mdx-bundler | In contentmap |
+| --- | --- |
+| `bundleMDX({ source })` or `bundleMDX({ file })`, once per file | a [collection](/contentmap/docs/guides/collections/)'s `directory` and `include`, compiled in the build |
+| the `code` it returns | the field your transform sets from `ctx.mdx()` |
+| `frontmatter`, and `matter.data` | the validated document's own fields |
+| `bundleMDX<Frontmatter>()` | a [schema](/contentmap/docs/guides/schemas/); the document type is inferred from it |
+| `matter.content` | the `content` field, or `ctx.body` in the transform |
+| `errors` | build diagnostics; an MDX error fails the build, naming the file |
+| `mdxOptions(options)` adding plugins | `mdx({ remarkPlugins, rehypePlugins, recmaPlugins })` on the config |
+| `mdxOptions(options, frontmatter)` choosing plugins per file | `ctx.mdx(options)` in the transform, with the validated document in hand |
+| `esbuildOptions` setting `minify` | `mdx({ minify: true })`; other esbuild options have no equivalent |
+| `files`, `cwd`, `globals` | no equivalent: nothing is bundled. Pass components through `components` |
+| `grayMatterOptions` with `excerpt: true` | `ctx.excerpt()` ([rendering](/contentmap/docs/guides/rendering/)) |
+| `bundleDirectory`, `bundlePath` and esbuild file loaders | `ctx.image()` or `ctx.asset()` for files named in frontmatter ([images and assets](/contentmap/docs/guides/images-and-assets/)) |
+| `jsxConfig` for another JSX library | `run()` from `@mdx-js/mdx` with that library's automatic runtime |
+| `getMDXComponent(code)`, `getMDXExport(code)` | unchanged, with `compat: 'mdx-bundler'` |
+
+## Before
+
+A typical Next.js App Router setup: a loading module, a listing that reads frontmatter with gray-matter, and a client component that renders the code.
+
+```ts title="lib/mdx.ts"
+import fs from 'node:fs/promises'
+import path from 'node:path'
+import matter from 'gray-matter'
+import { bundleMDX } from 'mdx-bundler'
+import remarkGfm from 'remark-gfm'
+import rehypeSlug from 'rehype-slug'
+
+const POSTS = path.join(process.cwd(), 'content/posts')
+
+export interface Frontmatter {
+  title: string
+  date: string
+  draft?: boolean
+}
+
+export async function getPost(slug: string) {
+  const source = await fs.readFile(path.join(POSTS, `${slug}.mdx`), 'utf8')
+  const { code, frontmatter } = await bundleMDX<Frontmatter>({
+    source,
+    cwd: POSTS,
+    mdxOptions(options) {
+      options.remarkPlugins = [...(options.remarkPlugins ?? []), remarkGfm]
+      options.rehypePlugins = [...(options.rehypePlugins ?? []), rehypeSlug]
+      return options
+    }
+  })
+  return { slug, code, frontmatter }
+}
+
+export async function getAllPosts() {
+  const files = (await fs.readdir(POSTS)).filter(file => file.endsWith('.mdx'))
+  const posts = await Promise.all(
+    files.map(async file => {
+      const { data } = matter(await fs.readFile(path.join(POSTS, file), 'utf8'))
+      return { slug: file.replace(/\.mdx$/, ''), ...(data as Frontmatter) }
+    })
+  )
+  return posts.filter(post => !post.draft).sort((a, b) => (a.date < b.date ? 1 : -1))
+}
+```
+
+```tsx title="app/blog/[slug]/page.tsx"
+import { getAllPosts, getPost } from '@/lib/mdx'
+import { MDXContent } from '@/components/mdx-content'
+
+export async function generateStaticParams() {
+  return (await getAllPosts()).map(post => ({ slug: post.slug }))
+}
+
+export default async function Page({ params }: { params: Promise<{ slug: string }> }) {
+  const { slug } = await params
+  const { code, frontmatter } = await getPost(slug)
+  return (
+    <article>
+      <h1>{frontmatter.title}</h1>
+      <MDXContent code={code} />
+    </article>
+  )
+}
+```
+
+```tsx title="components/mdx-content.tsx"
+'use client'
+import { useMemo } from 'react'
+import { getMDXComponent } from 'mdx-bundler/client'
+import { Callout } from './callout'
+
+export function MDXContent({ code }: { code: string }) {
+  const Component = useMemo(() => getMDXComponent(code), [code])
+  return <Component components={{ Callout }} />
+}
+```
+
+## After
+
+`lib/mdx.ts` becomes the config. The plugins move across as they were:
+
+```ts title="contentmap.config.ts"
+import { defineCollection, defineConfig } from 'contentmap'
+import { mdx } from '@contentmap/mdx'
+import remarkGfm from 'remark-gfm'
+import rehypeSlug from 'rehype-slug'
+import { z } from 'zod'
+
+const posts = defineCollection({
+  directory: 'content/posts',
+  include: '*.mdx',
+  schema: z.object({
+    title: z.string(),
+    date: z.coerce.date(),
+    draft: z.boolean().default(false)
+  }),
+  heavy: ['content', 'code'],
+  transform: async (doc, ctx) => ({ ...doc, slug: ctx.meta.slug, code: await ctx.mdx() })
+})
+
+export default defineConfig({
+  mdx: mdx({
+    compat: 'mdx-bundler',
+    minify: true,
+    remarkPlugins: [remarkGfm],
+    rehypePlugins: [rehypeSlug]
+  }),
+  collections: { posts }
+})
+```
+
+Three details matter:
+
+- **`compat: 'mdx-bundler'`** makes the code run under `getMDXComponent`. Without it, the page throws `_jsxs is not a function` on its first render, because `getMDXComponent` passes React where the compiled code expects the JSX runtime.
+- **`heavy: ['content', 'code']`** keeps the compiled code out of the index that listing pages import. `code` is not a default heavy field (`mdx` is); without this line, every post's compiled MDX ships with every list query. Keep `content` in the list so a `content` field stays heavy if you add one.
+- **`minify: true`** matches what mdx-bundler did by default. Leave it off and the generated modules are much larger; the [`@contentmap/mdx` page](/contentmap/docs/packages/mdx/#minify) has a measured case.
+
+The page queries instead of reading files. `MDXContent` stays exactly as it was:
+
+```tsx title="app/blog/[slug]/page.tsx"
+import { notFound } from 'next/navigation'
+import { posts } from 'contentmap/generated'
+import { MDXContent } from '@/components/mdx-content'
+
+export function generateStaticParams() {
+  return posts.select('slug').where(post => !post.draft).all().map(post => ({ slug: post.slug }))
+}
+
+export default async function Page({ params }: { params: Promise<{ slug: string }> }) {
+  const { slug } = await params
+  const summary = posts.where({ slug }).first()
+  if (!summary) notFound()
+  const post = await posts.load(summary._meta.id)
+  return (
+    <article>
+      <h1>{post.title}</h1>
+      <MDXContent code={post.code} />
+    </article>
+  )
+}
+```
+
+And the listing no longer needs gray-matter:
+
+```ts
+import { posts } from 'contentmap/generated'
+
+const list = posts.select('title', 'slug', 'date').where(post => !post.draft).sortBy('date', 'desc').all()
+```
+
+## Imports inside MDX
+
+mdx-bundler bundles what an MDX file imports: a component beside it, a TypeScript module, a package from `node_modules`. `@contentmap/mdx` compiles each file on its own and bundles nothing. Move each imported component into the `components` you render with:
+
+```mdx title="content/posts/charts.mdx" del={5}
+---
+title: Charts
+---
+
+import { Chart } from '../../components/chart'
+
+<Chart data={[1, 2, 3]} />
+```
+
+```tsx title="components/mdx-content.tsx" ins={5,9}
+'use client'
+import { useMemo } from 'react'
+import { getMDXComponent } from 'mdx-bundler/client'
+import { Callout } from './callout'
+import { Chart } from './chart'
+
+export function MDXContent({ code }: { code: string }) {
+  const Component = useMemo(() => getMDXComponent(code), [code])
+  return <Component components={{ Callout, Chart }} />
+}
+```
+
+`<Chart />` in the document now resolves to the component you passed. A component the document uses but you did not pass fails at render time, naming it.
+
+In compat mode, an `import` left in a file fails in 1.2.1, so remove them all before you build. With `minify: true` the build stops on that document:
+
+```txt
+  Transform (1)
+  └─ charts.mdx
+                  Transform failed with 1 error:
+<stdin>:4:15: ERROR: "await" can only be used inside an "async" function
+```
+
+Without `minify`, the build passes and the page throws `SyntaxError: await is only valid in async functions and the top level bodies of modules` when it renders. `grep -rln "^import " content` lists the files to fix.
+
+`export` is unaffected: `export const year = 2026` still works, and `getMDXExport(code).year` reads it.
+
+## Frontmatter in the body
+
+mdx-bundler exported each file's frontmatter into the MDX, so a body could say `{frontmatter.title}`. contentmap removes the frontmatter before compiling, so that reference throws `ReferenceError: frontmatter is not defined` when the page renders. Pass the values as props, which MDX exposes as `props`:
+
+```mdx title="content/posts/hello.mdx" del={5} ins={6}
+---
+title: Hello
+---
+
+# {frontmatter.title}
+# {props.frontmatter.title}
+```
+
+```tsx
+<Component components={{ Callout }} frontmatter={{ title: post.title }} />
+```
+
+For the same reason, `getMDXExport(code).frontmatter` is now `undefined`; read the fields from the document instead. `grep -rn "frontmatter\." content` finds the bodies to change.
+
+## Dropping mdx-bundler entirely
+
+`getMDXComponent` comes from `mdx-bundler/client`, so as long as you render with it, `mdx-bundler` stays in your dependencies. To remove it, render with `run()` from `@mdx-js/mdx`, which accepts the same compat output. In a server component that also keeps evaluation off the client, so the page no longer needs `'unsafe-eval'` in its Content Security Policy:
+
+<Install pkg="@mdx-js/mdx" />
+
+```tsx title="components/mdx-content.tsx"
+import { run } from '@mdx-js/mdx'
+import * as runtime from 'react/jsx-runtime'
+import { Callout } from './callout'
+import { Chart } from './chart'
+
+export async function MDXContent({ code }: { code: string }) {
+  const { default: Content } = await run(code, { ...runtime, baseUrl: import.meta.url })
+  return <Content components={{ Callout, Chart }} />
+}
+```
+
+Then uninstall it, keeping `esbuild` while `minify: true` is on:
+
+```sh
+npm rm mdx-bundler
+```
+
+Once nothing uses `getMDXComponent`, `compat: 'mdx-bundler'` can go as well.
+
+## Differences to know about
+
+- **Bad frontmatter fails the build.** `bundleMDX<Frontmatter>()` trusted the file; contentmap validates it. `onValidationError: 'warn'` builds anyway and keeps each invalid document exactly as parsed, so use it only while you fix the content ([when validation fails](/contentmap/docs/guides/schemas/#when-validation-fails)).
+- **Dates are `Date` objects.** gray-matter returned unquoted dates as `Date`s and quoted ones as strings; `z.coerce.date()` makes them all `Date`s. To keep ISO strings, use `z.coerce.date().transform(d => d.toISOString())`.
+- **YAML is 1.2, not 1.1.** gray-matter's js-yaml 3 read `time: 12:30` as 750 and `zip: 01234` as 668; contentmap reads them as `"12:30"` and 1234.
+- **Per-document options replace, not extend.** `ctx.mdx({ rehypePlugins: [...] })` replaces the configured `rehypePlugins` for that document. Repeat the plugins you still want.
+- **Images in bodies are not copied.** mdx-bundler could bundle images through esbuild loaders. `ctx.mdx()` leaves image paths as written; put body images under `public/` and use rooted paths, and use `ctx.image()` for images named in frontmatter ([MDX limits](/contentmap/docs/packages/mdx/#limits-worth-knowing)).
+- **No esbuild options.** `target`, `define`, loaders and plugins applied to mdx-bundler's bundle have no equivalent, because there is no bundle.
+- **`development`** is `false` unless you set it. If you turn it on, render with `react/jsx-dev-runtime` ([details](/contentmap/docs/packages/mdx/#development)).
+- **MDX at request time.** If some MDX arrives from a database or another repository while the app runs, keep `bundleMDX()` for that part. contentmap compiles what it can read during the build.
+
+## Checking the result
+
+```sh
+grep -rln "^import " content   # should print nothing in compat mode
+npx contentmap check           # validates and compiles everything, writes nothing
+npx contentmap build           # writes .contentmap
+npx next build                 # @contentmap/next builds content first and fails on the same errors
+```
+
+Then open a few pages beside the old build. Components, code blocks and headings should render the same; anything that used `{frontmatter.…}` should now show the props you passed.

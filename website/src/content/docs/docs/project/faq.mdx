@@ -1,0 +1,114 @@
+---
+title: FAQ
+description: Contentlayer, MDX, validators other than zod, plugins, client JavaScript, Windows, Bun and Deno, CMS content, monorepos and React Native.
+sidebar:
+  order: 5
+---
+
+## What is contentmap?
+
+A build-time content layer. It reads your content files (or an API), validates each document against a schema you write, runs any transforms you define, and writes typed JavaScript modules your application imports. Your pages query those modules with a small runtime; nothing is read or validated at request time.
+
+The [quick start](/contentmap/docs/start/quick-start/) sets up a project, and [how it works](/contentmap/docs/start/how-it-works/) explains the pipeline.
+
+## Is it a replacement for Contentlayer?
+
+Yes. As of 2026-12-09, the original Contentlayer's last release was in June 2023, and contentlayer2, the community fork, had its last commit in May 2025.
+
+- **The codemod converts your config.** `npx @contentmap/migrate` writes a contentmap config beside yours and never modifies the original. Documents keep Contentlayer's shape, `type`, `body.raw` and `body.code` or `body.html` included, so most pages port with an import change. See [migrating from Contentlayer](/contentmap/docs/migrate/from-contentlayer/).
+- **It works on Turbopack and webpack.** [`withContentmap`](/contentmap/docs/frameworks/next/) runs the build when Next loads its config, and the output is reached through a tsconfig path, so nothing depends on a bundler plugin.
+- **The install is smaller.** contentmap with zod is 8.6 MB and 10 packages; contentlayer2 is 123.9 MB and 287 packages (measured on 2026-12-09 on a dedicated Linux server, each tool's latest release, configured for the same job; see [benchmarks](/contentmap/docs/compare/benchmarks/)).
+
+The [tailwind-nextjs-starter-blog migration](/contentmap/docs/migrate/from-contentlayer/#a-real-migration-tailwind-nextjs-starter-blog) shows the result on a project nobody working on contentmap wrote, including what was not automatic.
+
+## Does it support MDX?
+
+Yes, through [`@contentmap/mdx`](/contentmap/docs/packages/mdx/). `ctx.mdx()` compiles the body to a JavaScript function body, the same form Velite produces, which `run()` from `@mdx-js/mdx` evaluates with your JSX runtime. Your remark and rehype plugins pass through.
+
+- **`compat: 'mdx-bundler'`** makes the same string render under mdx-bundler's `getMDXComponent`, which is what Contentlayer and Content Collections pages use, so rendering code ports unchanged.
+- **`minify: true`** shrinks the compiled code with esbuild, an optional peer. On one real project it took the generated data from 7.69 MB to 3.30 MB.
+
+Evaluating compiled MDX needs `eval`, so it does not run under a Content Security Policy without `'unsafe-eval'`. For a strict CSP, let your bundler compile the `.mdx` files and use contentmap's `frontmatter-only` parser for the metadata. See [runtime](/contentmap/docs/reference/runtime/#design-constraints).
+
+## Do I have to use zod?
+
+No. `schema` takes any validator that implements [Standard Schema](https://standardschema.dev). zod, valibot, arktype and effect are tested for parity: each reports the same field paths for the same invalid document.
+
+```ts
+import * as v from 'valibot'
+
+const posts = defineCollection({
+  directory: 'content/posts',
+  include: '**/*.md',
+  schema: v.object({ title: v.string(), tags: v.array(v.string()) })
+})
+```
+
+Types are inferred from whichever validator you use. These docs use zod because it is the most common choice, and the codemod emits zod, which is what Velite and most Content Collections configs already use.
+
+## Do I need a bundler plugin?
+
+No. `contentmap build` is the product: it writes the modules, and anything that can import a file can use them. That covers Eleventy, a Node script, a CI job, or a framework with no integration. See [other frameworks](/contentmap/docs/frameworks/other/).
+
+The [integrations](/contentmap/docs/frameworks/) are a convenience: they run the build when your framework starts, rebuild in development, and fail a production build exactly where the CLI would. They all call the same builder, and the test suite compares their output with the CLI's byte for byte.
+
+## How much JavaScript reaches my users?
+
+Three things, and only the first is fixed:
+
+- **The runtime**: 684 bytes minified and gzipped (1.2.1), with no dependencies. CI fails if it passes 1 KB.
+- **The index** of each collection a page imports: every document's light fields. Bodies are not in it.
+- **The documents a page loads** with `load(id)`, one module each.
+
+A page that lists ten titles from a 5,000-document collection bundled 882.5 KB minified in contentmap's benchmark (2026-12-09), almost all of it that collection's index; the full corpus was 8,274 KB, and Content Collections shipped 8,744.5 KB for the same page. On large collections, keep the index small with `index` or `heavy`. See [what ends up in your bundle](/contentmap/docs/reference/query-api/#what-ends-up-in-your-bundle).
+
+## Does it work on Windows?
+
+Yes. CI builds, type-checks and tests every package on Windows, macOS and Linux, each on Node 22 and 24. Paths in the output and in `_meta` use forward slashes on every platform.
+
+## Does it work with Bun or Deno?
+
+Not verified. contentmap's CI runs on Node only, and the supported range is Node `^22.11.0 || >=24`. Bun and Deno may well work, but nothing has checked. Adding both to the CI matrix, with the same gates as Node, is on the [roadmap](/contentmap/roadmap/).
+
+## Can I load content from a CMS or an API?
+
+Yes. Give a collection a `loader` instead of a `directory`. `http()` covers most JSON APIs:
+
+```ts
+import { http } from 'contentmap'
+
+const products = defineCollection({
+  loader: http({
+    url: 'https://api.example.com/products',
+    headers: () => ({ Authorization: `Bearer ${process.env.CMS_TOKEN}` }),
+    select: payload => (payload as { items: Product[] }).items,
+    id: product => product.slug
+  }),
+  schema: productSchema
+})
+```
+
+- **Revalidation**: by ETag by default, so an unchanged response costs one conditional request. `revalidate` also takes `'always'` or `{ seconds }`.
+- **Failures**: with the default `onError: 'cache'`, a failed request builds from the last good response.
+- **Offline and CI**: `--frozen` refuses the network and builds from the cache, failing a collection that has none.
+- **Credentials**: `headers` is a function, so its values are never written to the cache. contentmap also refuses to write a value in a known token format, or the value of an environment variable named like a token or secret, into the cache.
+
+Remote documents are validated, transformed and typed like local ones. For anything `http()` does not fit, write a loader with `defineLoader`. See [remote content](/contentmap/docs/guides/remote-content/). First-party loaders for specific CMSs are on the [roadmap](/contentmap/roadmap/).
+
+## Does it work in a monorepo?
+
+Yes, as one config per package. Each package that has content gets its own `contentmap.config.ts` and builds on its own. Config discovery never walks up to a parent directory, so run the CLI from the package, or pass `--config`; integrations use the package's root. The output, the tsconfig path and the cache all live in that package.
+
+What is not supported yet is several configs sharing collections, or one build serving several packages. Monorepo support with shared collections and project references is on the [roadmap](/contentmap/roadmap/).
+
+## Does it work on React Native?
+
+The runtime is written for it: no dependencies, no `eval`, no `new Function` and no `Proxy`. React Native is not in CI, though, so that is a design constraint rather than a tested guarantee. If your bundler does not handle the dynamic `import()` in the generated index, use `format: 'bundle'`, which has none. See [runtime](/contentmap/docs/reference/runtime/#react-native).
+
+## My build failed on content that built before. Why?
+
+contentmap fails the build when a document does not match its schema. Contentlayer skipped invalid documents with a warning, and Velite kept them; either way the problem reached the site. For a Velite project the codemod sets `onValidationError: 'warn'`, so the first build behaves like the last. For Contentlayer it keeps the stricter default, and its report gives the one line that restores the old behaviour, `onValidationError: 'skip'`. See [validation policies](/contentmap/docs/reference/configuration/#validation-policies) and [diagnostics and CI](/contentmap/docs/guides/diagnostics-and-ci/).
+
+## Is the API stable?
+
+Yes. contentmap follows semver from 1.0, every exported signature is recorded in a snapshot CI enforces, and anything being removed is deprecated first. See [stability](/contentmap/docs/project/stability/).

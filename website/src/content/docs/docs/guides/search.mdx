@@ -1,0 +1,198 @@
+---
+title: Search
+description: Add site search built from your collections. A MiniSearch index at build time, a small client that loads it, and when to choose Pagefind or Orama instead.
+sidebar:
+  order: 13
+---
+import { Aside, Steps } from '@astrojs/starlight/components'
+import Install from '~/components/Install.astro'
+
+A search index is a build artefact like any other: it needs every document, and it needs rebuilding when one changes. [`@contentmap/search`](/contentmap/docs/packages/search/) builds it in an [`afterBuild`](/contentmap/docs/guides/after-build/) hook, from your collections rather than from crawled HTML, so it works the same for a static site, a server-rendered one and `contentmap dev`.
+
+This guide builds a MiniSearch index for a blog and a search box that uses it, then covers when to choose another engine.
+
+## Build the index
+
+<Steps>
+
+1. Install the package and the engine.
+
+   <Install pkg="@contentmap/search minisearch" />
+
+2. Add the hook to your config.
+
+   ```ts title="contentmap.config.ts"
+   import { defineCollection, defineConfig } from 'contentmap'
+   import { miniSearch } from '@contentmap/search'
+   import { z } from 'zod'
+
+   const posts = defineCollection({
+     directory: 'content/posts',
+     include: '**/*.md',
+     schema: z.object({
+       title: z.string(),
+       draft: z.boolean().default(false),
+       content: z.string()
+     })
+   })
+
+   export default defineConfig({
+     collections: { posts },
+     afterBuild: miniSearch({
+       collections: [posts],
+       fields: ['title', 'content'],
+       store: ['title', '_meta.path'],
+       filter: doc => doc.draft !== true,
+       out: 'public/search.json'
+     })
+   })
+   ```
+
+   `fields` are what a query matches. `store` is what each hit carries back: enough to show a title and build a link, and no more. `content` is searchable here but not stored, so the body never travels to the browser. `filter` keeps drafts out.
+
+3. Ignore the output. Every build writes it.
+
+   ```txt title=".gitignore"
+   public/search.json
+   ```
+
+4. Build.
+
+   ```sh
+   npx contentmap build
+   ```
+
+   The hook runs after every successful build: in `contentmap build`, in `contentmap dev` after each rebuild, and inside the Vite, Next.js, Nuxt, Astro and webpack integrations. The file is only rewritten when its bytes change, so a dev server does not reload for a rebuild that did not affect the index.
+
+</Steps>
+
+## Query it in the browser
+
+The file holds the index and the options it was built with, which `MiniSearch.loadJSON` needs back. Load it the first time someone searches, not on every page view:
+
+```ts title="src/lib/search.ts"
+import MiniSearch from 'minisearch'
+
+let engine: Promise<MiniSearch> | undefined
+
+function load(): Promise<MiniSearch> {
+  engine ??= fetch('/search.json')
+    .then(response => response.json())
+    .then(({ options, index }) => MiniSearch.loadJSON(JSON.stringify(index), options))
+  return engine
+}
+
+export interface Hit {
+  title: string
+  url: string
+}
+
+export async function search(query: string): Promise<Hit[]> {
+  if (query.trim() === '') return []
+  const results = (await load()).search(query, { prefix: true, fuzzy: 0.2, boost: { title: 2 } })
+  return results.slice(0, 10).map(result => ({
+    title: result['title'] as string,
+    url: `/blog/${result['_meta.path'] as string}`
+  }))
+}
+```
+
+Each result carries the stored fields under the names you gave them, so `'_meta.path'` is a key with a dot in it, not a nested object. `collection` is always there too. `prefix` lets a half-typed word match, and `fuzzy` tolerates a typo; both are MiniSearch's own [search options](https://lucaong.github.io/minisearch/).
+
+Wire it to an input however your framework does. Without one:
+
+```ts title="src/search-box.ts"
+import { search } from './lib/search'
+
+const input = document.querySelector<HTMLInputElement>('#search')!
+const list = document.querySelector<HTMLUListElement>('#results')!
+
+input.addEventListener('input', async () => {
+  const hits = await search(input.value)
+  list.replaceChildren(
+    ...hits.map(hit => {
+      const link = Object.assign(document.createElement('a'), { href: hit.url, textContent: hit.title })
+      const item = document.createElement('li')
+      item.append(link)
+      return item
+    })
+  )
+})
+```
+
+`textContent` rather than `innerHTML`: a title is text, and should be rendered as text.
+
+If your site is served under a base path, fetch `/<base>/search.json` instead.
+
+## Several collections
+
+One index can cover several collections. Each hit says which one it came from, so the link can be built per collection:
+
+```ts
+afterBuild: miniSearch({
+  collections: [posts, docs],
+  fields: ['title', 'content'],
+  store: ['title', '_meta.path'],
+  out: 'public/search.json'
+})
+```
+
+```ts
+const base: Record<string, string> = { posts: '/blog/', docs: '/docs/' }
+const url = `${base[result['collection'] as string]}${result['_meta.path'] as string}`
+```
+
+Ids default to `<collection>/<id>`, so two collections can each have a `getting-started` without colliding. Pass `id` to change that.
+
+## Check what you ship
+
+The point of keeping `content` in `fields` is that the browser downloads an index of terms rather than a copy of every post. It is still worth measuring, since vocabulary grows with the corpus:
+
+```sh
+gzip -c public/search.json | wc -c
+```
+
+Storing a body field is the usual way an index gets large by accident. MiniSearch and Orama warn when `store` names one of `content`, `html`, `mdx`, `body` or `raw`. In 1.2.1 that warning only appears under `contentmap dev`; `contentmap build` and the framework integrations do not print log messages, so the size check above is the reliable one.
+
+## Choosing an engine
+
+All three take the same `collections`, `fields`, `store`, `out`, `id` and `filter`, so switching is a change of import and a few options.
+
+**MiniSearch** loads one file, whole, on first search. After that, queries run in the page with no further requests. It suits up to a few hundred documents, and it is the only one of the three where a searchable body is not shipped at all.
+
+**Orama** has the same shape, one file loaded whole, and adds typed fields, facets and filters. Two things to know: it ships every field you index as well as every field you store, so indexing `content` ships the corpus; and every field needs a type, so arrays and numbers must be declared in `schema` and dates converted to strings first. Details on the [package page](/contentmap/docs/packages/search/#orama).
+
+**Pagefind** writes a chunked bundle, and the browser fetches only the chunks a query touches, plus a fragment for each result it displays. Nothing is loaded whole, which is why it scales to thousands of documents. The cost is a network request per query and per shown result, and its bundle includes a WebAssembly module. It also ships a ready-made search UI.
+
+```ts
+import { pagefind } from '@contentmap/search'
+
+afterBuild: pagefind({
+  collections: [posts],
+  fields: ['title', 'content'],
+  store: ['title', '_meta.path'],
+  url: row => `/blog/${row['_meta.path']}`,
+  out: 'public/pagefind'
+})
+```
+
+<Aside type="caution">
+In 1.2.1, Pagefind's `url` and `filters` see only the fields in `fields` and `store`, keyed by their dotted names. Store `'_meta.path'` and read `row['_meta.path']`, as above, and list any filter field in `store` as well. See the [package page](/contentmap/docs/packages/search/#pagefind) for the client code.
+</Aside>
+
+<Aside type="note">
+If your site is fully static and you are happy to index the rendered pages, Pagefind's own CLI can crawl the built HTML after your framework's build, and you do not need this hook. The hook is for indexing content rather than pages: server-rendered sites, search in development, and indexes that carry fields a page does not show.
+</Aside>
+
+## When the hook fails
+
+A hook that throws fails the build, and the report says which hook and why. Every document has already been written; only the index is missing or stale:
+
+```txt
+  CM_AFTER_BUILD (1)
+  └─ (unknown)
+                  afterBuild #1 failed: Cannot insert document due schema validation failure on "date" property.
+                  Every document was written; only what this hook produces is missing or out of date.
+```
+
+A missing engine names the package to install: ``minisearch() requires the `minisearch` package. Install it alongside @contentmap/search.``

@@ -1,0 +1,119 @@
+---
+title: webpack
+description: ContentmapWebpackPlugin builds content before the first compilation, registers the alias, watches in development and fails production builds.
+sidebar:
+  order: 5
+---
+import Install from '~/components/Install.astro'
+
+`@contentmap/webpack` is a webpack 5 plugin. It builds content before the first compilation, registers `contentmap/generated` as a resolve alias, and in development mode watches and rebuilds.
+
+For Next.js, use [`@contentmap/next`](/contentmap/docs/frameworks/next/) instead; it works on Turbopack as well as webpack.
+
+<Install pkg="contentmap zod @contentmap/webpack" />
+
+`webpack` is a peer dependency in the range `^5`.
+
+## Set up
+
+```js title="webpack.config.js"
+import { dirname, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import ContentmapWebpackPlugin from '@contentmap/webpack'
+
+const here = dirname(fileURLToPath(import.meta.url))
+
+// No resolve.alias: the plugin registers `contentmap/generated` itself.
+export default {
+  entry: resolve(here, 'src/index.js'),
+  output: { path: resolve(here, 'dist'), filename: 'main.js' },
+  plugins: [new ContentmapWebpackPlugin()],
+  experiments: { outputModule: true }
+}
+```
+
+That is the config of [`examples/webpack`](https://github.com/satvikmaker/contentmap/tree/main/examples/webpack), which CI builds with `webpack --mode production`. The class is both the default export and a named one.
+
+### From a CommonJS config
+
+The package is ESM-only. `require()` of it returns the module namespace, so take the named export:
+
+```js title="webpack.config.js"
+const { ContentmapWebpackPlugin } = require('@contentmap/webpack')
+
+module.exports = {
+  plugins: [new ContentmapWebpackPlugin()]
+}
+```
+
+:::caution
+`const ContentmapWebpackPlugin = require('@contentmap/webpack')`, as the package README shows, gives you the namespace object, and `new` on it fails with "is not a constructor". Destructure the named export as above.
+:::
+
+## Import content
+
+```js title="src/index.js"
+import { posts } from 'contentmap/generated'
+
+// Reads the index only. The bodies live in per-document modules that this
+// never imports, so the bundler has no reason to include them.
+const cards = posts.select('title', 'slug').sortBy('date', 'desc').all()
+```
+
+The plugin sets `resolve.alias['contentmap/generated']` to the output directory, because webpack does not read `tsconfig.json` paths. An alias you set yourself is never overwritten. For TypeScript, add the path to `tsconfig.json`:
+
+```json title="tsconfig.json"
+{
+  "compilerOptions": {
+    "paths": { "contentmap/generated": ["./.contentmap"] }
+  }
+}
+```
+
+## Modes
+
+The plugin decides by `mode`:
+
+| `mode` | On content errors | Watches |
+| --- | --- | --- |
+| `'development'` | Prints the report to stderr and carries on | Yes, unless `watch: false` |
+| anything else, including unset | Throws `BuildFailedError` and the compilation fails | No |
+
+A config without `mode` therefore counts as production, and fails on exactly what makes `contentmap build` exit 1.
+
+In development, every rebuild that fails prints its report again. Rebuilt output is written to disk, where webpack's own watcher picks it up.
+
+## How it runs
+
+- The build starts in webpack's `beforeCompile` hook and is awaited, so the first compilation never sees missing or stale output.
+- One build is shared per project, keyed on `root` (or the working directory), `config` and `outDir`. A multi-compiler setup building client and server bundles builds content once. Two projects built from one process get separate builders.
+- The output directory is read from your resolved config, so `output.dir` and a config-relative `root` are honoured.
+- The builder is closed in webpack's `shutdown` hook.
+
+## Options
+
+Every [`BuilderOptions`](/contentmap/docs/reference/configuration/#builder-options) field (`config`, `root`, `outDir`, `cacheDir`, `concurrency`, `format`, `clean`, `onValidationError`, `frozen`, `dryRun`), plus:
+
+| Option | Type | Default | Description |
+| --- | --- | --- | --- |
+| `watch` | `boolean` | `true` | Watch and rebuild when `mode` is `'development'`. Ignored otherwise. |
+
+```js title="webpack.config.js"
+import ContentmapWebpackPlugin from '@contentmap/webpack'
+
+export default {
+  mode: 'development',
+  plugins: [new ContentmapWebpackPlugin({ config: 'contentmap.config.ts', watch: false })]
+}
+```
+
+## How it is tested
+
+- [`examples/webpack`](https://github.com/satvikmaker/contentmap/tree/main/examples/webpack) is built with `webpack --mode production` on every CI run. Its `afterBuild` hook writes `public/search.json`, and the build script checks that file was written during that build.
+- [`adapters.test.ts`](https://github.com/satvikmaker/contentmap/blob/main/packages/contentmap/test/adapters.test.ts) drives the plugin in both modes: production must throw on an invalid document, development must report and carry on, and `afterBuild` must write what it writes under the CLI.
+
+## Caveats
+
+- **Rspack is not tested.** The package README calls it a webpack and Rspack plugin and says the hooks are compatible; it uses only `beforeCompile` and `shutdown`. No Rspack build runs in CI, so treat Rspack support as unverified.
+- **Use the named export from CommonJS**, as above.
+- **You can skip the plugin.** `contentmap build && webpack` plus a `resolve.alias` entry for `contentmap/generated` gives the same result.

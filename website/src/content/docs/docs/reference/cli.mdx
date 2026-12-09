@@ -1,0 +1,229 @@
+---
+title: CLI
+description: Every contentmap command and flag, what each prints, its exit codes, and the shape of the --json report.
+sidebar:
+  order: 1
+---
+
+```sh
+contentmap <command> [options]
+```
+
+The CLI ships in the `contentmap` package. Every framework integration calls the same builder, so content that fails `contentmap build` fails `next build`, `vite build`, `nuxt build` and `astro build` with the same diagnostics, and content that passes it passes them.
+
+## Commands
+
+| Command | Does | Exit code |
+| --- | --- | --- |
+| [`build`](#build) | Builds once and writes `.contentmap/` | 1 if any diagnostic is an error, else 0 |
+| [`dev`](#dev) | Builds, then rebuilds on change until interrupted | 0 when stopped, even if builds failed |
+| [`check`](#check) | Validates everything and writes nothing | 1 if any diagnostic is an error, else 0 |
+| [`clean`](#clean) | Removes the generated output, keeping the cache | 0 |
+| [`init`](#init) | Scaffolds a config, a sample document, the tsconfig path and a `.gitignore` entry | 0 |
+
+Any command exits 1 if the config cannot be loaded or is invalid, printing the error and, where it can find one, the file, line and a code frame. With `-v` it also prints the stack.
+
+Running `contentmap` with no command prints the help and exits 1. `contentmap help` and `contentmap -h` print it and exit 0. An unknown command prints `✖ Unknown command "x"` and the help, and exits 1.
+
+## Options
+
+| Flag | Applies to | Description |
+| --- | --- | --- |
+| `-c`, `--config <path>` | all but `init` | Config file, relative to the current directory. Without it, contentmap looks in the current directory for `contentmap.config.ts`, `.mts`, `.js` or `.mjs`, in that order, and never in a parent. |
+| `-o`, `--outdir <path>` | all but `init` | Output directory. Overrides `output.dir`. Resolved against the config's directory (or its `root`), not the current directory. |
+| `--cache-dir <path>` | `build`, `dev`, `check`, `clean` | Incremental cache location. Overrides `output.cacheDir`. Default `<outdir>/.cache`. |
+| `--clean` | `build`, `dev`, `check` | Remove the output at the start of every build, keeping the cache. |
+| `--concurrency <n>` | `build`, `dev`, `check` | Maximum parallel transforms. Default: the number of CPUs available. |
+| `--format <modules\|bundle\|both>` | `build`, `dev`, `check` | Overrides `output.format`. See [formats](/contentmap/docs/reference/configuration/#output-options). |
+| `--on-validation-error <fail\|warn\|skip\|ignore>` | `build`, `dev`, `check` | Overrides `onValidationError`. |
+| `--frozen` | `build`, `dev`, `check` | Never fetch remote content: use the cache, and fail a collection that has none. For CI. |
+| `--debounce <ms>` | `dev` | Coalesce file events for this long before rebuilding. Default 50. |
+| `--force` | `init` | Overwrite files that already exist. |
+| `--json` | `build`, `check` | Print a [machine-readable report](#json) to stdout instead of the human output. |
+| `-s`, `--silent` | `build`, `dev`, `check` | Print errors and diagnostics only. |
+| `-v`, `--verbose` | all | Per-phase timing after a build (`build`, `dev`), debug logs (`dev`), and the stack when a command fails (all). |
+| `-h`, `--help` | | Print the help and exit 0. |
+| `--version` | | Print the installed version and exit 0. |
+
+Flags are parsed strictly. An unknown flag prints the error and the help, and exits 1. `--concurrency` and `--debounce` must be non-negative numbers, or the command exits 1 with `--concurrency expects a non-negative number, received "abc"`.
+
+:::caution
+The values of `--format` and `--on-validation-error` are not checked, so a typo does not fail. `--on-validation-error=wran` behaves like `skip`: the build passes, and each invalid document is reported as a warning and left out. Copy the spelling from the table.
+:::
+
+Flags override the config, and the config overrides the defaults. The full list of defaults is in [configuration](/contentmap/docs/reference/configuration/#builder-options).
+
+## build
+
+```sh
+npx contentmap build
+```
+
+Loads the config, builds every collection, writes `.contentmap/` and runs the `afterBuild` hooks. Diagnostics go to stderr, grouped by kind and file:
+
+```txt
+✖ contentmap — 1 error, 0 warnings in 2 documents (1 ok)
+
+  Validation (1)
+  └─ broken.md
+     title        Invalid input: expected string, received undefined
+                  Did you mean "titel"?
+
+✖ Build failed — 1 error. Run with --on-validation-error=warn to build anyway.
+```
+
+The exit code is 1 when any diagnostic is an error. When the build succeeds, one line goes to stdout, unless `--silent` is set:
+
+```txt
+✔ built 2 documents in 1 collection (57ms)
+```
+
+A build that takes longer than a second prints `building…` to stderr first, so a slow build is not mistaken for a hung one. `--silent` and `--json` suppress it.
+
+`afterBuild` hooks run only after a build with no errors.
+
+### --verbose
+
+`-v` adds a table of where the time went, on stderr:
+
+```txt
+  phase     cumulative
+  config    42ms
+  emit      4ms
+  read      3ms
+  parse     2ms
+  validate  <1ms
+  wall clock 55ms — phases run concurrently and do not sum to it
+```
+
+Phases are cumulative across documents, and documents are processed concurrently, so the rows add up to more than the wall clock. `<1ms` means the phase ran and cost nothing measurable; a phase that did not run is not listed.
+
+## dev
+
+```sh
+npx contentmap dev
+```
+
+Builds, then watches the config and the files it imports, every collection's directory, and any file a transform registered with `ctx.addWatchFile()`. Each change is reported with the result of the rebuild:
+
+```txt
+✔ 2 documents (165ms)
+watching 2 path(s)
+changed /path/to/content/posts/hello.md
+✔ 2 documents (11ms)
+```
+
+All of this goes to stderr. A failed rebuild prints its diagnostics and `✖`, and keeps watching: a broken document is a normal part of editing, so `dev` exits 0 when stopped with Ctrl-C or SIGTERM, whatever the last build did. A change to the config reloads it; if the new config fails to load, the previous one is kept and the error is logged.
+
+`--json` has no effect on `dev`. `--debounce` sets how long it waits for more changes before rebuilding.
+
+Use `dev` when no framework integration is running, such as a plain Node project or a framework contentmap does not integrate with. Every integration already watches in development, so you do not need both.
+
+## check
+
+```sh
+npx contentmap check
+```
+
+Runs the whole build, transforms included, and writes nothing: no output, no cache, no copied assets. `afterBuild` hooks do not run. It prints the same diagnostics as `build` and the same exit code, with `checked` in place of `built`.
+
+:::caution
+`check --clean`, or `check` with `output.clean: true` in the config, deletes the generated output even though `check` writes nothing to replace it. Do not combine them.
+:::
+
+## clean
+
+```sh
+npx contentmap clean
+```
+
+Removes the output directory, honouring `--config` and `--outdir`. When the cache is inside the output directory, which is the default, the cache is kept and everything around it is removed, so the next build is still incremental. Prints `✔ removed <dir>`, or `nothing to clean` if the directory did not exist. To remove the cache as well, delete the directory yourself.
+
+## init
+
+```sh
+npx contentmap init
+```
+
+Scaffolds a working project in the current directory:
+
+```txt
+✔ contentmap (Vite)
+  + contentmap.config.ts
+  + content/posts/hello-world.md
+  ~ tsconfig.json
+  ~ .gitignore
+
+  Add contentmap() from @contentmap/vite to plugins in vite.config.
+
+  Install: npm i contentmap zod @contentmap/vite
+  Then:    npx contentmap build
+```
+
+- **The framework** is detected from `package.json` dependencies, checked in this order: `next`, `nuxt`, `astro`, `@sveltejs/kit`, `vite`. The hint and the integration in the install line follow from it. Astro projects get their sample content under `src/content`; everything else under `content`.
+- **`contentmap.config.ts`** defines one `posts` collection with `title`, `date` and `draft`, and a transform that adds `slug`.
+- **`tsconfig.json`** gains `"contentmap/generated": ["./.contentmap"]` in `compilerOptions.paths`. The file is edited as text, so comments and formatting survive. If there is no `tsconfig.json`, the path is printed as a note instead.
+- **`.gitignore`** gains `.contentmap`, unless it is already listed.
+- **The install line** lists only what `package.json` does not already depend on.
+
+Files that exist are left alone and listed with `=`. `--force` overwrites the config and the sample document. `init` does not read `--config` or `--outdir`.
+
+## --json
+
+`build --json` and `check --json` print one JSON object to stdout and nothing else, then exit 1 if `errors` is above 0. This is the format to parse in CI, editors and bots:
+
+```json
+{
+  "version": 1,
+  "ok": false,
+  "command": "check",
+  "collections": 1,
+  "documents": 1,
+  "scanned": 2,
+  "errors": 1,
+  "warnings": 0,
+  "cacheHits": 0,
+  "durationMs": 52,
+  "phases": { "config": 42, "read": 4, "parse": 2, "validate": 1, "emit": 1 },
+  "diagnostics": [
+    {
+      "code": "CM_VALIDATION",
+      "severity": "error",
+      "message": "Invalid input: expected string, received undefined",
+      "file": "broken.md",
+      "field": "title",
+      "hint": "Did you mean \"titel\"?",
+      "collection": "posts",
+      "documentId": "broken"
+    }
+  ]
+}
+```
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `version` | `1` | The version of this report's shape. Fields are added without changing it, as `phases` was. |
+| `ok` | boolean | `errors === 0` |
+| `command` | `'build'` \| `'check'` | |
+| `collections` | number | Collections in the config |
+| `documents` | number | Documents written (or, under `check`, that would be) |
+| `scanned` | number | Records read, including ones that failed or were skipped |
+| `errors`, `warnings` | number | Diagnostic counts by severity |
+| `cacheHits` | number | Documents reused unchanged from the previous build of the same process. A one-off `build` or `check` reports 0; reuse from the on-disk transform cache is not counted |
+| `durationMs` | number | Wall clock, rounded |
+| `phases` | object | Cumulative milliseconds per phase, rounded |
+| `diagnostics` | array | Each with `code`, `severity` and `message`, plus whichever of `file`, `line`, `column`, `field`, `hint`, `collection` and `documentId` apply |
+
+`severity` is `'error'`, `'warning'` or `'info'`. The code frame the human output draws is left out. The codes are listed in [diagnostics and CI](/contentmap/docs/guides/diagnostics-and-ci/).
+
+## In CI
+
+```sh
+# Validate on every pull request: fast, writes nothing.
+npx contentmap check --json > contentmap-report.json
+
+# Build for deployment: start clean, and never fetch remote content.
+npx contentmap build --clean --frozen
+```
+
+`--frozen` keeps a deployment from depending on a CMS being reachable. It needs the remote cache from an earlier build, so restore `.contentmap/.cache` between runs. See [remote content](/contentmap/docs/guides/remote-content/).

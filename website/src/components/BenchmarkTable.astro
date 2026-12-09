@@ -1,0 +1,126 @@
+---
+/**
+ * One measurement for every tool in the latest benchmark run, as a compact
+ * table with its date. Pages use this instead of copying numbers, so a new run
+ * updates them all.
+ */
+import { bundleOf, latest as run } from '~/lib/benchmarks'
+import { longDate, megabytes, url } from '~/lib/format'
+
+interface Props {
+  metric: 'install' | 'bundle' | 'build' | 'violation'
+}
+
+const { metric } = Astro.props
+const ours = run.tools.find(t => t.id === 'contentmap')!
+const kb = (n: number) => `${n.toLocaleString('en-GB', { maximumFractionDigits: 1 })} KB`
+const ms = (n: number) => `${Math.round(n).toLocaleString('en-GB')} ms`
+const corpusKb = run.bundle?.corpusKb
+
+const rows = run.tools
+  .map(t => {
+    if (metric === 'install' && t.installBytes !== undefined)
+      return {
+        t,
+        cells: [
+          t.version,
+          megabytes(t.installBytes),
+          String(t.packages),
+          t.id === 'contentmap' ? '' : `${(t.installBytes / (ours.installBytes ?? 1)).toFixed(1)}×`
+        ]
+      }
+    if (metric === 'bundle') {
+      const b = bundleOf(run, t.id)
+      if (!b) return undefined
+      return {
+        t,
+        cells: [
+          kb(b.kb),
+          b.gzipKb === undefined ? '—' : kb(b.gzipKb),
+          corpusKb ? `${((b.kb / corpusKb) * 100).toFixed(1)}%` : '—'
+        ]
+      }
+    }
+    if (metric === 'build' && t.cold && t.warm)
+      return { t, cells: [ms(t.cold.median), `${ms(t.cold.min)}–${ms(t.cold.max)}`, ms(t.warm.median)] }
+    if (metric === 'violation' && t.violation)
+      return {
+        t,
+        cells: [
+          String(t.violation.exitCode),
+          `${t.violation.documents} of ${t.violation.of}`,
+          t.violation.exitCode === 0 ? 'passes' : 'fails'
+        ]
+      }
+    return undefined
+  })
+  .filter((r): r is NonNullable<typeof r> => Boolean(r))
+
+const heads = {
+  install: ['Version', 'Installed, with validator', 'Packages', 'vs contentmap'],
+  bundle: ['Shipped', 'Gzipped', 'Of the corpus'],
+  build: ['Cold build, median', 'Fastest–slowest', 'Warm build'],
+  violation: ['Exit code', 'Documents emitted', 'CI']
+}[metric]
+const where = run.environment?.host ? ` on ${run.environment.host}, in ${run.environment.image}` : ` on ${run.machine.cpu}`
+---
+
+<figure class="cm-bt not-content">
+  <table>
+    <thead>
+      <tr>
+        <th>Tool</th>
+        {heads.map(h => <th>{h}</th>)}
+      </tr>
+    </thead>
+    <tbody>
+      {
+        rows.map(({ t, cells }) => (
+          <tr class:list={{ ours: t.id === 'contentmap' }}>
+            <td>{t.label}</td>
+            {cells.map(c => (
+              <td>{c}</td>
+            ))}
+          </tr>
+        ))
+      }
+    </tbody>
+  </table>
+  <figcaption>
+    Measured on {longDate(new Date(run.date))}{where}
+    {metric === 'bundle' && run.bundle && `. A page listing 10 of ${run.bundle.documents.toLocaleString('en-GB')} documents; the corpus is ${kb(run.bundle.corpusKb)}`}
+    {metric === 'build' && `. ${run.corpus.toLocaleString('en-GB')} documents, ${run.method?.rounds ?? ''} rounds`}. <a
+      href={url('docs/compare/benchmarks/')}>How it was measured</a
+    >.
+  </figcaption>
+</figure>
+
+<style>
+  .cm-bt {
+    margin: 1.25rem 0;
+  }
+  .cm-bt table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: var(--sl-text-sm);
+  }
+  .cm-bt th,
+  .cm-bt td {
+    text-align: left;
+    padding: 0.5rem 0.75rem;
+    border-bottom: 1px solid var(--cm-border);
+    font-variant-numeric: tabular-nums;
+  }
+  .cm-bt th {
+    color: var(--sl-color-white);
+  }
+  .cm-bt tr.ours td {
+    color: var(--sl-color-text-accent);
+    font-weight: 600;
+  }
+  .cm-bt figcaption {
+    margin-top: 0.6rem;
+    font-size: var(--sl-text-xs);
+    color: var(--sl-color-gray-3);
+  }
+</style>

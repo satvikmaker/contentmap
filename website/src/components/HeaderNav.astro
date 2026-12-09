@@ -1,0 +1,51 @@
+---
+// Starlight's social icons, with the site's own sections in front of them.
+// The same component renders in the mobile menu, so the sections stay
+// reachable on small screens too.
+import Default from '@astrojs/starlight/components/SocialIcons.astro'
+
+const base = import.meta.env.BASE_URL.replace(/\/$/, '')
+const path = Astro.url.pathname
+const links = [
+  { label: 'Docs', href: `${base}/docs/`, match: `${base}/docs` },
+  { label: 'Releases', href: `${base}/releases/`, match: `${base}/releases` },
+  { label: 'Roadmap', href: `${base}/roadmap/`, match: `${base}/roadmap` }
+]
+---
+
+<nav class="cm-nav" aria-label="Site">
+  {
+    links.map(link => (
+      <a href={link.href} aria-current={path.startsWith(link.match) ? 'page' : undefined}>
+        {link.label}
+      </a>
+    ))
+  }
+</nav>
+<Default><slot /></Default>
+
+<style>
+  .cm-nav {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+  }
+  .cm-nav a {
+    color: var(--sl-color-gray-2);
+    text-decoration: none;
+    font-size: var(--sl-text-sm);
+    font-weight: 550;
+    padding: 0.35rem 0.65rem;
+    border-radius: 999px;
+    transition: color 0.15s ease, background-color 0.15s ease;
+    white-space: nowrap;
+  }
+  .cm-nav a:hover {
+    color: var(--sl-color-white);
+    background: var(--sl-color-gray-6);
+  }
+  .cm-nav a[aria-current='page'] {
+    color: var(--sl-color-white);
+    background: color-mix(in srgb, var(--sl-color-accent) 16%, transparent);
+  }
+</style>

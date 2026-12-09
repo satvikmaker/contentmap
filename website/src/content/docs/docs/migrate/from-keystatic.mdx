@@ -1,0 +1,403 @@
+---
+title: Migrating from Keystatic
+description: Replace Keystatic's Reader API with contentmap on the same files, keeping the admin UI if editors use it. Paths, field types, Markdoc and images.
+sidebar:
+  order: 10
+---
+
+import { FileTree, Steps } from '@astrojs/starlight/components'
+import Install from '~/components/Install.astro'
+
+Keystatic has two halves: an admin UI that writes content files, and a Reader API, `createReader()`, that your pages call to read them. contentmap replaces the reader. It reads the same files in the build, validates them against a schema, and generates modules your pages import. The files do not move or change, so the admin UI can stay: editors keep using `/keystatic`, and your app reads what they write through contentmap. If nobody uses the UI, remove Keystatic at the end; the content is already in the format contentmap reads.
+
+There is no codemod for this. `npx @contentmap/migrate` converts Contentlayer, Velite and Content Collections configs, not `keystatic.config.ts`, so you write the contentmap schema yourself from the field table below. If a codemod would help you, [open an issue](https://github.com/satvikmaker/contentmap/issues).
+
+## Steps
+
+<Steps>
+
+1. Install contentmap, a validator and your framework's integration (here Next.js):
+
+   <Install pkg="contentmap zod @contentmap/next" />
+
+   Set up the integration as its [framework page](/contentmap/docs/frameworks/) describes, including the `contentmap/generated` path in `tsconfig.json`.
+
+2. Write `contentmap.config.ts`: one collection per Keystatic collection, a `single: true` collection per singleton, and the `.mdoc` parser if you use Markdoc. Map each Keystatic path with the [paths table](#paths-and-formats).
+
+3. Turn each collection's `schema` of Keystatic fields into a zod schema with the [fields table](#field-types).
+
+4. Run `npx contentmap build`. Entries the reader would have thrown on, and relationships pointing at deleted entries, fail here, by name.
+
+5. Replace `reader.collections.*` calls in your pages with queries on `contentmap/generated`.
+
+6. Render Markdoc from the `content` string, which the page now parses itself, or move that work into the build; see [Markdoc](#markdoc).
+
+7. Keep Keystatic for editing, or remove it; see [keeping the admin UI](#keeping-the-admin-ui).
+
+</Steps>
+
+## Paths and formats
+
+Keystatic decides each entry's file from the collection's `path` and `format`. The slug is the file or folder name, which is contentmap's `ctx.meta.slug`.
+
+| Keystatic | On disk | contentmap collection |
+| --- | --- | --- |
+| `path: 'content/posts/*'`, `format: { contentField: 'content' }`, `fields.markdoc` | `content/posts/hello-world.mdoc` | `directory: 'content/posts'`, `include: '*.mdoc'`, with the `.mdoc` parser |
+| the same with `fields.mdx` | `content/posts/hello-world.mdx` | `include: '*.mdx'`; read by the built-in frontmatter parser |
+| `fields.markdoc({ extension: 'md' })` or `fields.mdx({ extension: 'md' })` | `content/posts/hello-world.md` | `include: '*.md'`; read by the built-in frontmatter parser |
+| `path: 'content/authors/*/'`, the trailing slash (Keystatic's default is `<key>/*/`) | `content/authors/jane-doe/index.yaml` | `include: '*/index.yaml'`; the id drops the trailing `/index`, so it is `jane-doe` |
+| no `format`, or `format: 'yaml'` | `.yaml` | `include: '*.yaml'` |
+| `format: 'json'`, or `format: { data: 'json' }` | `.json` | `include: '*.json'` |
+| `path: 'content/docs/**'` | entries in nested folders | `include: '**/*.mdx'`; Keystatic's slug includes the folders, which is contentmap's `_meta.id`, while `ctx.meta.slug` is the last segment only |
+| `singleton({ path: 'content/settings' })` | `content/settings.yaml` | `directory: 'content'`, `include: 'settings.yaml'`, `single: true` |
+
+A content field that is **not** named in `format.contentField` is written to its own file beside the entry: `content/pages/about.yaml` and `content/pages/about/body.mdoc`. Read it in the transform and declare it, so editing it rebuilds the entry:
+
+```ts
+import { readFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
+
+// in the pages collection, include: '*.yaml'
+transform: async (doc, ctx) => {
+  const file = join(dirname(ctx.sourcePath ?? ''), ctx.meta.slug, 'body.mdoc')
+  ctx.addWatchFile(file)
+  return { ...doc, slug: ctx.meta.slug, body: await readFile(file, 'utf8') }
+}
+```
+
+`body` is a default heavy field, so it stays out of the index. Setting `format: { contentField: 'body' }` in Keystatic instead keeps each entry in one file.
+
+## Field types
+
+| Keystatic field | In the zod schema | Notes |
+| --- | --- | --- |
+| `fields.slug({ name })` | `z.string()` | The file holds the name; the slug is the file name, `ctx.meta.slug` in the transform. |
+| `fields.text` | `z.string().default('')` | Keystatic writes `''` for an empty field. |
+| `fields.integer`, `fields.number` | `z.number().int()`, `z.number()` | Add `.optional()` unless the field is required: Keystatic omits an empty one. |
+| `fields.checkbox` | `z.boolean().default(false)` | |
+| `fields.select({ options })` | `z.enum([...])` | The option values. |
+| `fields.multiselect({ options })` | `z.array(z.enum([...]))` | |
+| `fields.date` | `z.coerce.date()` | Keystatic writes `publishedDate: 2026-01-05` unquoted, which arrives as a `Date`. See [dates](#differences-to-know-about). |
+| `fields.url` | `z.string().optional()` | Drop `.optional()` if the field is required. |
+| `fields.image`, `fields.file` | `z.string()`, with `.optional()` unless required | The path Keystatic stored. See [images](#images). |
+| `fields.relationship({ collection })` | `z.string().optional()` | Check it with `ctx.reference(authors, doc.author)` in the transform. |
+| `fields.multiRelationship({ collection })` | `z.array(z.string())` | Check each id the same way. |
+| `fields.array(field)` | `z.array(...)` | |
+| `fields.object({ ... })` | `z.object({ ... })` | |
+| `fields.markdoc`, `fields.mdx` as the content field | `content: z.string()` | The body after the frontmatter. |
+
+Keystatic omits an empty image, file, relationship, URL or number from the file, so those keys are absent rather than `null`, and `.optional()` matches that.
+
+## Before
+
+A Next.js App Router site with a posts collection, an authors collection and a settings singleton:
+
+```ts title="keystatic.config.ts"
+import { config, collection, singleton, fields } from '@keystatic/core'
+
+export default config({
+  storage: { kind: 'local' },
+  collections: {
+    authors: collection({
+      label: 'Authors',
+      slugField: 'name',
+      path: 'content/authors/*/',
+      schema: {
+        name: fields.slug({ name: { label: 'Name' } }),
+        bio: fields.text({ label: 'Bio', multiline: true })
+      }
+    }),
+    posts: collection({
+      label: 'Posts',
+      slugField: 'title',
+      path: 'content/posts/*',
+      format: { contentField: 'content' },
+      schema: {
+        title: fields.slug({ name: { label: 'Title' } }),
+        publishedDate: fields.date({ label: 'Published', validation: { isRequired: true } }),
+        summary: fields.text({ label: 'Summary', multiline: true }),
+        cover: fields.image({ label: 'Cover', directory: 'public/images/posts', publicPath: '/images/posts/' }),
+        author: fields.relationship({ label: 'Author', collection: 'authors' }),
+        tags: fields.array(fields.text({ label: 'Tag' }), { label: 'Tags', itemLabel: props => props.value }),
+        draft: fields.checkbox({ label: 'Draft' }),
+        content: fields.markdoc({ label: 'Content' })
+      }
+    })
+  },
+  singletons: {
+    settings: singleton({
+      label: 'Settings',
+      path: 'content/settings',
+      schema: { siteName: fields.text({ label: 'Site name' }) }
+    })
+  }
+})
+```
+
+What it writes:
+
+<FileTree>
+- content/
+  - authors/
+    - jane-doe/
+      - index.yaml
+  - posts/
+    - hello-world.mdoc
+  - settings.yaml
+- public/
+  - images/
+    - posts/
+      - hello-world/
+        - cover.png
+</FileTree>
+
+```md title="content/posts/hello-world.mdoc"
+---
+title: Hello world
+publishedDate: 2026-01-05
+summary: The first post.
+cover: /images/posts/hello-world/cover.png
+author: jane-doe
+tags:
+  - intro
+  - news
+draft: false
+---
+# Hello
+
+{% callout type="note" %}
+A Markdoc tag.
+{% /callout %}
+```
+
+The post page reads through the reader and renders the Markdoc node it returns:
+
+```tsx title="app/blog/[slug]/page.tsx"
+import React from 'react'
+import { notFound } from 'next/navigation'
+import Markdoc from '@markdoc/markdoc'
+import { createReader } from '@keystatic/core/reader'
+import keystaticConfig from '../../../keystatic.config'
+import { markdocConfig } from '@/lib/markdoc'
+import { Callout } from '@/components/callout'
+
+const reader = createReader(process.cwd(), keystaticConfig)
+
+export async function generateStaticParams() {
+  return (await reader.collections.posts.list()).map(slug => ({ slug }))
+}
+
+export default async function Post({ params }: { params: Promise<{ slug: string }> }) {
+  const { slug } = await params
+  const post = await reader.collections.posts.read(slug)
+  if (!post) notFound()
+  const { node } = await post.content()
+  const content = Markdoc.transform(node, markdocConfig)
+  return (
+    <article>
+      <h1>{post.title}</h1>
+      {Markdoc.renderers.react(content, React, { components: { Callout } })}
+    </article>
+  )
+}
+```
+
+```ts title="lib/markdoc.ts"
+export const markdocConfig = {
+  tags: {
+    callout: { render: 'Callout', attributes: { type: { type: String } } }
+  }
+}
+```
+
+## After
+
+`keystatic.config.ts` stays if editors use the admin UI. The contentmap config describes the same files:
+
+```ts title="contentmap.config.ts"
+import { defineCollection, defineConfig, defineParser, frontmatterParser } from 'contentmap'
+import { z } from 'zod'
+
+// Keystatic writes Markdoc entries as frontmatter and a body, like Markdown.
+const markdoc = defineParser({ ...frontmatterParser, name: 'markdoc', extensions: ['.mdoc'] })
+
+const authors = defineCollection({
+  directory: 'content/authors',
+  include: '*/index.yaml',
+  schema: z.object({ name: z.string(), bio: z.string().default('') })
+})
+
+const posts = defineCollection({
+  directory: 'content/posts',
+  include: '*.mdoc',
+  schema: z.object({
+    title: z.string(),
+    publishedDate: z.coerce.date(),
+    summary: z.string().default(''),
+    cover: z.string().optional(),
+    author: z.string().optional(),
+    tags: z.array(z.string()).default([]),
+    draft: z.boolean().default(false),
+    content: z.string()
+  }),
+  transform: async (doc, ctx) => ({
+    ...doc,
+    slug: ctx.meta.slug,
+    author: doc.author === undefined ? undefined : await ctx.reference(authors, doc.author)
+  })
+})
+
+const settings = defineCollection({
+  directory: 'content',
+  include: 'settings.yaml',
+  single: true,
+  schema: z.object({ siteName: z.string() })
+})
+
+export default defineConfig({ parsers: [markdoc], collections: { authors, posts, settings } })
+```
+
+The page reads the generated modules. The Markdoc calls are the same, except that the page parses the `content` string itself instead of receiving a node:
+
+```tsx title="app/blog/[slug]/page.tsx" ins={4,9-13,18-21}
+import React from 'react'
+import { notFound } from 'next/navigation'
+import Markdoc from '@markdoc/markdoc'
+import { posts } from 'contentmap/generated'
+import { markdocConfig } from '@/lib/markdoc'
+import { Callout } from '@/components/callout'
+
+export function generateStaticParams() {
+  return posts
+    .select('slug')
+    .where(post => !post.draft)
+    .all()
+    .map(post => ({ slug: post.slug }))
+}
+
+export default async function Post({ params }: { params: Promise<{ slug: string }> }) {
+  const { slug } = await params
+  const summary = posts.where({ slug }).first()
+  if (!summary) notFound()
+  const post = await posts.load(summary._meta.id)
+  const content = Markdoc.transform(Markdoc.parse(post.content), markdocConfig)
+  return (
+    <article>
+      <h1>{post.title}</h1>
+      {Markdoc.renderers.react(content, React, { components: { Callout } })}
+    </article>
+  )
+}
+```
+
+A listing, and the singleton:
+
+```ts
+import { posts, settings } from 'contentmap/generated'
+
+const list = posts
+  .select('title', 'slug', 'publishedDate', 'summary')
+  .where(post => !post.draft)
+  .sortBy('publishedDate', 'desc')
+  .all()
+
+settings.siteName // a single collection is the document itself
+```
+
+### The reader API, mapped
+
+| Keystatic reader | contentmap |
+| --- | --- |
+| `createReader(process.cwd(), keystaticConfig)` | nothing to create: `import { posts } from 'contentmap/generated'` |
+| `reader.collections.posts.list()` | `posts.ids()` |
+| `reader.collections.posts.all()`, returning `{ slug, entry }` | `posts.all()` for the light fields of every post, `posts.loadAll()` for whole documents |
+| `reader.collections.posts.read(slug)` | `posts.where({ slug }).first()` to find it, `posts.load(id)` for the whole document |
+| `readOrThrow(slug)` | `posts.load(id)`, which throws for an unknown id |
+| `{ resolveLinkedFiles: true }` | nothing: content is a plain string on the loaded document |
+| `await post.content()`, returning `{ node }` | `Markdoc.parse(post.content)` |
+| `reader.singletons.settings.read()` | `settings` |
+
+See [querying](/contentmap/docs/guides/querying/) for `select`, `where`, `sortBy` and the rest.
+
+## Markdoc
+
+contentmap has no Markdoc renderer of its own, and `ctx.markdown()` would print `{% callout %}` tags as text. Render Markdoc with `@markdoc/markdoc` as you do today, either in the page as above, or in the build, which also lets the build reject a document that uses a tag you haven't defined:
+
+```ts
+import Markdoc from '@markdoc/markdoc'
+import { markdocConfig } from './lib/markdoc'
+
+// in the posts collection
+heavy: ['content', 'tree'],
+transform: async (doc, ctx) => {
+  const ast = Markdoc.parse(doc.content)
+  const errors = Markdoc.validate(ast, markdocConfig)
+  if (errors.length > 0) throw new Error(errors.map(e => e.error.message).join('\n'))
+  return {
+    ...doc,
+    slug: ctx.meta.slug,
+    // Markdoc's tree is made of Tag instances; contentmap writes plain data only.
+    tree: JSON.parse(JSON.stringify(Markdoc.transform(ast, markdocConfig)))
+  }
+}
+```
+
+A post with `{% nope %}` in it then fails the build:
+
+```txt
+  Transform (1)
+  └─ second-post.mdoc
+                  Undefined tag: 'nope'
+```
+
+and the page renders the stored tree with `Markdoc.renderers.react(post.tree, React, { components: { Callout } })`. The round trip through JSON is needed: returning `Markdoc.transform()`'s result directly fails the build with `Class instances cannot be serialized (got Tag)`. Markdoc's renderers accept the plain copy. `tree` is listed in `heavy` so the rendered content of every post stays out of the index.
+
+For `fields.mdx`, use [`@contentmap/mdx`](/contentmap/docs/packages/mdx/) and `ctx.mdx()`, and render with `run()`.
+
+## Images
+
+With `directory` and `publicPath` set, as above, Keystatic writes the upload to `public/images/posts/hello-world/cover.png` and stores `/images/posts/hello-world/cover.png`, a URL your framework already serves. Keep it as a string and nothing changes.
+
+To get dimensions and a placeholder, install [`@contentmap/image`](/contentmap/docs/packages/image/), set `images: image()` on the config, and hand `ctx.image()` the file's path relative to the entry:
+
+```ts
+// content/posts/hello-world.mdoc → public/images/posts/hello-world/cover.png
+coverImage: doc.cover === undefined ? undefined : await ctx.image(`../../public${doc.cover}`)
+```
+
+`ctx.image()` copies the file into `public/_content/` under a content-hashed name and returns its `src`, `width`, `height`, `placeholder` and more; see [images and assets](/contentmap/docs/guides/images-and-assets/). Without `directory` or `publicPath`, Keystatic keeps the upload beside the entry (`content/posts/hello-world/cover.png`) and stores only `cover.png`, so the path to pass is `./${ctx.meta.slug}/${doc.cover}`.
+
+## Keeping the admin UI
+
+Keep `keystatic.config.ts`, the `/keystatic` page and API routes, and the `@keystatic/*` packages. Only the reader leaves your pages.
+
+- **Two schemas describe the same files.** Keystatic's fields drive the editor; contentmap's schema checks the build. Change them together. A field added in Keystatic but not in contentmap is dropped from the documents with an unknown-field warning, `"summary" is not in the schema and was discarded`, so the build tells you which side is behind.
+- **Local mode in development.** Keystatic writes into the collection directories, which `@contentmap/next` watches during `next dev`, so a save in the admin UI rebuilds the content.
+- **GitHub mode.** An editor's save is a commit. Your deployment builds that commit, and contentmap validates it there, so a change that breaks the schema fails the deploy instead of a page.
+
+To remove Keystatic instead, delete `keystatic.config.ts` and the `app/keystatic` and `app/api/keystatic` routes, then uninstall it:
+
+```sh
+npm rm @keystatic/core @keystatic/next
+```
+
+The content stays where it is.
+
+## Differences to know about
+
+- **Dates are `Date` objects.** Keystatic's reader returned `fields.date` as a `'2026-01-05'` string. contentmap's YAML parser reads an unquoted date as a `Date`, so `z.string()` rejects it; `z.coerce.date()` accepts it. To keep the old string, use `z.coerce.date().transform(d => d.toISOString().slice(0, 10))`.
+- **Validation runs over everything, every build.** The reader threw `Invalid data for "second-post" in collection "posts"` only when a page read that entry. contentmap reports every invalid entry in the build. `onValidationError: 'warn'` builds anyway while you fix them, and keeps each invalid document exactly as parsed ([when validation fails](/contentmap/docs/guides/schemas/#when-validation-fails)).
+- **Relationships are checked.** A post whose author was deleted used to read back with the dangling slug. With `ctx.reference()`, it fails the build.
+- **Slugs in nested collections.** For `**` paths, use `_meta.id`, which includes the folders, where Keystatic's slug did.
+- **Content is a string, not a lazy function.** `post.content` is the Markdoc or MDX source, loaded with the document by `posts.load()`; there is nothing to call.
+- **No editing UI.** contentmap only reads files. Everything editors do still happens in Keystatic.
+
+## Checking the result
+
+```sh
+npx contentmap check   # validates every entry, writes nothing
+npx contentmap build   # writes .contentmap
+npx next build         # @contentmap/next builds content first and fails on the same errors
+```
+
+If you kept the admin UI, run `next dev`, edit a post at `/keystatic`, and check the page shows the change after the rebuild.

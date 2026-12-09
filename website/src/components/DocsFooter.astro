@@ -1,0 +1,118 @@
+---
+// Starlight's footer (edit link, last updated, pagination) followed by the
+// site footer, which every page shares.
+import Default from '@astrojs/starlight/components/Footer.astro'
+import { releases } from 'contentmap/generated'
+
+const base = import.meta.env.BASE_URL.replace(/\/$/, '')
+const latest = releases.select('version').where(r => !r.draft && !r.prerelease).sortBy('order', 'desc').first()
+const year = new Date().getFullYear()
+---
+
+<Default><slot /></Default>
+
+<div class="cm-footer">
+  <div class="brand">
+    <img src={`${base}/logo-dark.svg`} alt="" width="28" height="28" class="dark-only" />
+    <img src={`${base}/logo-light.svg`} alt="" width="28" height="28" class="light-only" />
+    <div>
+      <strong>contentmap</strong>
+      <span>Your Markdown, as typed TypeScript modules.</span>
+    </div>
+  </div>
+  <nav aria-label="Footer">
+    <div>
+      <h2>Docs</h2>
+      <a href={`${base}/docs/start/quick-start/`}>Quick start</a>
+      <a href={`${base}/docs/guides/`}>Guides</a>
+      <a href={`${base}/docs/frameworks/`}>Frameworks</a>
+      <a href={`${base}/docs/packages/`}>Packages</a>
+    </div>
+    <div>
+      <h2>Compare</h2>
+      <a href={`${base}/docs/compare/alternatives/`}>Alternatives</a>
+      <a href={`${base}/docs/compare/benchmarks/`}>Benchmarks</a>
+      <a href={`${base}/docs/migrate/`}>Migrating</a>
+    </div>
+    <div>
+      <h2>Project</h2>
+      <a href={`${base}/releases/`}>Releases{latest ? ` · ${latest.version}` : ''}</a>
+      <a href={`${base}/roadmap/`}>Roadmap</a>
+      <a href="https://github.com/satvikmaker/contentmap">GitHub</a>
+      <a href="https://www.npmjs.com/package/contentmap">npm</a>
+    </div>
+  </nav>
+  <p class="legal">
+    MIT licensed · © {year} <a href="https://github.com/satvikmaker">Satvik Jagannath</a> and contentmap contributors ·
+    This site's releases, roadmap and benchmarks are built with contentmap.
+  </p>
+</div>
+
+<style>
+  .cm-footer {
+    max-width: 76rem;
+    margin-inline: auto;
+    margin-top: 4rem;
+    padding-top: 2rem;
+    border-top: 1px solid var(--cm-border-strong);
+    display: grid;
+    gap: 2rem;
+    grid-template-columns: 1fr;
+    font-size: var(--sl-text-sm);
+  }
+  @media (min-width: 50rem) {
+    .cm-footer {
+      grid-template-columns: 1.2fr 2fr;
+    }
+  }
+  .brand {
+    display: flex;
+    gap: 0.75rem;
+    align-items: flex-start;
+  }
+  .brand div {
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+  }
+  .brand strong {
+    color: var(--sl-color-white);
+    font-size: var(--sl-text-base);
+  }
+  .brand span {
+    color: var(--sl-color-gray-3);
+  }
+  nav {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 1.5rem;
+  }
+  nav div {
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+  }
+  nav h2 {
+    font-size: var(--sl-text-xs);
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--sl-color-gray-3);
+    margin: 0 0 0.25rem;
+  }
+  nav a {
+    color: var(--sl-color-gray-2);
+    text-decoration: none;
+  }
+  nav a:hover {
+    color: var(--sl-color-accent);
+  }
+  .legal {
+    grid-column: 1 / -1;
+    color: var(--sl-color-gray-3);
+    margin: 0;
+  }
+  :global([data-theme='light']) .dark-only,
+  :global(:root:not([data-theme='light'])) .light-only {
+    display: none;
+  }
+</style>

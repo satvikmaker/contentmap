@@ -1,0 +1,311 @@
+---
+title: Transform context
+description: Every member of the ctx a transform receives, from rendering and derived values to assets, relations, caching and logging, with the types they return.
+sidebar:
+  order: 3
+---
+
+```ts
+transform: async (doc, ctx) => ({
+  ...doc,
+  slug: ctx.meta.slug,
+  html: await ctx.markdown(),
+  toc: await ctx.toc(),
+  readingTime: await ctx.readingTime()
+})
+```
+
+A collection's `transform` runs once per document, after validation. `doc` is what the schema produced; `ctx` is a `TransformContext`. What the transform returns becomes the document, and its type becomes the generated type, so derived fields are typed without being declared anywhere else. It must return a plain object of serialisable values; anything else fails that document with `CM_TRANSFORM` or `CM_SERIALIZE`.
+
+A transform that throws fails its document with `CM_TRANSFORM`, naming the file and carrying the error's message and `hint`. Other documents still build.
+
+The [transforms guide](/contentmap/docs/guides/transforms/) walks through using these together.
+
+## Summary
+
+| Member | Type | |
+| --- | --- | --- |
+| [`meta`](#meta) | `DocumentMeta` | Identity and provenance |
+| [`sourcePath`](#sourcepath) | `string \| undefined` | Absolute path of the source file |
+| [`body`](#body) | `string` | The body, frontmatter stripped |
+| [`markdown(options?)`](#markdown) | `Promise<string>` | Rendered HTML |
+| [`mdx(options?)`](#mdx) | `Promise<string>` | Compiled MDX |
+| [`plain()`](#plain) | `Promise<string>` | The body as plain text |
+| [`excerpt(options?)`](#excerpt) | `Promise<string>` | A summary |
+| [`toc(options?)`](#toc) | `Promise<TocEntry[]>` | Table of contents |
+| [`readingTime(options?)`](#readingtime) | `Promise<ReadingTime>` | Words and minutes |
+| [`asset(path)`](#asset) | `Promise<string>` | Copy a file, get its URL |
+| [`image(path)`](#image) | `Promise<Image>` | Copy and measure an image |
+| [`documents(collection)`](#documents) | `Promise<Doc[]>` | Every document in another collection |
+| [`siblings()`](#siblings) | `Promise<Doc[]>` | The other documents in this one |
+| [`resolve(collection, id)`](#resolve) | `Promise<Doc>` | Embed one document |
+| [`resolveMany(collection, ids)`](#resolvemany) | `Promise<Doc[]>` | Embed several |
+| [`reference(collection, id)`](#reference) | `Promise<string>` | Check an id exists |
+| [`cache(input, fn, options?)`](#cache) | `Promise<T>` | Persist expensive work |
+| [`skip(reason?)`](#skip) | `never` | Drop this document |
+| [`emitFile(name, content)`](#emitfile) | `Promise<string>` | Write a file into the output |
+| [`addWatchFile(path)`](#addwatchfile) | `void` | Rebuild when a file changes |
+| [`logger`](#logger) | `Logger` | `info`, `warn`, `debug` |
+
+Rendering and the derived values are memoised per document: `excerpt()`, `toc()`, `readingTime()` and `plain()` share one render, however many of them a transform calls.
+
+## Source
+
+### meta
+
+```ts
+interface DocumentMeta {
+  id: string        // '2026/hello'
+  filePath: string  // '2026/hello.md', relative to the collection's directory
+  fileName: string  // 'hello.md'
+  directory: string // '2026', or '.' at the top
+  extension: string // '.md'
+  path: string      // '2026/hello': extension and trailing /index removed
+  slug: string      // 'hello': the last segment of path
+  digest: string    // content hash of the source
+}
+```
+
+For a document from a loader, `id`, `path` and `fileName` are the record's id, `slug` is its last segment, `filePath` is `<loader name>:<id>` (what diagnostics print), `directory` is the loader's name and `extension` is empty.
+
+The generated documents carry the same fields as `_meta`, except `digest`.
+
+### sourcePath
+
+The absolute path of the file the document came from, for a transform that needs to `stat` it, read a sibling file or ask git about it. `undefined` for documents from a loader. It is deliberately not on `meta`, which is written into the output: an absolute path there would put your machine's directory layout into generated files.
+
+### body
+
+The document's body with the frontmatter removed. Present whether or not the schema declares `content`, so a transform can render a body it does not keep. An empty string for parsers without a body.
+
+## Rendering
+
+### markdown
+
+```ts
+markdown(options?: { assets?: boolean; renderer?: unknown }): Promise<string>
+```
+
+Renders `body` to HTML with the config's `renderer`. Without one, it rejects and the document fails. Relative links and images in the output are rewritten to their copied, fingerprinted URLs, and the files copied to `output.assets`.
+
+- `assets: false` leaves the URLs as written and copies nothing.
+- `renderer` is passed to the renderer as its per-call options.
+
+A call with no options is memoised. A call with options renders again, so you can ask for different output in the same transform.
+
+### mdx
+
+```ts
+mdx(options?: unknown): Promise<string>
+```
+
+Compiles `body` with the config's `mdx` compiler and returns JavaScript: a function body, which `run()` from `@mdx-js/mdx` evaluates with your JSX runtime. A string, because that is what a data module can hold. Without a compiler, it rejects with `MissingMdxCompilerError`. Memoised without options. See [`@contentmap/mdx`](/contentmap/docs/packages/mdx/).
+
+## Derived values
+
+### plain
+
+```ts
+plain(): Promise<string>
+```
+
+The body as plain text, markup removed: rendered with the renderer and stripped of tags. Without a renderer, the raw body is used, so markdown syntax such as `**bold**` remains in the text. Memoised.
+
+### excerpt
+
+```ts
+excerpt(options?: ExcerptOptions): Promise<string>
+
+interface ExcerptOptions {
+  length?: number             // default 260
+  separator?: string | false  // default '<!--more-->'
+}
+```
+
+If the body contains `separator`, the excerpt is everything before it, rendered and converted to plain text; `length` does not apply. Otherwise the plain text is cut at the last space within `length` characters (when that space is past 60% of the length), trailing punctuation is trimmed and `…` appended. Text no longer than `length` is returned whole. `separator: false` ignores any marker.
+
+### toc
+
+```ts
+toc(options?: TocOptions): Promise<TocEntry[]>
+
+interface TocOptions {
+  minDepth?: number  // default 2
+  maxDepth?: number  // default 3
+}
+
+interface TocEntry {
+  depth: number
+  text: string
+  id: string
+  children: TocEntry[]
+}
+```
+
+Headings from the rendered body, nested: each heading becomes a child of the nearest shallower one before it. Headings outside `minDepth`–`maxDepth` are left out. Each id is the one the renderer gave the heading; a heading without one gets a GitHub-style slug of its text, with `-1`, `-2` appended to repeats. Needs a renderer, even in an MDX collection; without one, it rejects and the document fails.
+
+### readingTime
+
+```ts
+readingTime(options?: ReadingTimeOptions): Promise<ReadingTime>
+
+interface ReadingTimeOptions {
+  wpm?: number  // default 265
+}
+
+interface ReadingTime {
+  minutes: number     // at least 1, rounded up
+  words: number
+  characters: number  // of the plain text
+}
+```
+
+Counts words in the plain text. CJK characters are counted individually and weighted at 0.56 of a word, because those scripts do not separate words with spaces and splitting on whitespace undercounts them.
+
+## Assets
+
+Both methods take a URL relative to the document's own file, as an author writes it in markdown. The file must have one of the [`assetExtensions`](/contentmap/docs/reference/configuration/#defineconfig) and live inside the project `root`. It is copied once per build to `output.assets`, named by `output.assetsName`, however many documents reference it. A changed asset rebuilds the documents that use it.
+
+A path that does not resolve to such a file rejects with `Asset not found relative to this document: <path>`; one outside the root rejects with an error saying so.
+
+### asset
+
+```ts
+asset(path: string): Promise<string>
+```
+
+Copies the file and returns its public URL, such as `/_content/report-3f2a9c1b.pdf`.
+
+### image
+
+```ts
+image(path: string): Promise<Image>
+
+interface Asset {
+  src: string   // public URL
+  size: number  // bytes
+}
+
+interface Image extends Asset {
+  width: number
+  height: number
+  format: string        // 'png', 'jpeg', …
+  aspectRatio: number   // width / height
+  placeholder?: string  // a data URI
+  color?: string        // average colour, '#rrggbb'
+}
+```
+
+Copies the file and measures it with the config's `images` processor, from [`@contentmap/image`](/contentmap/docs/packages/image/). The placeholder and colour are present when the processor produces them. Without a processor the file is still copied, but `width`, `height` and `aspectRatio` are 0 and `format` is the file extension.
+
+## Relations
+
+Each takes a collection as its definition (`authors`) or its name (`'authors'`). Pass the definition: it carries the type, so the result is typed with everything that collection's transform added. A name is typed loosely.
+
+The other collection is built on demand, so the order collections are declared in makes no difference. A document that reads another collection depends on it: editing what it read rebuilds it. Two collections that read each other, directly or through a chain, are a reference cycle, which stops the build with the chain named.
+
+### documents
+
+```ts
+documents<C>(collection: C): Promise<DocumentOf<C>[]>
+```
+
+Every document in another collection, validated, transformed and sorted. Asking for the transform's own collection fails the document, with a hint to use `siblings()`. The document depends on the whole collection, so adding or removing any document there rebuilds it.
+
+### siblings
+
+```ts
+siblings<T = AnyDocument>(): Promise<T[]>
+```
+
+Every other document in this collection, as the schema produced them, before any transform. A transform cannot see its own collection's transformed output without the collection depending on itself. For related posts and previous/next links.
+
+### resolve
+
+```ts
+resolve<C>(collection: C, id: string): Promise<DocumentOf<C>>
+```
+
+One document by id, to embed. A missing id fails this document with `"<id>" not found in collection "<name>"` and a did-you-mean hint. The document depends on the one it embedded.
+
+### resolveMany
+
+```ts
+resolveMany<C>(collection: C, ids: readonly string[]): Promise<DocumentOf<C>[]>
+```
+
+Several, in the order given. Every missing id is reported in one error, not just the first.
+
+### reference
+
+```ts
+reference(collection: CollectionRef, id: string): Promise<string>
+```
+
+Checks the id exists and returns it, without embedding anything. The document depends only on that id existing, so editing the target does not rebuild it. Store the id, and `load()` the target at runtime.
+
+See [references](/contentmap/docs/guides/references/) for when to embed and when to reference.
+
+## Caching
+
+### cache
+
+```ts
+cache<T>(input: unknown, fn: () => T | Promise<T>, options?: { key?: string }): Promise<T>
+```
+
+Runs `fn` once and stores the result under `<cacheDir>/transforms`, one file per collection. The next build with the same `input`, the same `key` and the same config returns the stored value without calling `fn`. Changing the config file, or any local file it imports, invalidates every entry. Entries a build does not use are dropped.
+
+```ts
+transform: async (doc, ctx) => ({
+  ...doc,
+  highlighted: await ctx.cache(doc.content, () => highlight(doc.content), { key: 'highlight' })
+})
+```
+
+`fn` receives nothing; close over what it needs. `input` is compared by value, so pass everything the result depends on. Use `key` to tell apart two calls with the same input in one document. Values round-trip through a codec, so a cached `Date` comes back as a `Date`.
+
+## Control
+
+### skip
+
+```ts
+skip(reason?: string): never
+```
+
+Drops the document. It is reported as `CM_SKIPPED`, an informational diagnostic carrying `reason`, and does not fail the build. It throws, so nothing after it runs.
+
+```ts
+transform: (doc, ctx) => {
+  if (doc.draft) ctx.skip('draft')
+  return doc
+}
+```
+
+### emitFile
+
+```ts
+emitFile(name: string, content: string | Uint8Array): Promise<string>
+```
+
+Writes a file to `<output.dir>/files/<name>` and returns its absolute path. For build artefacts that belong beside the generated modules. The returned path is machine-specific; do not store it in the document. Use [`afterBuild`](/contentmap/docs/guides/after-build/) for files that need every document, and `asset()` for files that need a public URL.
+
+### addWatchFile
+
+```ts
+addWatchFile(path: string): void
+```
+
+Marks a file as an input to this document. In `dev` and every integration's dev server, a change to it rebuilds the document. Its content is also hashed into the document's output, so a change is written even though the source did not change. Relative paths resolve against the document's own directory, or the project root for loader documents.
+
+### logger
+
+```ts
+interface Logger {
+  info(message: string): void
+  warn(message: string): void
+  debug(message: string): void
+}
+```
+
+Messages go to the builder's event stream as `log` events. `contentmap dev` prints `info` and `warn` (and `debug` with `-v`); `contentmap build` and `check` do not print them. To report a problem with content that must be seen, throw, or call `skip()`.

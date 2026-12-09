@@ -1,0 +1,191 @@
+---
+title: '@contentmap/mdx'
+description: MDX compiled at build time with @mdx-js/mdx. What ctx.mdx() returns, rendering it with run(), mdx-bundler compatibility, minifying, and the CSP caveat.
+sidebar:
+  order: 4
+---
+import { Aside, Tabs, TabItem } from '@astrojs/starlight/components'
+import Install from '~/components/Install.astro'
+
+MDX for contentmap, built on [@mdx-js/mdx](https://mdxjs.com). Write JSX in your content, import components into it, export values from it, and keep the typed schema, per-document output and incremental cache of everything else.
+
+<Install pkg="@contentmap/mdx" />
+
+## Use
+
+```ts title="contentmap.config.ts"
+import { defineCollection, defineConfig } from 'contentmap'
+import { mdx } from '@contentmap/mdx'
+import remarkGfm from 'remark-gfm'
+import rehypeSlug from 'rehype-slug'
+import { z } from 'zod'
+
+const posts = defineCollection({
+  directory: 'content/posts',
+  include: '**/*.mdx',
+  schema: z.object({ title: z.string(), date: z.coerce.date(), content: z.string() }),
+  transform: async (doc, ctx) => ({ ...doc, mdx: await ctx.mdx() })
+})
+
+export default defineConfig({
+  mdx: mdx({ remarkPlugins: [remarkGfm], rehypePlugins: [rehypeSlug] }),
+  collections: { posts }
+})
+```
+
+The compiler goes on the config's `mdx` key, not `renderer`: MDX does not produce HTML, so it is a separate extension point. A project can set both, an MDX compiler for `.mdx` collections and a renderer for `.md` ones.
+
+Two details in that config are deliberate:
+
+- **The field is named `mdx`.** `mdx`, like `content` and `html`, is a default heavy field, so the compiled code stays out of the collection's index and loads only with `posts.load(id)`. Name it `code` and every document's compiled MDX ships with every list query. If you want another name, list it in `heavy`, and keep the defaults you still need: `heavy: ['content', 'code']`.
+- **`remark-gfm` and `rehype-slug` are added explicitly.** @mdx-js/mdx compiles CommonMark. Tables, strikethrough and task lists need `remark-gfm`; heading ids need `rehype-slug`. Neither is on by default here, unlike `@contentmap/unified`.
+
+## What `ctx.mdx()` returns
+
+A **JavaScript function body**, as a string. Not a component, because a build can only write data, and a component does not exist until a JSX runtime has evaluated it. The string goes into your document like any other field, and `run()` from `@mdx-js/mdx` turns it into a module whose `default` export is the component.
+
+This is the same thing every tool in this space emits. Contentlayer's `body.code`, Velite's `s.mdx()` and `@content-collections/mdx` all produce a function-body string; that is why a migrated page needs little or no change.
+
+The result is memoised per document. JSX, `import` statements and `export`ed values all survive compilation, with one thing to know about imports:
+
+<Aside type="caution" title="Imports inside MDX run when run() does">
+An `import` in an MDX file becomes a dynamic `import()` that executes at render time, not at build time. A relative path is resolved during the build against the document's location, to an absolute `file://` URL on the machine that built it, and that URL is written into the output. It works only where that path exists and the runtime can import the file: on the server, from the same checkout, for plain JavaScript. For components, pass them through the `components` prop instead; it works everywhere.
+</Aside>
+
+## Rendering it
+
+`run()` takes the JSX runtime as an argument, so the same string renders under any framework with an automatic JSX runtime.
+
+<Tabs syncKey="jsx-runtime">
+  <TabItem label="React">
+
+```tsx title="app/posts/[slug]/page.tsx"
+import { run } from '@mdx-js/mdx'
+import * as runtime from 'react/jsx-runtime'
+import { posts } from 'contentmap/generated'
+import { Callout } from '@/components/callout'
+
+export default async function Page({ params }: { params: Promise<{ slug: string }> }) {
+  const post = await posts.load((await params).slug) // the document id, e.g. 'hello-world'
+  const { default: Content } = await run(post.mdx, { ...runtime, baseUrl: import.meta.url })
+  return <Content components={{ Callout }} />
+}
+```
+
+  </TabItem>
+  <TabItem label="Vue">
+
+```ts
+import { run } from '@mdx-js/mdx'
+import * as runtime from 'vue/jsx-runtime'
+import { h } from 'vue'
+import { posts } from 'contentmap/generated'
+import Callout from './Callout.vue'
+
+const post = await posts.load('hello-world')
+const { default: Content } = await run(post.mdx, { ...runtime, baseUrl: import.meta.url })
+
+// in a render function or setup():
+const vnode = h(Content, { components: { Callout } })
+```
+
+Vue may warn in development that a component received a non-function default slot; MDX passes children as values, not slot functions. The output is the same.
+
+  </TabItem>
+</Tabs>
+
+- **Components** are mapped with the `components` prop: `<Content components={{ Callout, h2: MyHeading }} />`. A component the document uses but you do not pass fails at render time, naming it.
+- **Exports** are on the same object: `const { default: Content, year } = await run(...)` for a document that says `export const year = 2026`.
+
+<Aside type="caution" title="Content Security Policy">
+`run()` evaluates JavaScript with `AsyncFunction`, so in a browser it needs a CSP that allows `'unsafe-eval'`. Rendering on the server, in a React Server Component, during SSR or at static generation, keeps evaluation off the client entirely. contentmap's own runtime is unaffected either way: it still contains no `eval`, no `Function` and no `Proxy`.
+</Aside>
+
+`run` itself is a few lines around `AsyncFunction`; importing it into a client bundle pulls in none of the compiler.
+
+## Options
+
+```ts
+mdx({
+  remarkPlugins: [remarkGfm],
+  rehypePlugins: [rehypeSlug, [rehypeAutolinkHeadings, { behavior: 'wrap' }]],
+  recmaPlugins: [],
+  development: false,
+  compat: 'mdx-bundler',
+  minify: true
+})
+```
+
+| Option | Default | What it does |
+| --- | --- | --- |
+| `remarkPlugins` | none | remark plugins, run before the Markdown tree becomes JSX. `[plugin, options]` entries are accepted. |
+| `rehypePlugins` | none | rehype plugins, run on the HTML tree. |
+| `recmaPlugins` | none | recma plugins, run on the generated JavaScript tree. |
+| `development` | `false` | Adds source positions, so a runtime error points at the `.mdx` file rather than at generated code. |
+| `compat` | none | `'mdx-bundler'` makes the output also run under mdx-bundler's `getMDXComponent`. |
+| `minify` | `false` | Minifies the compiled output with esbuild, which must be installed. |
+
+### `development`
+
+A development build calls `jsxDEV`, not `jsx`, so it must be run with the development runtime:
+
+```ts
+import * as runtime from 'react/jsx-dev-runtime'
+
+const { default: Content } = await run(post.mdx, { ...runtime, baseUrl: import.meta.url })
+```
+
+Run it with `react/jsx-runtime` and it throws `_jsxDEV is not a function`. If you switch `development` on by environment, switch the runtime import with it.
+
+### `compat: 'mdx-bundler'`
+
+Contentlayer and Content Collections compiled with mdx-bundler, and pages built on them render with `getMDXComponent(code)` or a hook wrapping it: `useMDXComponent` from next-contentlayer, pliny's `MDXLayoutRenderer`. Those call the code with React, ReactDOM and the JSX runtime as named parameters, where `run()` passes the runtime as its first argument.
+
+With `compat: 'mdx-bundler'` the output accepts either convention, so a migrated site keeps rendering without touching a page, and `run()` still works. [`@contentmap/migrate`](/contentmap/docs/migrate/) sets it when it converts a Contentlayer MDX collection.
+
+### `minify`
+
+Nothing reads the compiled JavaScript; it is written to disk and handed to a bundler, and unminified it is large. Migrating [neobrutalism-components](https://github.com/ekmas/neobrutalism-components) (54 MDX documents, at commit `532ebeb`) off Velite, one page came out at 52,316 characters against Velite's 20,693, and the whole generated corpus at 7.69 MB against 3.04 MB, because Velite has always minified. With `minify: true` the corpus came to 3.30 MB, with all 53 prerendered pages identical ([conditions](/contentmap/docs/migrate/from-velite/#a-real-migration-neobrutalism-components)).
+
+esbuild is an optional peer (`^0.25` to `^0.28`), so only projects that turn this on install it:
+
+<Install pkg="esbuild" dev />
+
+Without it, compiling fails with ``minify requires the `esbuild` package. Install it, or leave the option off.``
+
+## Per-call options
+
+```ts
+transform: async (doc, ctx) => ({
+  ...doc,
+  mdx: await ctx.mdx({ rehypePlugins: [rehypeSlug, rehypeKatex] })
+})
+```
+
+Options passed to `ctx.mdx()` are merged over the configured ones for that document. The merge is shallow: a per-call `rehypePlugins` replaces the configured list rather than adding to it, so repeat any plugin you still want. A call with options skips the memo and compiles again.
+
+## Errors
+
+A document that does not parse fails the build and names the file and position:
+
+```txt
+✖ contentmap — 1 error, 0 warnings in 2 documents (1 ok)
+
+  Transform (1)
+  └─ broken.mdx
+                  Expected a closing tag for `<Unclosed>` (1:1-1:11)
+```
+
+Calling `ctx.mdx()` with no `mdx` compiler configured fails the document with `No MDX compiler configured, but ctx.mdx() was called`, and a hint naming this package.
+
+## Limits worth knowing
+
+- **Relative images in an MDX body are not copied.** `ctx.markdown()` rewrites asset URLs in its HTML; `ctx.mdx()` produces JavaScript, and nothing rewrites it. `![](./cover.png)` stays `./cover.png`. Use [`ctx.image()`](/contentmap/docs/guides/images-and-assets/) for images named in frontmatter, put body images under `public/` and reference them with a rooted path, or import them in the MDX and let your bundler handle them.
+- **The other context helpers go through the renderer, not the compiler.** `ctx.toc()` needs a `renderer`. With `@contentmap/markdown` it reads headings from the source, so a heading with an expression (`# Hi {year}`) appears with its braces, and its id may differ from what `rehype-slug` produces from the rendered text. `ctx.plain()`, `ctx.excerpt()` and `ctx.readingTime()` include `import` and `export` lines. For a table of contents that matches the page exactly, derive it in a rehype plugin.
+- **Highlighting** comes from a rehype plugin in `rehypePlugins`, such as `@shikijs/rehype` or `rehype-pretty-code`. [`@contentmap/shiki`](/contentmap/docs/packages/shiki/) is for `@contentmap/markdown` only.
+
+## What it costs
+
+The MDX toolchain is most of a unified pipeline, and there is no small version of it. The package README measures `@contentmap/mdx` at 114 packages and 12 MB installed, from a packed tarball. In the two real-world migrations that used it on Next.js, tailwind-nextjs-starter-blog off Contentlayer2 and neobrutalism-components off Velite, the whole contentmap side added 148 packages and 13.7 MB to a Next and React baseline each time, against 394 packages and 119.4 MB for Contentlayer2 and 150 packages and 40.3 MB for Velite ([conditions](/contentmap/docs/migrate/from-contentlayer/#a-real-migration-tailwind-nextjs-starter-blog)).
+
+None of it reaches your users: the compiler runs at build time, and a project rendering only `.md` never installs it. For plain Markdown, use [`@contentmap/markdown`](/contentmap/docs/packages/markdown/).

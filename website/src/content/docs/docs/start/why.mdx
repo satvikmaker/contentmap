@@ -1,0 +1,89 @@
+---
+title: Why contentmap
+description: The four problems contentmap exists to solve, each with the measurement or the test that backs it, and where it still has limits.
+sidebar:
+  order: 3
+---
+import { LinkCard, CardGrid } from '@astrojs/starlight/components'
+import BenchmarkTable from '~/components/BenchmarkTable.astro'
+
+Every content layer reads files and hands you data. The differences show up later: in what your users download, in whether a broken build says so, in what `npm install` costs, and in what happens when your framework changes bundler. These are the four problems contentmap was built around. Each comes with the number or the CI gate behind it, and the conditions it was measured under.
+
+The full feature-by-feature comparison lives in [contentmap vs the alternatives](/contentmap/docs/compare/alternatives/), and the raw measurements in [Benchmarks](/contentmap/docs/compare/benchmarks/).
+
+## The bundle stays small
+
+A page that renders 10 cards from a 5,000-document collection, measured for every tool in the same run, in the [pinned benchmark container](/contentmap/docs/compare/benchmarks/#how-we-test) on a dedicated server:
+
+<BenchmarkTable metric="bundle" />
+
+A tool that emits each collection as one array cannot do better than the whole collection: importing a single field imports every body with it. contentmap writes [a module per document plus an index](/contentmap/docs/start/how-it-works/#7-emit), and the index leaves out heavy fields such as `content` and `html`. The page above imports the index; the bodies sit in 5,000 lazy chunks it never requests.
+
+contentmap's figure is what is left, and it is worth knowing what it is: one row per document, holding the light fields (here `title`, `date` and `tags`) and `_meta` for all 5,000, plus a loader entry for each. The index grows with the number of documents and the fields you keep in it, not with the size of their bodies. A collection with thousands of entries still ships thousands of rows to any client module that imports it, so query it on the server where you can, and keep the index to the fields a list needs.
+
+The runtime that queries the index is 684 bytes minified and gzipped (2026-12-09), against a 1,024-byte budget that fails CI if exceeded. It has no dependencies and no `eval`, `Function` or `Proxy`.
+
+## The build fails when it should
+
+A content build that loses documents and exits 0 is the worst outcome a content layer can produce, because nothing tells you. You find out when a reader cannot find a page.
+
+**Reads cannot fail silently.** Reading a large corpus with unbounded concurrency can exhaust the process's file descriptors, and a tool that also drops the resulting read errors builds a truncated site and reports success. contentmap reads at most 64 files at a time, retries descriptor exhaustion, and turns any read that still fails into an error naming the file. A CI gate, [`fd-limit-gate.sh`](https://github.com/satvikmaker/contentmap/blob/main/scripts/fd-limit-gate.sh), runs on every pull request and every push to `main`: it builds 3,000 documents under `ulimit -n 64` and passes only if all 3,000 come out or the build exits non-zero.
+
+**A document that violates its schema fails the build by default.** When a real 54-document Velite site, [neobrutalism-components](https://github.com/ekmas/neobrutalism-components), was migrated to contentmap (published 2026-09-12), Velite had been reporting a schema violation as `info`, keeping the document and exiting 0. contentmap stopped on it: one description three characters past the `.max(100)` the project's own schema asks for. 53 of 54 documents built, and the build said exactly which one did not, and why.
+
+That strictness is a default, not a trap. `--on-validation-error=warn` builds anyway and reports, and a config that `@contentmap/migrate` converts from Velite starts on `onValidationError: 'warn'`, so the first build after the migration behaves like the last build before it. [Schemas](/contentmap/docs/guides/schemas/#when-validation-fails) covers every policy.
+
+The same goes for problems that are not schema violations: two files that resolve to the same id, a reference to a document that does not exist, a transform that throws, a value that cannot be written to disk. Each is an error naming the file. A frontmatter key your schema threw away is a warning with a did-you-mean hint, because `catgeory: news` doing nothing forever is its own kind of silent loss.
+
+**It holds through every integration.** `next build`, `vite build`, `nuxt build`, `astro build` and webpack fail on the same report `contentmap build` prints, because each integration runs the same builder and throws when it reports errors. The test suite asserts that every integration fails where the CLI fails.
+
+## The install does not balloon
+
+1,000 Markdown documents, every tool configured for the same job (frontmatter, schema validation, typed output). Install sizes and package counts are exact. Reproduce them with `pnpm bench:docker`.
+
+<BenchmarkTable metric="install" />
+
+Most of contentmap's 8.6 MB is the validator: contentmap on its own installs 9 packages and 2.7 MB (`pnpm verify:footprint`, 2026-12-09), and zod is the tenth package. Its direct dependencies are a glob library (tinyglobby), a file watcher (chokidar), a YAML, TOML and JSON5 parser (confbox), `jiti` (loaded only when Node cannot import your config itself) and the Standard Schema types. Renderers, MDX, highlighting and image measurement are separate packages, so you install the ones you use.
+
+That holds in real applications too. Measured on three projects nobody here wrote, migrated and built for real (published 2026-09-12, and written up in the migration guides: [tailwind-nextjs-starter-blog](/contentmap/docs/migrate/from-contentlayer/#a-real-migration-tailwind-nextjs-starter-blog), [neobrutalism-components](/contentmap/docs/migrate/from-velite/#a-real-migration-neobrutalism-components) and [svgl](/contentmap/docs/migrate/from-content-collections/#a-real-migration-svgl)), counting what each content layer adds on top of the same framework baseline:
+
+| Project | Before | After |
+| --- | --- | --- |
+| tailwind-nextjs-starter-blog (Next) | Contentlayer2: +394 packages, +119.4 MB | +148 packages, +13.7 MB |
+| neobrutalism-components (Next) | Velite: +150 packages, +40.3 MB | +148 packages, +13.7 MB |
+| svgl (SvelteKit) | Content Collections: +122 packages, +56.4 MB | +116 packages, +11.9 MB |
+
+The svgl row is the honest one about package counts. It needs remark and rehype plugins, so it uses [`@contentmap/unified`](/contentmap/docs/packages/unified/), which brings the whole unified tree with it, and the count barely moves. The size still drops, from 56.4 MB to 11.9 MB. A project without rehype plugins can use [`@contentmap/markdown`](/contentmap/docs/packages/markdown/) instead, whose one dependency is `marked`.
+
+Build times come from the same run. It is the first to execute on a dedicated server with the hypervisor's interference measured, so its timings are published as a ranking; earlier runs on a busy laptop were orientation only.
+
+<BenchmarkTable metric="build" />
+
+Maintenance matters as much as megabytes. As of 2026-12-09: Content Collections is actively maintained, with its latest release on 2026-12-02. Velite's latest release is v0.4.0 from 2026-06-17, with its last commit in August 2026. Contentlayer2's last commit was in May 2025, and the original Contentlayer's last release was in June 2023.
+
+## It keeps working when your bundler changes
+
+`contentmap build` is the product. The framework integrations are conveniences over the same builder, and CI keeps them honest: the test suite checks that the Vite plugin's output is exactly the CLI's, and `pnpm verify:examples` builds Next, Nuxt, Astro and webpack applications with their real toolchains on every pull request and every push to `main`.
+
+The reason is history. A content layer that only runs inside a bundler plugin works for exactly as long as that bundler is the one your framework uses. Turbopack has no plugin API, so `@contentmap/next` builds content before Next starts instead, and the output lands on disk the same way. If your stack moves again, the worst case is one line in a build script:
+
+```json title="package.json"
+{
+  "scripts": {
+    "build": "contentmap build && your-framework build"
+  }
+}
+```
+
+[How it works](/contentmap/docs/start/how-it-works/#the-cli-is-the-product) explains what the integrations do and do not do.
+
+## Where it is not the answer
+
+- **Content edited by people who do not use Git.** contentmap reads content; it is not a CMS. Pair it with one through [`http()`](/contentmap/docs/guides/remote-content/) or a loader of your own.
+- **Content that must be fresh on every request.** Everything is built ahead of time. Request-time collections are an idea on the [roadmap](/contentmap/roadmap/), not a commitment.
+- **A build-speed ranking.** The published timings were taken under load and are not one. If build speed is your deciding factor, measure on your own content.
+
+<CardGrid>
+  <LinkCard title="contentmap vs the alternatives" href="/contentmap/docs/compare/alternatives/" description="Feature by feature, against Contentlayer, Velite and Content Collections." />
+  <LinkCard title="Benchmarks" href="/contentmap/docs/compare/benchmarks/" description="Every measurement, its conditions, and how to reproduce it." />
+</CardGrid>

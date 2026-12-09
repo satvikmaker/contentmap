@@ -1,0 +1,268 @@
+---
+title: Remote content
+description: Load collections from HTTP APIs with http(), revalidate them by digest, build offline with --frozen, keep credentials out of the cache, and write your own loaders.
+sidebar:
+  order: 6
+---
+
+import { Aside } from '@astrojs/starlight/components'
+
+A collection does not have to be files. Give it a `loader` instead of `directory` and `include`, and its documents come from wherever the loader gets them. Records from a loader are validated, transformed, cached and emitted exactly like files, so the rest of your config does not care where they came from.
+
+`http()` is the built-in loader for JSON over HTTP:
+
+```ts title="contentmap.config.ts"
+import { defineCollection, defineConfig, http } from 'contentmap'
+import { markdown } from '@contentmap/markdown'
+import { z } from 'zod'
+
+interface GitHubRelease {
+  tag_name: string
+  name: string | null
+  body: string | null
+  html_url: string
+  created_at: string
+}
+
+const releases = defineCollection({
+  loader: http<GitHubRelease>({
+    url: 'https://api.github.com/repos/satvikmaker/contentmap/releases?per_page=100',
+    id: release => release.tag_name,
+    body: release => release.body ?? '',
+    data: release => ({
+      tag: release.tag_name,
+      title: release.name ?? release.tag_name,
+      url: release.html_url,
+      date: release.created_at
+    })
+  }),
+  schema: z.object({
+    tag: z.string(),
+    title: z.string(),
+    url: z.url(),
+    date: z.coerce.date()
+  }),
+  transform: async (release, ctx) => ({ ...release, html: await ctx.markdown() })
+})
+
+export default defineConfig({ renderer: markdown(), collections: { releases } })
+```
+
+This is a trimmed version of how this website loads its own [release feed](/contentmap/releases/); the full config is [`website/contentmap.config.ts`](https://github.com/satvikmaker/contentmap/blob/main/website/contentmap.config.ts).
+
+A collection has one source: setting `loader` together with `directory` or `include` is a config error.
+
+## `http()` options
+
+### `url`
+
+`string`, or a function returning one (sync or async), evaluated on each build that makes a request. Use the function form to build the URL from something computed at build time.
+
+### `headers`
+
+`() => Record<string, string>`, sync or async. A function, deliberately: it runs per request and is never serialised, which is what keeps an `Authorization` value out of the cache file that sits in your project.
+
+```ts
+headers: () => ({
+  accept: 'application/vnd.github+json',
+  ...(process.env.GITHUB_TOKEN ? { authorization: `Bearer ${process.env.GITHUB_TOKEN}` } : {})
+}),
+```
+
+### `select`
+
+`(payload) => records[]`. Points at the array inside the response. It defaults to the payload itself, so an API that answers with a bare array needs no `select`; one that wraps it needs `select: payload => payload.items`. If the result is not an array, the fetch counts as failed with ``expected an array of records; use `select` to point at one``.
+
+### `id`
+
+`(record, index) => string`. **Required**, because a remote record has no file path to derive an identity from. The id keys the output, the cache and [references](/contentmap/docs/guides/references/), so it must be stable across fetches and unique within the collection; two records with the same id fail the build with `CM_DUPLICATE_ID`.
+
+### `body`
+
+`(record) => string | undefined`. Text the record carries as prose, such as Markdown release notes. It becomes `ctx.body`, so `ctx.markdown()`, `ctx.excerpt()` and the rest work on it, and it is also passed to the schema as `content` when the record has no `content` key of its own.
+
+### `data`
+
+`(record) => Record<string, unknown>`. Shapes the record before validation. It defaults to the record as received. Keep it to what the schema needs: everything `data` returns is stored in the cache, and fields the schema does not declare are reported as unknown.
+
+### `revalidate`
+
+How a build decides whether to ask the server again. The default is `'etag'`.
+
+| Value                 | What a build with a cached snapshot does                                                              |
+| --------------------- | ----------------------------------------------------------------------------------------------------- |
+| `'etag'`              | Sends `If-None-Match` and `If-Modified-Since` from the last response. A `304` reuses the snapshot without parsing anything. |
+| `'always'`            | Requests every time, with no conditional headers.                                                    |
+| `{ seconds: 3600 }`   | Makes no request at all if the last successful one was less than `seconds` ago; after that, requests without conditional headers. |
+
+Whatever the mode, the **response digest** decides whether anything changed, not the etag. A `200` whose body hashes the same as last time reuses the snapshot, so a server that rotates etags without changing content does not invalidate every downstream document. Each record also gets its own digest (of its id, data and body), so in watch mode only the records that changed are transformed again.
+
+### `onError`
+
+What happens when a request fails: a network error, a non-2xx status, a body that is not JSON, or a `select` that does not return an array. The default is `'cache'`.
+
+| Value       | Behaviour                                                                                              |
+| ----------- | ------------------------------------------------------------------------------------------------------ |
+| `'cache'`   | Uses the last successful snapshot and logs a warning. With no snapshot yet, the build fails.           |
+| `'fail'`    | Fails the build with a `CM_LOADER` error.                                                               |
+| `'empty'`   | Continues with no records and logs a warning.                                                          |
+
+<Aside type="caution">
+The warning that a build fell back to the cache is printed by `contentmap dev`. `contentmap build` and the framework integrations do not print loader warnings, so in CI a stale fallback can pass unnoticed. If shipping yesterday's content is worse than failing, use `onError: 'fail'`.
+</Aside>
+
+### `fetch`
+
+A replacement for `globalThis.fetch`, called as `fetch(url, { headers, signal })`. Use it for a custom transport, or to script responses in tests.
+
+## Offline and reproducible builds: `--frozen`
+
+```sh
+npx contentmap build --frozen
+```
+
+`--frozen` is a lockfile for content. `http()` never touches the network and serves each remote collection from its last snapshot. A collection with no snapshot fails, rather than quietly producing a different build:
+
+```
+Collection "releases" has no cached data and --frozen forbids fetching
+```
+
+Snapshots live in the cache directory, at `.contentmap/.cache/remote/<collection>.json` by default. `contentmap clean` and `--clean` keep the cache, so `build --clean --frozen` works. To get the same snapshot into CI, either:
+
+- **commit it**: point the cache somewhere tracked (`--cache-dir content-cache`, or `output.cacheDir` in the config), build once with the network, and commit `content-cache/remote/`; or
+- **restore it**: persist the cache directory between CI runs, refresh it in a scheduled job that builds without `--frozen`, and build pull requests with `--frozen`.
+
+`--frozen` applies to `check` as well as `build`. Without it, `contentmap check` fetches remote collections like a build does; it just writes nothing. [Diagnostics and CI](/contentmap/docs/guides/diagnostics-and-ci/) has a complete workflow.
+
+## Credentials
+
+Remote loaders are where secrets enter a content build, and there are two obvious places for one to leak: the cache file, which lives in the project and may be committed, and a diagnostic printed into a CI log. contentmap guards both.
+
+**The cache is screened before it is written.** Every key and string value in the snapshot is checked against two signals:
+
+- well-known credential shapes: bearer tokens, `sk-` secret keys, GitHub tokens (`ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_`, `github_pat_`), Slack tokens, AWS access key ids, PEM private keys and JWTs;
+- the exact value of any environment variable, at least 8 characters long, whose **name** contains `TOKEN`, `SECRET`, `PASSWORD`, `PASSWD`, `CREDENTIAL`, `PRIVATE_KEY`, `ACCESS_KEY`, `API_KEY`, `APIKEY` or `AUTH`. This is the strong one: it catches a bespoke token no pattern would recognise.
+
+A match throws `SecretLeakError` and the build stops with exit code 1. The message names the collection, the path inside the snapshot and the reason, and the hint says what to do:
+
+```
+Refusing to write a credential into remote cache for collection "items" (at $.records[0].data.note: matches an environment variable that looks like a credential)
+  Move the value into a header function, which is evaluated per request and never persisted. Values read from the environment must not end up in loader output.
+```
+
+It is an error rather than a silent redaction, because dropping a value you believe was stored produces a build that works once and fails mysteriously later. The screen is deliberately precise rather than an entropy heuristic: this codebase writes SHA digests everywhere, and a heuristic would flag them.
+
+<Aside type="danger">
+The screen runs when the cache is written, which is after that build's documents were emitted. The build fails, but its generated modules may already contain the value. Treat anything that trips it as exposed: remove it from the loader's `data` or `body`, and rotate it.
+</Aside>
+
+**Loader errors are redacted.** The message and hint of a `CM_LOADER` diagnostic pass through `redactSecrets()`, which replaces the same patterns and environment values with `[redacted]`:
+
+```
+Collection "items" could not be fetched and has no cached data: getaddrinfo ENOTFOUND example.invalid with Bearer [redacted]
+```
+
+Only loader failures are redacted. An error your own transform throws is printed as it is. `findSecret`, `screenForSecrets` and `redactSecrets` are exported from `contentmap` for custom loaders that want the same checks.
+
+## Refreshing on demand
+
+A long-lived process, such as a server that a CMS webhook calls, can refetch without waiting for a revalidate window:
+
+```ts
+import { createBuilder } from 'contentmap'
+
+const builder = createBuilder()
+await builder.build()
+
+// in the webhook handler
+await builder.refreshContent({ loaders: ['releases'], context: { id: 'contentmap@1.2.1' } })
+```
+
+`refreshContent()` runs a build in which the collections named in `loaders` are loaded with `forced: true`, which tells `http()` to ignore a `{ seconds }` window. Without `loaders`, no collection is forced, and the build revalidates the way any other would. `context` reaches every loader as `refreshContext`, so a custom loader can refetch one entry instead of the whole collection; `http()` itself ignores it.
+
+## Writing a loader: `defineLoader`
+
+For a source `http()` does not fit, such as a paginated API, a database or a CMS SDK, write a `Loader`: a `name` and a `load(context)` function returning records.
+
+```ts title="loaders/podcast.ts"
+import { defineLoader, type LoadedRecord } from 'contentmap'
+
+interface Episode {
+  id: number
+  title: string
+  notes: string
+  publishedAt: string
+}
+
+export const podcast = defineLoader({
+  name: 'podcast',
+  async load(ctx) {
+    const previous = ctx.snapshot()
+    if (ctx.frozen) {
+      if (previous) return { records: previous, fromCache: true }
+      throw new Error(`Collection "${ctx.collection}" has no cached data and --frozen forbids fetching`)
+    }
+
+    const records: LoadedRecord[] = []
+    let url: string | null = 'https://podcast.example.com/api/episodes'
+    while (url) {
+      const response = await fetch(url, { signal: ctx.signal })
+      if (!response.ok) throw new Error(`${url}: ${response.status} ${response.statusText}`)
+      const page = (await response.json()) as { episodes: Episode[]; next: string | null }
+      for (const episode of page.episodes) {
+        const data = { title: episode.title, publishedAt: episode.publishedAt }
+        records.push({
+          id: String(episode.id),
+          data,
+          body: episode.notes,
+          digest: ctx.digest(JSON.stringify([data, episode.notes]))
+        })
+      }
+      url = page.next
+    }
+
+    ctx.save(records)
+    return { records, fromCache: false }
+  }
+})
+```
+
+```ts
+const episodes = defineCollection({
+  loader: podcast,
+  schema: z.object({ title: z.string(), publishedAt: z.coerce.date(), content: z.string() })
+})
+```
+
+### What `load()` returns
+
+`load()` returns (or resolves to) `{ records, fromCache }`. Each `LoadedRecord` has:
+
+- **`id`**: stable and unique within the collection.
+- **`data`**: the fields to validate.
+- **`body`** (optional): prose for `ctx.body` and `content`, as with `http()`.
+- **`digest`**: a digest of the record's payload. A later build in the same process reuses a record whose digest is unchanged instead of transforming it again, so derive it from everything that affects the output, and nothing that changes on every fetch.
+
+`fromCache` is informational; the build decides what changed from the digests.
+
+### What `load()` receives
+
+| Member           | What it is                                                                                               |
+| ---------------- | -------------------------------------------------------------------------------------------------------- |
+| `collection`     | The collection's name.                                                                                   |
+| `frozen`         | `true` under `--frozen`. Your loader must honour it: serve the snapshot or throw, and never fetch.       |
+| `forced`         | `true` when `refreshContent()` named this collection. Ignore any freshness window.                      |
+| `refreshContext` | The `context` passed to `refreshContent()`, if any.                                                      |
+| `snapshot()`     | The records from the last `save()`, or `undefined` if there are none.                                    |
+| `save(records)`  | Records a successful load. Written to the cache at the end of the build (not under `check`), and screened for credentials. |
+| `meta`           | A persisted string store (`get`, `set`, `delete`) for etags, cursors and sync tokens, saved with the snapshot. |
+| `digest(input)`  | The digest function contentmap uses, for a string or bytes.                                              |
+| `signal`         | An `AbortSignal` that fires when the builder is closed. Pass it to `fetch`.                              |
+| `logger`         | `info`, `warn` and `debug`, printed by `contentmap dev`.                                                 |
+| `config`         | The resolved config.                                                                                     |
+
+A loader that throws fails the build with a `CM_LOADER` error naming the collection. The message is redacted as above, and a `hint` property on the error is printed with it.
+
+### Documents from a loader
+
+A record has no file, so its `_meta` is built from the loader and the id: `filePath` is `<loader name>:<id>` (which is what diagnostics print), `path` is the id, and `slug` is its last `/` segment. `ctx.sourcePath` is `undefined`, and `ctx.addWatchFile()` is ignored. Records are sorted by id before the collection's own `sort` runs, so output is reproducible whatever order the source returned them in.

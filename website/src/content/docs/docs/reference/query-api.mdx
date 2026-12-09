@@ -1,0 +1,179 @@
+---
+title: Query API
+description: Every method of the Query each collection exports. Projection, filtering, sorting, paging, grouping, and loading full documents.
+sidebar:
+  order: 4
+---
+
+```ts
+import { posts } from 'contentmap/generated'
+
+const recent = posts
+  .where(post => !post.draft)
+  .select('title', 'slug', 'date')
+  .sortBy('date', 'desc')
+  .limit(5)
+  .all()
+
+const post = await posts.load(recent[0]!._meta.id)
+```
+
+Each collection is exported as a `Query` over its index. The index is a plain array of every document's light fields, held in memory; heavy fields, such as `content` and `html`, live in one module per document and are reached only through `load()`. Every method here is synchronous except `load()` and `loadAll()`, and those two are the only ones that import anything.
+
+A collection with `single: true` is exported as the document itself, not a query.
+
+## The type
+
+```ts
+interface Query<T, K extends keyof T = keyof T, I extends keyof T = K> {
+  select<S extends keyof T>(...keys: S[]): Query<T, Extract<S, K>, I>
+  where(predicate: Partial<Pick<T, I>> | ((doc: Pick<T, I>) => boolean)): Query<T, K, I>
+  sortBy<F extends I>(field: F, direction?: 'asc' | 'desc'): Query<T, K, I>
+  limit(n: number): Query<T, K, I>
+  skip(n: number): Query<T, K, I>
+  groupBy<F extends I>(field: F): Map<T[F], Pick<T, K>[]>
+
+  all(): Pick<T, K>[]
+  first(): Pick<T, K> | undefined
+  count(): number
+  ids(): string[]
+
+  load(id: string): Promise<T>
+  loadAll(): Promise<T[]>
+}
+```
+
+The generated declaration is `Query<Post, keyof PostIndex>`: `T` is the full document, `K` the fields a row is projected to and `I` the fields the index holds. `select` narrows `K` but never `I`, so you can select two fields and still filter or sort by a third.
+
+Every chained method returns a new query and leaves the one it was called on unchanged, so a base query can be shared:
+
+```ts
+const published = posts.where({ draft: false })
+const latest = published.sortBy('date', 'desc').first()
+const total = published.count()
+```
+
+Methods apply in the order you call them. `sortBy('date').limit(5)` is the five oldest; `limit(5).sortBy('date')` is the first five in output order, sorted.
+
+## Shaping
+
+### select
+
+```ts
+select<S extends keyof T>(...keys: S[]): Query<T, Extract<S, K>, I>
+```
+
+Projects each row to these fields plus `_meta`, which is always kept because it holds the id. Chaining narrows further: `select('a', 'b').select('b', 'c')` keeps `b`. Projection happens at the terminal method, so a field you did not select is still available to `where`, `sortBy` and `groupBy`.
+
+Selecting a heavy field gives you nothing: the index does not hold it, and the type says so. Use `load()`.
+
+### where
+
+```ts
+where(predicate: Partial<Pick<T, I>>): Query<T, K, I>
+where(predicate: (doc: Pick<T, I>) => boolean): Query<T, K, I>
+```
+
+Keeps the rows that match. An object matches when every key in it is strictly equal (`===`) to the row's value. A function receives the whole index row, whatever was selected.
+
+:::caution
+The object form compares with `===`, so it never matches a `Date`, an array or an object, which are equal only to themselves. Use a function for those: `where(post => post.tags.includes('astro'))`.
+:::
+
+### sortBy
+
+```ts
+sortBy<F extends I>(field: F, direction?: 'asc' | 'desc'): Query<T, K, I>
+```
+
+Sorts by one field, ascending by default. Values are compared with `<`, which orders numbers and `Date`s by value and strings by UTF-16 code unit, so `'Zebra'` sorts before `'apple'`. `null` and `undefined` sort last in either direction.
+
+The sort is stable: rows that compare equal keep their previous order, which is the collection's `sort`, or id order. Chain two `sortBy` calls for a secondary key, the secondary first.
+
+:::note
+Two `Date`s with the same time are not `===`, so they are not recognised as equal and their relative order is not guaranteed. If documents share a date and the order matters, sort by a string or number field as well, or order them with the collection's `sort` and leave the date out of the query.
+:::
+
+### limit and skip
+
+```ts
+limit(n: number): Query<T, K, I>
+skip(n: number): Query<T, K, I>
+```
+
+Keep the first `n` rows, or drop them. A negative `n` is treated as 0. For pages: `.skip(page * size).limit(size)`.
+
+## Reading
+
+### all
+
+```ts
+all(): Pick<T, K>[]
+```
+
+The current rows, projected. A new array each call.
+
+### first
+
+```ts
+first(): Pick<T, K> | undefined
+```
+
+The first current row, projected, or `undefined`. `posts.where({ slug }).first()` is the usual way to find one document by a field.
+
+### count
+
+```ts
+count(): number
+```
+
+The number of current rows.
+
+### ids
+
+```ts
+ids(): string[]
+```
+
+The `_meta.id` of each current row. For `generateStaticParams`, `getStaticPaths` and the like.
+
+### groupBy
+
+```ts
+groupBy<F extends I>(field: F): Map<T[F], Pick<T, K>[]>
+```
+
+A `Map` from each value of `field` to the projected rows that have it, in row order. Groups on the full row, so the field need not be selected. Keys are compared as `Map` keys are, by identity for objects, so group by a string, number or boolean.
+
+```ts
+const byYear = posts.select('title', 'slug').groupBy('year')
+for (const [year, list] of byYear) console.log(year, list.length)
+```
+
+## Loading full documents
+
+### load
+
+```ts
+load(id: string): Promise<T>
+```
+
+The full document, heavy fields included. It imports that document's module, so a bundler splits each document into its own chunk and a page bundles only the documents it loads. In `bundle` format there are no modules, and the document comes from the index.
+
+`load` looks the id up in the whole collection, ignoring `where`, `limit` and the rest. An unknown id rejects with `contentmap: no document with id "<id>"`.
+
+### loadAll
+
+```ts
+loadAll(): Promise<T[]>
+```
+
+Loads every current row's document, in row order, concurrently. It respects `where`, `sortBy`, `limit` and `skip`, and ignores `select`: the result is full documents.
+
+:::caution
+`loadAll()` on a whole collection imports every document module. That is what a page rendering every body needs, and nothing else does; a listing should read `all()`.
+:::
+
+## What ends up in your bundle
+
+Importing a collection bundles its index: every document's light fields. For a page listing 10 titles from 5,000 documents, that was 882.5 KB minified (138.9 KB gzipped) in the [benchmark](/contentmap/docs/compare/benchmarks/#bundle) of 2026-12-09, against an 8,274 KB corpus; bodies are left out, but every row of the index is in. Keep the index small with `index` or `heavy` on the collection when a collection is large. See [runtime](/contentmap/docs/reference/runtime/) and [benchmarks](/contentmap/docs/compare/benchmarks/).

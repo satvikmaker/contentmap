@@ -1,0 +1,97 @@
+---
+title: Philosophy
+description: Why contentmap was built, what it believes about content, and what it will never be.
+sidebar:
+  order: 4
+---
+
+import { LinkCard, CardGrid } from '@astrojs/starlight/components'
+
+A content layer is plumbing. It reads your files, checks them and hands your pages typed data. When it works you forget it exists, and that is the goal. contentmap is built on the idea that plumbing should be boring, honest and easy to replace, and that most of the pain in this space comes from tools that were none of those.
+
+## Where it started
+
+In August 2026, the tools a JavaScript site reached for to turn Markdown into data were in poor shape.
+
+- **Contentlayer** had been the default for a generation of Next.js blogs. Its last release was in June 2023. Under Turbopack, the default bundler in Next.js 16, it doesn't just fail to hot-reload: it never runs at all.
+- **Contentlayer2**, the community fork that kept it alive, had its last commit in May 2025.
+- **Content Collections and Velite** are maintained and well liked. They share one design decision with Contentlayer: each collection becomes a single array. That is why an ordinary 680-post blog produced [a 27 MiB module](https://github.com/sdorra/content-collections/issues/784). Importing one title imports every body with it.
+
+contentmap began as a source-level audit of those tools, written down as a specification before any code. The first commit, on 19 August 2026, is that specification. Everything since has been an attempt to keep what people liked about them and remove the ways they failed.
+
+## What contentmap believes
+
+### A build that loses content must fail
+
+The worst thing a content layer can do is drop a document and report success. Nothing tells you; a reader finds the missing page months later.
+
+This isn't a hypothetical. With a low file-descriptor limit, Content Collections lost 2,758 of 3,000 documents and exited 0. In the [current benchmark](/contentmap/docs/compare/benchmarks/#invalid-document), Velite, Contentlayer2 and Contentlayer all exit 0 when a document is missing a required field, so a CI pipeline goes green.
+
+contentmap fails by default, names the file and the field, and treats a silent truncation as a bug to gate in CI, not a risk to document. Building anyway is one flag away (`--on-validation-error=warn`), but it is a choice you make, not one made for you.
+
+### The CLI is the product
+
+Frameworks change bundlers every few years, and a content layer that lives inside one bundler's plugin API dies with it. That is how Contentlayer stopped working.
+
+`contentmap build` is the whole tool, and it works with no framework at all. The Vite, Next.js, Nuxt, Astro and webpack integrations are thin wrappers around the same builder, and CI checks that the Vite plugin's output is byte-identical to the CLI's.
+
+### Ship what the page reads
+
+A page that lists ten titles should download ten titles' worth of data, not the corpus. contentmap writes a module per document plus an index of light fields, so a bundle grows with what a page reads. Bodies load only when a page asks for one.
+
+The client runtime that queries the index is 684 bytes minified and gzipped. It uses no `eval` and no `Proxy`, so it runs under a strict Content Security Policy and on React Native.
+
+### Your validator, your renderer, your framework
+
+contentmap has no schema language of its own. You write the schema in zod, Valibot, ArkType or Effect Schema, through [Standard Schema](https://standardschema.dev), and the types come from your validator. Velite has its own `s` helpers and Contentlayer its own field types; contentmap won't add another thing to learn.
+
+Rendering is opt-in in the same way:
+
+- Markdown through `@contentmap/markdown` or your own unified pipeline;
+- MDX through `@contentmap/mdx`;
+- highlighting through `@contentmap/shiki`.
+
+A project that only needs frontmatter installs none of them.
+
+### Small on purpose
+
+Every dependency has to be argued for. contentmap on its own installs 9 packages and 2.7 MB, with no install scripts. Most of a typical install is the validator you chose.
+
+The code is plain TypeScript with no functional-programming framework underneath, so anyone who writes TypeScript can read it, debug it and maintain it.
+
+### Measured, not asserted
+
+Every number this project publishes comes from a script in the repository and carries the date and the machine it was measured on. Benchmarks run in [a pinned container on a dedicated server](/contentmap/docs/compare/benchmarks/#how-we-test).
+
+Past results are kept, never edited, so you can see how the numbers have moved over time. When a measurement can't be trusted, such as a timing taken on a busy laptop, the page says so instead of publishing it as a ranking.
+
+The same goes for the comparison pages. They make the case for contentmap, and each one ends with where the other tool is the better choice.
+
+### Leaving should be easy
+
+What contentmap writes is plain JavaScript modules and `.d.ts` files. You can read them, commit them and import them without contentmap installed.
+
+contentmap sends nothing anywhere. It has no telemetry, and the only network requests it makes are the ones your [`http` sources](/contentmap/docs/guides/remote-content/) ask for.
+
+Coming in should be as easy as leaving. `@contentmap/migrate` reads your Contentlayer, Velite or Content Collections config and writes a contentmap one beside it, without touching the original. It lists whatever needs a human rather than guessing, and the [migration guides](/contentmap/docs/migrate/) cover the rest.
+
+### Maintainable by someone else
+
+A content layer outlives the enthusiasm of whoever wrote it. The bus factor is what ended Contentlayer.
+
+contentmap's internals are documented, its tests act as an executable specification, and its abstractions are deliberately unexciting. A stranger should be able to fix a bug in it on their first afternoon.
+
+## What contentmap will not be
+
+- **A CMS.** There is no editing interface and no hosted service. Your content lives in your repository, or in an API you already run. If you want a visual editor, use one, such as [Keystatic](/contentmap/docs/compare/keystatic/), and let contentmap read what it writes.
+- **A framework.** contentmap doesn't do routing, pages or rendering on the server. It produces data, and your framework does the rest.
+- **Clever at your expense.** No magic globals, no generated code you can't read, no runtime that patches your bundler. When something fails, the error names the file, the field and the fix.
+
+## Who builds it
+
+contentmap is built and maintained by Satvik Jagannath ([satvikmaker](https://github.com/satvikmaker) on GitHub), and released under the MIT licence. Issues, ideas and pull requests are welcome. [Contributing](/contentmap/docs/project/contributing/) explains how the project works, and [the roadmap](/contentmap/roadmap/) shows what comes next.
+
+<CardGrid>
+  <LinkCard title="Why contentmap" description="The four problems it solves, each with the measurement behind it." href="/contentmap/docs/start/why/" />
+  <LinkCard title="Benchmarks" description="Every run, its date, its machine and how it was measured." href="/contentmap/docs/compare/benchmarks/" />
+</CardGrid>

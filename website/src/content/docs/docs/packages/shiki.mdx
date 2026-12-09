@@ -1,0 +1,159 @@
+---
+title: '@contentmap/shiki'
+description: Build-time syntax highlighting for @contentmap/markdown, using VS Code's grammars and themes. Light and dark themes, languages, transformers and fence metadata.
+sidebar:
+  order: 5
+---
+import { Aside } from '@astrojs/starlight/components'
+import Install from '~/components/Install.astro'
+
+Syntax highlighting built on [Shiki](https://shiki.style), which uses the same TextMate grammars and themes as VS Code, so a code block looks the way it does in your editor. It runs at build time: the browser receives coloured HTML and no highlighter.
+
+It is a [marked](https://marked.js.org) extension, so it works with [`@contentmap/markdown`](/contentmap/docs/packages/markdown/). Using `@contentmap/unified` or `@contentmap/mdx`? Use a rehype plugin instead; see [below](#with-unified-or-mdx).
+
+<Install pkg="@contentmap/shiki @contentmap/markdown" />
+
+## Use
+
+```ts title="contentmap.config.ts"
+import { defineCollection, defineConfig } from 'contentmap'
+import { markdown } from '@contentmap/markdown'
+import { shiki } from '@contentmap/shiki'
+import { z } from 'zod'
+
+const posts = defineCollection({
+  directory: 'content/posts',
+  include: '**/*.md',
+  schema: z.object({ title: z.string(), content: z.string() }),
+  transform: async (doc, ctx) => ({ ...doc, html: await ctx.markdown() })
+})
+
+export default defineConfig({
+  renderer: markdown({ extensions: [await shiki({ theme: 'github-dark' })] }),
+  collections: { posts }
+})
+```
+
+The extension goes through the renderer's existing `extensions` option, so neither package needs to know about the other.
+
+`shiki()` is async because Shiki loads its grammars and themes up front. That is what makes highlighting itself synchronous, which is what lets it sit inside marked's synchronous pipeline at all. Hence the top-level `await` in the config; the highlighter is created once, when the config loads.
+
+## Options
+
+| Option | Default | What it does |
+| --- | --- | --- |
+| `theme` | `'github-dark'` | A [bundled theme](https://shiki.style/themes), or `{ light, dark }`. |
+| `langs` | twelve common languages, below | The [languages](https://shiki.style/languages) to load. |
+| `transformers` | none | Shiki transformers, for example from `@shikijs/transformers`. |
+| `defaultLanguage` | `'text'` | The language for a fence that names none, or names one you did not load. Must be `'text'` or a language in `langs`. |
+
+## Light and dark
+
+```ts
+await shiki({ theme: { light: 'github-light', dark: 'github-dark' } })
+```
+
+A pair emits the light colours inline and the dark ones as CSS variables (`--shiki-dark`, `--shiki-dark-bg`), so the page can switch theme without highlighting again, which a build-time highlighter otherwise cannot do once it has committed to one palette. Add the CSS that switches them. Following the operating system:
+
+```css title="global.css"
+@media (prefers-color-scheme: dark) {
+  .shiki,
+  .shiki span {
+    color: var(--shiki-dark) !important;
+    background-color: var(--shiki-dark-bg) !important;
+  }
+}
+```
+
+Or following a class your site toggles:
+
+```css title="global.css"
+html.dark .shiki,
+html.dark .shiki span {
+  color: var(--shiki-dark) !important;
+  background-color: var(--shiki-dark-bg) !important;
+}
+```
+
+A single theme needs no CSS: its colours are inline. Either way each block is a `<pre class="shiki …">`, so you can style padding, radius and overflow on `.shiki` yourself.
+
+## Languages
+
+```ts
+await shiki({ langs: ['typescript', 'rust', 'go', 'toml'] })
+```
+
+The default is `bash`, `css`, `html`, `javascript`, `json`, `jsx`, `markdown`, `python`, `sh`, `tsx`, `typescript` and `yaml`. Each language's aliases come with it, so `ts`, `js`, `yml` and `shell` fences are highlighted too. Setting `langs` replaces the default list rather than adding to it.
+
+Every language is a grammar that is parsed and held in memory, which is why this is a list rather than all of them. Narrowing it saves memory and start-up time, not install size; see [what it costs](#what-it-costs).
+
+**A fence in a language you did not load does not fail the build.** It falls back to `defaultLanguage`, which is plain text unless you change it. ` ```mermaid ` in a corpus of a thousand documents is content, not a configuration error.
+
+<Aside type="caution">
+The fallback applies to unknown languages too. Set `defaultLanguage: 'typescript'` and a ` ```mermaid ` fence is highlighted as TypeScript. Leave it at `'text'` unless every bare fence in your content really is one language.
+</Aside>
+
+A `defaultLanguage` that is not loaded is rejected when the config loads, not on whichever document first has a bare fence:
+
+```txt
+@contentmap/shiki: defaultLanguage "rust" is not loaded. Add it to `langs`, or leave defaultLanguage unset to render bare fences as plain text.
+```
+
+## Transformers and fence metadata
+
+Anything after the language on a fence reaches your transformers, so line highlighting, diff markers and the rest work as they do elsewhere. All three of these forms are read:
+
+````md
+```ts {1,3}
+```ts{1,3}
+```ts twoslash
+````
+
+The brace-attached form is accepted because VitePress and others write it that way. The metadata is passed to Shiki as `meta.__raw`, which is where `@shikijs/transformers` looks:
+
+```ts
+import { transformerMetaHighlight, transformerNotationDiff } from '@shikijs/transformers'
+
+markdown({
+  extensions: [
+    await shiki({
+      theme: 'github-dark',
+      transformers: [transformerMetaHighlight(), transformerNotationDiff()]
+    })
+  ]
+})
+```
+
+`@shikijs/transformers` is a separate install. The transformers add classes to lines; the styling for them is yours.
+
+## With unified or MDX
+
+This package is a marked extension and does nothing for the other renderers. Pass [`@shikijs/rehype`](https://shiki.style/packages/rehype) in `rehypePlugins` instead; it already has a home there:
+
+```ts
+import rehypeShiki from '@shikijs/rehype'
+
+unifiedRenderer({ rehypePlugins: [[rehypeShiki, { themes: { light: 'github-light', dark: 'github-dark' } }]] })
+mdx({ rehypePlugins: [[rehypeShiki, { theme: 'github-dark' }]] })
+```
+
+`rehype-pretty-code` works the same way.
+
+## What it costs
+
+Shiki is large, and this package makes no attempt to hide it. The package README measures it at 46 packages and 25 MB installed. For comparison, `contentmap` with zod is 10 packages and 8.6 MB (measured 2026-12-09).
+
+Where it goes, as the README measures it:
+
+| | Size | Packages |
+| --- | --- | --- |
+| `@shikijs/langs`, 722 grammars | 11 MB | 1 |
+| `@shikijs/themes`, 132 themes | 2 MB | 1 |
+| `shiki` core | 4 MB | 1 |
+| everything else | 6 MB | 41 |
+
+So the size is mostly data, but the package count is mostly machinery: the `hast`, `unist` and `micromark` utilities that build and serialise the HTML tree, and the `oniguruma-to-es` family, which translates the Oniguruma regex syntax TextMate grammars are written in into native `RegExp`.
+
+It is not avoidable by configuring less. `@shikijs/langs` is one package holding every grammar, so `langs` narrows what is parsed and held in memory, not what is installed.
+
+**None of it reaches your users.** The colouring has already happened by the time a page loads, so a page rendering contentmap output contains no trace of Shiki. The usual alternative ships a highlighter to every visitor and runs it after paint. And because it is a separate package, a project that does not highlight code installs none of this.

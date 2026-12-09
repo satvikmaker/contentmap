@@ -1,0 +1,1175 @@
+---
+import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro'
+import { Code, Icon } from '@astrojs/starlight/components'
+import { releases, roadmap } from 'contentmap/generated'
+import { bundleOf, latest as bench } from '~/lib/benchmarks'
+import { longDate, shortDate, url } from '~/lib/format'
+
+const latest = releases
+  .select('version', 'name', 'date')
+  .where(r => !r.draft && !r.prerelease)
+  .sortBy('order', 'desc')
+  .first()
+const recent = releases
+  .select('version', 'name', 'date', 'summary', 'kind')
+  .where(r => !r.draft && !r.prerelease)
+  .sortBy('order', 'desc')
+  .limit(3)
+  .all()
+const now = roadmap.select('key', 'title', 'summary', 'area').where({ status: 'now' }).all()
+
+const tools = bench.tools.filter(t => t.installBytes !== undefined) as Array<
+  (typeof bench.tools)[number] & { installBytes: number; packages: number }
+>
+const ours = tools.find(t => t.id === 'contentmap')!
+const maxInstall = Math.max(...tools.map(t => t.installBytes))
+const mb = (b: number) => (b / 1024 / 1024).toFixed(1)
+const benchDate = longDate(new Date(bench.date))
+const bundle = bench.bundle!
+const footprint = bench.footprint!
+const ourBundle = bundleOf(bench, 'contentmap')!
+const ccBundle = bundleOf(bench, 'content-collections')
+const benchWhere = bench.environment?.host
+  ? `${bench.environment.host.replace(/ \(.*?\)/, '')}, in a pinned Node ${bench.machine.node} container`
+  : `an ${bench.machine.cpu}`
+
+const markdownSample = `---
+title: Hello, world
+date: 2026-12-09
+tags: [intro, release]
+---
+
+Your **content**, in plain Markdown.`
+
+const schemaSample = `const posts = defineCollection({
+  directory: 'content/posts',
+  include: '**/*.md',
+  schema: z.object({
+    title: z.string(),
+    date: z.coerce.date(),
+    tags: z.array(z.string())
+  })
+})`
+
+const querySample = `import { posts } from 'contentmap/generated'
+
+const recent = posts
+  .select('title', 'date')
+  .where(p => p.tags.includes('release'))
+  .sortBy('date', 'desc')
+  .limit(5)
+  .all()
+// { title: string; date: Date }[]`
+
+const stages = [
+  { n: '01', title: 'Read', body: 'Markdown, MDX, YAML, JSON, JSONC, TOML, raw text, or any HTTP API.', icon: 'document' },
+  { n: '02', title: 'Validate', body: 'Against your schema — zod, valibot, arktype or effect. Violations fail the build.', icon: 'approve-check' },
+  { n: '03', title: 'Transform', body: 'Render, excerpt, measure images, resolve references, all cached by content digest.', icon: 'setting' },
+  { n: '04', title: 'Emit', body: 'One module per document plus a lazy index, written atomically and only when changed.', icon: 'puzzle' },
+  { n: '05', title: 'Import', body: 'A typed query in any framework — or none. Listing posts never loads their bodies.', icon: 'rocket' }
+] as const
+
+const features = [
+  { icon: 'approve-check', title: 'Any validator', body: 'Anything implementing Standard Schema. zod, valibot, arktype and effect are tested for parity.', href: 'docs/guides/schemas/' },
+  { icon: 'puzzle', title: 'One module per document', body: 'Reading titles never touches bodies. Ten cards from 5,000 posts ship 17.9% of the corpus, not all of it.', href: 'docs/start/how-it-works/' },
+  { icon: 'seti:typescript', title: 'Typed projections', body: 'select() narrows the row type; where, sortBy and groupBy still reach the whole index.', href: 'docs/guides/querying/' },
+  { icon: 'warning', title: 'Builds that fail loudly', body: 'A schema violation or an unreadable corpus fails the build — in the CLI and in every integration.', href: 'docs/guides/diagnostics-and-ci/' },
+  { icon: 'random', title: 'Remote content', body: 'http() with ETag revalidation, --frozen for offline CI, credentials kept out of the cache.', href: 'docs/guides/remote-content/' },
+  { icon: 'seti:markdown', title: 'MDX, Shiki, images', body: 'Opt-in packages for MDX, VS Code-grade highlighting, image dimensions and 21-byte placeholders.', href: 'docs/guides/rendering/' },
+  { icon: 'magnifier', title: 'Search and afterBuild', body: 'Pagefind, Orama or MiniSearch indexes, feeds and tag counts — from the documents you already have.', href: 'docs/guides/after-build/' },
+  { icon: 'laptop', title: 'Watch mode that holds', body: 'Debounced, coalesced, one build in flight. A broken config keeps the last good output.', href: 'docs/guides/watch-and-cache/' },
+  { icon: 'right-arrow', title: 'Migrate in one command', body: 'npx @contentmap/migrate converts a Contentlayer, Velite or Content Collections config, and never touches the original.', href: 'docs/migrate/' }
+] as const
+
+const frameworks = [
+  { name: 'Next.js', note: 'Turbopack and webpack', href: 'docs/frameworks/next/' },
+  { name: 'Vite', note: 'and everything on it', href: 'docs/frameworks/vite/' },
+  { name: 'SvelteKit', note: 'via Vite', href: 'docs/frameworks/vite/' },
+  { name: 'Nuxt', note: 'module', href: 'docs/frameworks/nuxt/' },
+  { name: 'Astro', note: 'content-layer loader', href: 'docs/frameworks/astro/' },
+  { name: 'React Router', note: 'via Vite', href: 'docs/frameworks/vite/' },
+  { name: 'TanStack Start', note: 'via Vite', href: 'docs/frameworks/vite/' },
+  { name: 'SolidStart', note: 'via Vite', href: 'docs/frameworks/vite/' },
+  { name: 'Qwik', note: 'via Vite', href: 'docs/frameworks/vite/' },
+  { name: 'Analog', note: 'via Vite', href: 'docs/frameworks/vite/' },
+  { name: 'webpack', note: 'and Rspack', href: 'docs/frameworks/webpack/' },
+  { name: 'Anything', note: 'contentmap build', href: 'docs/frameworks/other/' }
+]
+---
+
+<StarlightPage
+  frontmatter={{
+    title: 'contentmap — your Markdown, as typed TypeScript modules',
+    description:
+      'A type-safe content layer for JavaScript and TypeScript. Markdown, MDX, YAML, JSON and remote APIs, validated against your schema and emitted as typed modules — on any framework.',
+    template: 'splash',
+    hero: { title: 'contentmap' }
+  }}
+  hasSidebar={false}
+>
+  <div class="not-content home">
+    <section class="hero">
+      <div class="glow" aria-hidden="true"></div>
+      <div class="hero-copy">
+        {
+          latest && (
+            <a class="eyebrow" href={url(`releases/#v${latest.version}`)}>
+              <span class="pill">v{latest.version}</span>
+              <span>{latest.name}</span>
+              <span class="sep">·</span>
+              <span class="muted">{shortDate(latest.date)}</span>
+              <span aria-hidden="true">→</span>
+            </a>
+          )
+        }
+        <h1>
+          Your Markdown,<br />
+          <span class="gradient">as typed TypeScript modules.</span>
+        </h1>
+        <p class="lead">
+          contentmap reads Markdown, MDX, YAML, JSON and remote APIs, validates every document against the schema you
+          write, and emits one typed module per document. Your app imports them directly — on any framework, or none.
+        </p>
+        <div class="actions">
+          <a class="button primary" href={url('docs/start/quick-start/')}>Get started <Icon name="right-arrow" /></a>
+          <a class="button" href={url('docs/start/why/')}>Why contentmap</a>
+        </div>
+        <button class="install" type="button" data-copy="npm i contentmap zod" aria-label="Copy install command">
+          <span class="prompt">$</span>
+          <code>npm i contentmap zod</code>
+          <span class="copy" data-label>Copy</span>
+        </button>
+      </div>
+
+      <div class="layers" aria-label="A Markdown file, its schema, and the typed query it becomes">
+        <figure class="layer raw">
+          <figcaption><span class="n">1</span> Raw Markdown <code>content/posts/hello-world.md</code></figcaption>
+          <Code code={markdownSample} lang="md" />
+        </figure>
+        <p class="step" aria-hidden="true"><span>validated against</span></p>
+        <figure class="layer schema">
+          <figcaption><span class="n">2</span> Your schema <code>contentmap.config.ts</code></figcaption>
+          <Code code={schemaSample} lang="ts" />
+        </figure>
+        <p class="step" aria-hidden="true"><span>emitted as</span></p>
+        <figure class="layer typed">
+          <figcaption><span class="n">3</span> A typed module <code>app/page.tsx</code></figcaption>
+          <Code code={querySample} lang="ts" mark={['// { title: string; date: Date }[]']} />
+        </figure>
+      </div>
+    </section>
+
+    <section class="stats" aria-label="At a glance">
+      <div>
+        <strong>{bundle.runtimeGzipBytes} B</strong>
+        <span>client runtime, minified and gzipped</span>
+      </div>
+      <div>
+        <strong>{footprint.withZod.mb} MB</strong>
+        <span>installed with zod — {footprint.withZod.packages} packages</span>
+      </div>
+      <div>
+        <strong>5</strong>
+        <span>framework integrations, each proven by a real build in CI</span>
+      </div>
+      <div>
+        <strong>4</strong>
+        <span>validators tested for parity through Standard Schema</span>
+      </div>
+    </section>
+
+    <section class="block">
+      <header class="section-head">
+        <p class="kicker">How it works</p>
+        <h2>From a folder of files to a typed import, in one build.</h2>
+        <p>
+          The same builder runs in <code>contentmap build</code> and inside every integration, and CI diffs their output to
+          keep it that way. Plugins are a convenience; the CLI is the product.
+        </p>
+      </header>
+      <ol class="pipeline">
+        {
+          stages.map(s => (
+            <li>
+              <span class="stage-icon">
+                <Icon name={s.icon} />
+              </span>
+              <span class="stage-n">{s.n}</span>
+              <h3>{s.title}</h3>
+              <p>{s.body}</p>
+            </li>
+          ))
+        }
+      </ol>
+    </section>
+
+    <section class="block">
+      <header class="section-head">
+        <p class="kicker">Features</p>
+        <h2>Everything a content pipeline needs. Nothing it doesn't.</h2>
+        <p>
+          The core is small on purpose. Renderers, MDX, highlighting, images and search are opt-in packages, so a project
+          installs only what it uses.
+        </p>
+      </header>
+      <div class="features">
+        {
+          features.map(f => (
+            <a class="feature" href={url(f.href)}>
+              <span class="feature-icon">
+                <Icon name={f.icon} />
+              </span>
+              <h3>{f.title}</h3>
+              <p>{f.body}</p>
+            </a>
+          ))
+        }
+      </div>
+    </section>
+
+    <section class="block compare">
+      <header class="section-head">
+        <p class="kicker">Measured, not asserted</p>
+        <h2>Smaller to install. Far smaller to ship.</h2>
+        <p>
+          {bench.corpus.toLocaleString('en-GB')} Markdown documents, every tool configured for frontmatter, schema
+          validation and typed output. Measured on {benchDate} on {benchWhere}. Reproduce it with
+          <code>{bench.command}</code>.
+        </p>
+      </header>
+      <div class="compare-grid">
+        <div class="panel">
+          <h3>Installed size</h3>
+          <ul class="bars">
+            {
+              tools.map(t => (
+                <li class:list={{ ours: t.id === 'contentmap' }}>
+                  <span class="bar-label">
+                    {t.label} <span class="muted">{t.version}</span>
+                  </span>
+                  <span class="bar-track">
+                    <span class="bar" style={`--w:${Math.max(2.5, (t.installBytes / maxInstall) * 100)}%`} />
+                  </span>
+                  <span class="bar-value">
+                    {mb(t.installBytes)} MB <span class="muted">· {t.packages} pkgs</span>
+                  </span>
+                </li>
+              ))
+            }
+          </ul>
+          <p class="foot">
+            {
+              tools
+                .filter(t => t.id !== 'contentmap')
+                .map(t => `${(t.installBytes / ours.installBytes).toFixed(0)}× smaller than ${t.label}`)
+                .join(' · ')
+            }
+          </p>
+        </div>
+        <div class="panel highlight">
+          <h3>Rendering 10 cards from {bundle.documents.toLocaleString('en-GB')} posts</h3>
+          <div class="duel">
+            <div>
+              <strong class="gradient">{(ourBundle.kb / 1024).toFixed(1)} MB</strong>
+              <span>
+                contentmap ships {((ourBundle.kb / bundle.corpusKb) * 100).toFixed(1)}% of the corpus
+                {ourBundle.gzipKb !== undefined && `, ${Math.round(ourBundle.gzipKb)} KB gzipped`}
+              </span>
+            </div>
+            {
+              ccBundle && (
+                <div>
+                  <strong>{(ccBundle.kb / 1024).toFixed(1)} MB</strong>
+                  <span>
+                    Content Collections ships {ccBundle.kb >= bundle.corpusKb ? 'all of it, and more' : `${((ccBundle.kb / bundle.corpusKb) * 100).toFixed(0)}% of it`}
+                    {ccBundle.gzipKb !== undefined && `, ${Math.round(ccBundle.gzipKb).toLocaleString('en-GB')} KB gzipped`}
+                  </span>
+                </div>
+              )
+            }
+          </div>
+          <p class="foot">
+            Tools that emit one array per collection cannot avoid it: importing one field imports every document. Measured
+            on {benchDate} with <code>{bundle.command}</code>
+            {ccBundle && ccBundle.date !== bench.date && `; the Content Collections figure dates from ${longDate(new Date(ccBundle.date))}`}.
+          </p>
+        </div>
+      </div>
+      <div class="compare-links">
+        <a href={url('docs/compare/benchmarks/')}>All benchmark results <Icon name="right-arrow" /></a>
+        <a href={url('docs/compare/alternatives/')}>contentmap vs the alternatives <Icon name="right-arrow" /></a>
+      </div>
+    </section>
+
+    <section class="block">
+      <header class="section-head">
+        <p class="kicker">Frameworks</p>
+        <h2>Works where you already are.</h2>
+        <p>
+          Five integrations cover the major toolchains, and each one is proven by building a real application in CI. A
+          production build fails on exactly what fails <code>contentmap build</code>.
+        </p>
+      </header>
+      <div class="frameworks">
+        {
+          frameworks.map(f => (
+            <a href={url(f.href)}>
+              <strong>{f.name}</strong>
+              <span>{f.note}</span>
+            </a>
+          ))
+        }
+      </div>
+    </section>
+
+    <section class="block migrate">
+      <div>
+        <p class="kicker">Coming from Contentlayer, Velite or Content Collections?</p>
+        <h2>Move over in one command.</h2>
+        <p>
+          The codemod reads your existing config, writes a contentmap one beside it, and reports anything that needs a
+          human — with the exact replacement. Your original config is never modified.
+        </p>
+        <a class="button primary" href={url('docs/migrate/')}>Read the migration guide <Icon name="right-arrow" /></a>
+      </div>
+      <button class="install big" type="button" data-copy="npx @contentmap/migrate" aria-label="Copy migrate command">
+        <span class="prompt">$</span>
+        <code>npx @contentmap/migrate</code>
+        <span class="copy" data-label>Copy</span>
+      </button>
+    </section>
+
+    <section class="block split">
+      <div>
+        <header class="mini-head">
+          <h2>Latest releases</h2>
+          <a href={url('releases/')}>All releases <Icon name="right-arrow" /></a>
+        </header>
+        <ul class="release-list">
+          {
+            recent.map(r => (
+              <li>
+                <a href={url(`releases/#v${r.version}`)}>
+                  <span class:list={['version', r.kind]}>{r.version}</span>
+                  <span class="release-body">
+                    <strong>{r.name}</strong>
+                    <span>{r.summary}</span>
+                  </span>
+                  <time datetime={r.date.toISOString()}>{shortDate(r.date)}</time>
+                </a>
+              </li>
+            ))
+          }
+        </ul>
+      </div>
+      <div>
+        <header class="mini-head">
+          <h2>Building now</h2>
+          <a href={url('roadmap/')}>Roadmap <Icon name="right-arrow" /></a>
+        </header>
+        <ul class="now-list">
+          {
+            now.map(item => (
+              <li>
+                <a href={url(`roadmap/#${item.key}`)}>
+                  <span class="area">{item.area}</span>
+                  <strong>{item.title}</strong>
+                  <span>{item.summary}</span>
+                </a>
+              </li>
+            ))
+          }
+        </ul>
+      </div>
+    </section>
+
+    <section class="cta">
+      <h2>Your content deserves types.</h2>
+      <p>Install it, run <code>npx contentmap init</code>, and import your first typed document in a couple of minutes.</p>
+      <div class="actions">
+        <a class="button primary" href={url('docs/start/quick-start/')}>Start the quick start <Icon name="right-arrow" /></a>
+        <a class="button" href="https://github.com/satvikmaker/contentmap">Star on GitHub <Icon name="github" /></a>
+      </div>
+    </section>
+  </div>
+</StarlightPage>
+
+<script>
+  for (const button of document.querySelectorAll<HTMLButtonElement>('[data-copy]')) {
+    button.addEventListener('click', async () => {
+      const label = button.querySelector('[data-label]')
+      try {
+        await navigator.clipboard.writeText(button.dataset.copy ?? '')
+        if (label) label.textContent = 'Copied'
+      } catch {
+        if (label) label.textContent = 'Select & copy'
+      }
+      setTimeout(() => label && (label.textContent = 'Copy'), 1800)
+    })
+  }
+</script>
+
+<style>
+  /* Starlight centres splash content in a narrow column; the home page uses the full width. */
+  /* The hero glow bleeds past the column on purpose, but never into a scrollbar. */
+  :global(main:has(.home)) {
+    overflow-x: clip;
+  }
+  :global(.content-panel:has(.home) > .sl-container) {
+    max-width: none;
+  }
+  .home {
+    --pad: clamp(1.25rem, 4vw, 3rem);
+    max-width: 76rem;
+    margin-inline: auto;
+    color: var(--sl-color-gray-2);
+  }
+  .home code {
+    font-family: var(--sl-font-mono);
+    font-size: 0.9em;
+    color: var(--sl-color-white);
+  }
+  .muted {
+    color: var(--sl-color-gray-3);
+  }
+  .gradient {
+    background: var(--cm-gradient);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+  h1,
+  h2,
+  h3 {
+    color: var(--sl-color-white);
+    margin: 0;
+  }
+
+  /* Hero */
+  .hero {
+    position: relative;
+    display: grid;
+    /* minmax(0, …): an auto column grows to the longest line of code in the
+       layers, which on a phone pushed the headline off the screen. */
+    grid-template-columns: minmax(0, 1fr);
+    gap: 3rem;
+    padding-block: clamp(2rem, 5vw, 4rem) 3rem;
+    align-items: start;
+  }
+  @media (min-width: 64rem) {
+    .hero-copy {
+      padding-top: 3.5rem;
+      position: sticky;
+      top: calc(var(--sl-nav-height) + 2rem);
+    }
+  }
+  @media (min-width: 64rem) {
+    .hero {
+      grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+    }
+  }
+  .glow {
+    position: absolute;
+    inset: -10% -20% auto;
+    height: 38rem;
+    background:
+      radial-gradient(40% 45% at 75% 30%, var(--cm-glow-b), transparent 70%),
+      radial-gradient(35% 40% at 30% 20%, var(--cm-glow-a), transparent 70%);
+    filter: blur(10px);
+    pointer-events: none;
+    z-index: -1;
+  }
+  .eyebrow {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.3rem 0.8rem 0.3rem 0.35rem;
+    border: 1px solid var(--cm-border-strong);
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--cm-surface) 70%, transparent);
+    color: var(--sl-color-gray-2);
+    text-decoration: none;
+    font-size: var(--sl-text-sm);
+    transition: border-color 0.2s ease;
+  }
+  .eyebrow:hover {
+    border-color: var(--sl-color-accent);
+  }
+  .pill {
+    background: var(--cm-gradient-solid);
+    color: #fff;
+    font-weight: 650;
+    border-radius: 999px;
+    padding: 0.1rem 0.55rem;
+    font-size: var(--sl-text-xs);
+  }
+  .sep {
+    opacity: 0.4;
+  }
+  .hero h1 {
+    font-size: clamp(2.6rem, 6vw, 4.4rem);
+    line-height: 1.02;
+    letter-spacing: -0.045em;
+    font-weight: 750;
+    margin-top: 1.4rem;
+  }
+  .lead {
+    font-size: clamp(1.05rem, 1.6vw, 1.22rem);
+    line-height: 1.6;
+    max-width: 36rem;
+    margin: 1.4rem 0 0;
+    color: var(--sl-color-gray-2);
+  }
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    margin-top: 2rem;
+  }
+  .button {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.7rem 1.2rem;
+    border-radius: 999px;
+    font-weight: 600;
+    text-decoration: none;
+    color: var(--sl-color-white);
+    border: 1px solid var(--cm-border-strong);
+    background: var(--cm-surface);
+    transition: transform 0.15s ease, border-color 0.15s ease, box-shadow 0.2s ease;
+  }
+  .button:hover {
+    transform: translateY(-1px);
+    border-color: var(--sl-color-gray-4);
+  }
+  .button.primary {
+    background: var(--cm-gradient-solid);
+    border-color: transparent;
+    color: #fff;
+    box-shadow: 0 8px 30px -10px rgba(99, 102, 241, 0.6);
+  }
+  .button.primary:hover {
+    box-shadow: 0 12px 34px -10px rgba(20, 184, 166, 0.7);
+  }
+  .install {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.75rem;
+    margin-top: 1.5rem;
+    padding: 0.55rem 0.6rem 0.55rem 1rem;
+    border-radius: 12px;
+    border: 1px dashed var(--cm-border-strong);
+    background: color-mix(in srgb, var(--cm-surface) 60%, transparent);
+    color: var(--sl-color-gray-2);
+    cursor: pointer;
+    font: inherit;
+  }
+  .install:hover {
+    border-color: var(--sl-color-accent);
+  }
+  .install .prompt {
+    color: var(--sl-color-accent);
+    font-family: var(--sl-font-mono);
+  }
+  .install .copy {
+    font-size: var(--sl-text-xs);
+    padding: 0.25rem 0.6rem;
+    border-radius: 8px;
+    background: var(--sl-color-gray-6);
+    color: var(--sl-color-gray-2);
+  }
+
+  /* The three layers, echoing the mark: raw, schema, typed. Each steps in a
+     little further, like the layers of the logo, without hiding a line. */
+  .layers {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+  }
+  @media (min-width: 64rem) {
+    .layer.schema,
+    .step:nth-of-type(1) {
+      margin-inline-start: 7%;
+    }
+    .layer.typed,
+    .step:nth-of-type(2) {
+      margin-inline-start: 14%;
+    }
+    .layer.raw {
+      margin-inline-end: 14%;
+    }
+    .layer.schema {
+      margin-inline-end: 7%;
+    }
+  }
+  .layer {
+    margin: 0;
+    border-radius: var(--cm-radius);
+    background: var(--cm-surface);
+    border: 1px solid var(--cm-border-strong);
+    box-shadow: 0 24px 50px -30px rgba(0, 0, 0, 0.55);
+    overflow: hidden;
+    transition: transform 0.3s ease, border-color 0.3s ease;
+  }
+  .layer:hover {
+    transform: translateY(-2px);
+    border-color: var(--sl-color-gray-4);
+  }
+  .layer.typed {
+    border-color: color-mix(in srgb, var(--cm-indigo) 55%, transparent);
+    box-shadow:
+      0 0 0 1px color-mix(in srgb, var(--cm-teal) 22%, transparent),
+      0 30px 70px -25px rgba(99, 102, 241, 0.45);
+  }
+  .layer figcaption {
+    display: flex;
+    align-items: center;
+    gap: 0.55rem;
+    padding: 0.55rem 0.9rem;
+    font-size: var(--sl-text-xs);
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--sl-color-gray-3);
+    border-bottom: 1px solid var(--cm-border);
+    white-space: nowrap;
+  }
+  .layer figcaption code {
+    margin-inline-start: auto;
+    text-transform: none;
+    letter-spacing: 0;
+    font-weight: 450;
+    color: var(--sl-color-gray-3);
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .layer .n {
+    display: inline-grid;
+    place-items: center;
+    width: 1.3rem;
+    height: 1.3rem;
+    border-radius: 6px;
+    background: var(--sl-color-gray-6);
+    color: var(--sl-color-white);
+  }
+  .layer.typed .n {
+    background: var(--cm-gradient-solid);
+    color: #fff;
+  }
+  .layer :global(.expressive-code) {
+    margin: 0;
+  }
+  .layer :global(.expressive-code .frame) {
+    border-radius: 0;
+    box-shadow: none;
+  }
+  .layer :global(.expressive-code pre) {
+    border: 0;
+    background: transparent;
+    font-size: 0.8rem;
+  }
+  .layer :global(.expressive-code .copy) {
+    display: none;
+  }
+  .step {
+    margin: 0;
+    height: 2.4rem;
+    display: flex;
+    align-items: center;
+    padding-inline-start: 1.6rem;
+    position: relative;
+    font-size: var(--sl-text-xs);
+    font-family: var(--sl-font-mono);
+    color: var(--sl-color-gray-3);
+  }
+  .step::before {
+    content: '';
+    position: absolute;
+    left: 0.95rem;
+    top: 0;
+    bottom: 0;
+    width: 2px;
+    background: linear-gradient(180deg, var(--cm-teal), var(--cm-indigo));
+    opacity: 0.7;
+  }
+  .step span {
+    padding-inline-start: 0.6rem;
+  }
+
+  /* Stats */
+  .stats {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    border: 1px solid var(--cm-border-strong);
+    border-radius: var(--cm-radius);
+    background: color-mix(in srgb, var(--cm-surface) 70%, transparent);
+    overflow: hidden;
+  }
+  @media (min-width: 50rem) {
+    .stats {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+  }
+  .stats div {
+    padding: 1.4rem 1.5rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+    border-inline-end: 1px solid var(--cm-border);
+    border-bottom: 1px solid var(--cm-border);
+  }
+  .stats strong {
+    font-size: 1.9rem;
+    letter-spacing: -0.03em;
+    color: var(--sl-color-white);
+    font-weight: 700;
+  }
+  .stats span {
+    font-size: var(--sl-text-sm);
+    line-height: 1.4;
+  }
+
+  /* Sections */
+  .block {
+    padding-block: clamp(3.5rem, 8vw, 6rem) 0;
+  }
+  .section-head {
+    max-width: 44rem;
+    margin-bottom: 2.25rem;
+  }
+  .kicker {
+    margin: 0 0 0.6rem;
+    font-size: var(--sl-text-sm);
+    font-weight: 650;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--sl-color-accent);
+  }
+  .section-head h2,
+  .migrate h2,
+  .cta h2 {
+    font-size: clamp(1.8rem, 3.6vw, 2.6rem);
+    line-height: 1.12;
+    letter-spacing: -0.035em;
+    font-weight: 720;
+  }
+  .section-head p:not(.kicker),
+  .migrate p:not(.kicker) {
+    margin: 1rem 0 0;
+    font-size: 1.05rem;
+    line-height: 1.65;
+  }
+
+  /* Pipeline */
+  .pipeline {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    display: grid;
+    gap: 1rem;
+    position: relative;
+  }
+  @media (min-width: 56rem) {
+    .pipeline {
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+    }
+    .pipeline::before {
+      content: '';
+      position: absolute;
+      top: 2.15rem;
+      left: 2rem;
+      right: 2rem;
+      height: 2px;
+      background: linear-gradient(90deg, transparent, var(--cm-teal), var(--cm-indigo), transparent);
+      background-size: 200% 100%;
+      animation: flow 6s linear infinite;
+      opacity: 0.7;
+    }
+  }
+  @keyframes flow {
+    from {
+      background-position: 200% 0;
+    }
+    to {
+      background-position: 0 0;
+    }
+  }
+  .pipeline li {
+    position: relative;
+    padding: 1.25rem;
+    border-radius: var(--cm-radius);
+    border: 1px solid var(--cm-border-strong);
+    background: var(--cm-surface);
+  }
+  .stage-icon {
+    display: inline-grid;
+    place-items: center;
+    width: 2.4rem;
+    height: 2.4rem;
+    border-radius: 11px;
+    background: var(--cm-gradient-solid);
+    color: #fff;
+    font-size: 1.2rem;
+    position: relative;
+  }
+  .stage-n {
+    float: right;
+    font-family: var(--sl-font-mono);
+    font-size: var(--sl-text-xs);
+    color: var(--sl-color-gray-3);
+  }
+  .pipeline h3 {
+    margin-top: 0.9rem;
+    font-size: 1.05rem;
+  }
+  .pipeline p {
+    margin: 0.4rem 0 0;
+    font-size: var(--sl-text-sm);
+    line-height: 1.55;
+  }
+
+  /* Features */
+  .features {
+    display: grid;
+    gap: 1rem;
+  }
+  @media (min-width: 40rem) {
+    .features {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+  @media (min-width: 64rem) {
+    .features {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+  }
+  .feature {
+    display: block;
+    padding: 1.4rem;
+    border-radius: var(--cm-radius);
+    border: 1px solid var(--cm-border-strong);
+    background: var(--cm-surface);
+    text-decoration: none;
+    color: inherit;
+    transition: border-color 0.2s ease, transform 0.2s ease, background 0.2s ease;
+  }
+  .feature:hover {
+    border-color: color-mix(in srgb, var(--cm-teal) 60%, transparent);
+    transform: translateY(-2px);
+    background: var(--cm-surface-2);
+  }
+  .feature-icon {
+    display: inline-grid;
+    place-items: center;
+    width: 2.2rem;
+    height: 2.2rem;
+    border-radius: 10px;
+    color: var(--sl-color-accent);
+    background: color-mix(in srgb, var(--sl-color-accent) 13%, transparent);
+    font-size: 1.15rem;
+  }
+  .feature h3 {
+    margin-top: 0.9rem;
+    font-size: 1.05rem;
+  }
+  .feature p {
+    margin: 0.45rem 0 0;
+    font-size: var(--sl-text-sm);
+    line-height: 1.6;
+  }
+
+  /* Comparison */
+  .compare-grid {
+    display: grid;
+    gap: 1rem;
+  }
+  @media (min-width: 60rem) {
+    .compare-grid {
+      grid-template-columns: 1.3fr 1fr;
+    }
+  }
+  .panel {
+    padding: 1.6rem;
+    border-radius: var(--cm-radius);
+    border: 1px solid var(--cm-border-strong);
+    background: var(--cm-surface);
+  }
+  .panel.highlight {
+    background:
+      radial-gradient(120% 120% at 100% 0%, var(--cm-glow-b), transparent 60%),
+      var(--cm-surface);
+  }
+  .panel h3 {
+    font-size: 1rem;
+    margin-bottom: 1.2rem;
+  }
+  .bars {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    display: grid;
+    gap: 0.9rem;
+  }
+  .bars li {
+    display: grid;
+    grid-template-columns: 11rem 1fr 10.5rem;
+    align-items: center;
+    gap: 0.9rem;
+    font-size: var(--sl-text-sm);
+  }
+  @media (max-width: 40rem) {
+    .bars li {
+      grid-template-columns: 1fr auto;
+    }
+    .bar-track {
+      grid-column: 1 / -1;
+      order: 3;
+    }
+  }
+  .bar-label {
+    color: var(--sl-color-gray-1);
+    font-weight: 550;
+  }
+  .bar-track {
+    height: 0.7rem;
+    border-radius: 999px;
+    background: var(--sl-color-gray-6);
+    overflow: hidden;
+  }
+  .bar {
+    display: block;
+    height: 100%;
+    width: var(--w);
+    border-radius: 999px;
+    background: var(--sl-color-gray-4);
+  }
+  .ours .bar {
+    background: var(--cm-gradient-solid);
+  }
+  .ours .bar-label,
+  .ours .bar-value {
+    color: var(--sl-color-white);
+    font-weight: 650;
+  }
+  .bar-value {
+    text-align: end;
+    font-variant-numeric: tabular-nums;
+  }
+  .foot {
+    margin: 1.2rem 0 0;
+    font-size: var(--sl-text-xs);
+    color: var(--sl-color-gray-3);
+    line-height: 1.6;
+  }
+  .duel {
+    display: grid;
+    gap: 1.2rem;
+  }
+  .duel div {
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+  }
+  .duel strong {
+    font-size: 2.4rem;
+    letter-spacing: -0.04em;
+    line-height: 1;
+    color: var(--sl-color-white);
+  }
+  .duel span {
+    font-size: var(--sl-text-sm);
+  }
+  .compare-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 1.5rem;
+    margin-top: 1.4rem;
+  }
+  .compare-links a,
+  .mini-head a {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    color: var(--sl-color-accent);
+    text-decoration: none;
+    font-weight: 600;
+    font-size: var(--sl-text-sm);
+  }
+
+  /* Frameworks */
+  .frameworks {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.75rem;
+  }
+  @media (min-width: 48rem) {
+    .frameworks {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+  }
+  @media (min-width: 64rem) {
+    .frameworks {
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+    }
+  }
+  .frameworks a {
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+    padding: 0.9rem 1rem;
+    border-radius: var(--cm-radius-sm);
+    border: 1px solid var(--cm-border-strong);
+    background: var(--cm-surface);
+    text-decoration: none;
+    transition: border-color 0.2s ease;
+  }
+  .frameworks a:hover {
+    border-color: var(--sl-color-accent);
+  }
+  .frameworks strong {
+    color: var(--sl-color-white);
+    font-size: var(--sl-text-sm);
+  }
+  .frameworks span {
+    color: var(--sl-color-gray-3);
+    font-size: var(--sl-text-xs);
+  }
+
+  /* Migrate */
+  .migrate {
+    display: grid;
+    gap: 2rem;
+    align-items: center;
+    margin-top: clamp(3.5rem, 8vw, 6rem);
+    padding: clamp(1.75rem, 4vw, 3rem);
+    border-radius: calc(var(--cm-radius) + 6px);
+    border: 1px solid var(--cm-border-strong);
+    background:
+      radial-gradient(80% 140% at 0% 0%, var(--cm-glow-a), transparent 60%),
+      radial-gradient(80% 140% at 100% 100%, var(--cm-glow-b), transparent 60%),
+      var(--cm-surface);
+  }
+  @media (min-width: 60rem) {
+    .migrate {
+      grid-template-columns: 1.4fr 1fr;
+    }
+  }
+  .migrate .button {
+    margin-top: 1.6rem;
+  }
+  .install.big {
+    margin: 0;
+    justify-self: start;
+    font-size: 1.05rem;
+    padding: 0.9rem 0.8rem 0.9rem 1.2rem;
+  }
+
+  /* Releases and roadmap */
+  .split {
+    display: grid;
+    gap: 2.5rem;
+  }
+  @media (min-width: 60rem) {
+    .split {
+      grid-template-columns: 1fr 1fr;
+    }
+  }
+  .mini-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    margin-bottom: 1rem;
+  }
+  .mini-head h2 {
+    font-size: 1.35rem;
+    letter-spacing: -0.02em;
+  }
+  .release-list,
+  .now-list {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    display: grid;
+    gap: 0.6rem;
+  }
+  .release-list a,
+  .now-list a {
+    display: grid;
+    gap: 0.9rem;
+    align-items: start;
+    padding: 1rem 1.1rem;
+    border-radius: var(--cm-radius-sm);
+    border: 1px solid var(--cm-border-strong);
+    background: var(--cm-surface);
+    text-decoration: none;
+    color: inherit;
+    transition: border-color 0.2s ease;
+  }
+  .release-list a {
+    grid-template-columns: auto 1fr auto;
+  }
+  .release-list a:hover,
+  .now-list a:hover {
+    border-color: var(--sl-color-accent);
+  }
+  .version {
+    font-family: var(--sl-font-mono);
+    font-size: var(--sl-text-xs);
+    font-weight: 600;
+    padding: 0.2rem 0.5rem;
+    border-radius: 6px;
+    background: var(--sl-color-gray-6);
+    color: var(--sl-color-white);
+  }
+  .version.minor,
+  .version.major {
+    background: var(--cm-gradient-solid);
+    color: #fff;
+  }
+  .release-body {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    min-width: 0;
+  }
+  .release-body strong,
+  .now-list strong {
+    color: var(--sl-color-white);
+  }
+  .release-body span,
+  .now-list a > span:last-child {
+    font-size: var(--sl-text-sm);
+    line-height: 1.5;
+  }
+  .release-list time {
+    font-size: var(--sl-text-xs);
+    color: var(--sl-color-gray-3);
+    white-space: nowrap;
+  }
+  .now-list a {
+    gap: 0.3rem;
+  }
+  .area {
+    font-size: var(--sl-text-xs);
+    font-weight: 650;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--sl-color-accent);
+  }
+
+  /* Closing call to action */
+  .cta {
+    text-align: center;
+    padding-block: clamp(4rem, 9vw, 7rem) 1rem;
+  }
+  .cta p {
+    margin: 1rem auto 0;
+    max-width: 34rem;
+    font-size: 1.05rem;
+  }
+  .cta .actions {
+    justify-content: center;
+  }
+</style>

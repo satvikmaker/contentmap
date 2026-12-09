@@ -1,0 +1,98 @@
+---
+title: Features
+description: Everything contentmap does today, grouped by what it's for, with the release that introduced each feature and where it's documented.
+sidebar:
+  order: 2
+---
+
+Everything contentmap does as of 1.2, grouped by what it's for. **Since** is the release that introduced a feature; the [release history](/contentmap/docs/project/release-history/) has the detail of each one. What's being built next is on the [roadmap](/contentmap/roadmap/).
+
+## Content in
+
+| Feature | What it does | Since | Docs |
+| --- | --- | --- | --- |
+| Built-in parsers | Markdown with frontmatter, YAML, JSON, JSONC, TOML and raw text, chosen by file extension | 0.1 | [Custom parsers](/contentmap/docs/guides/custom-parsers/) |
+| Several documents per file | A YAML or JSON file whose root is an array becomes one document per item | 0.1 | [Custom parsers](/contentmap/docs/guides/custom-parsers/) |
+| Remote content | `http()` loads documents from an API, revalidates with ETags, rebuilds only when the response actually changed, and keeps credentials out of the cache | 0.1 | [Remote content](/contentmap/docs/guides/remote-content/) |
+| Offline builds | `--frozen` refuses the network and builds from the cached response, failing if there isn't one | 0.1 | [Remote content](/contentmap/docs/guides/remote-content/) |
+| Your own sources | `defineLoader` for any API or database, `defineParser` for any file format | 0.1 | [Custom parsers](/contentmap/docs/guides/custom-parsers/) |
+
+## Validation
+
+| Feature | What it does | Since | Docs |
+| --- | --- | --- | --- |
+| Any Standard Schema validator | zod, valibot, arktype and effect, all four tested for parity | 0.1 | [Schemas](/contentmap/docs/guides/schemas/) |
+| Fails the build by default | A document that violates its schema stops the build instead of being emitted | 0.1 | [Schemas](/contentmap/docs/guides/schemas/) |
+| Severity policies | `onValidationError` and `onUnknownField` choose between failing, warning, skipping and ignoring | 0.1 | [Schemas](/contentmap/docs/guides/schemas/) |
+| A strict config | `defineConfig` rejects options that don't exist, so a typo is an error rather than a silent default | 0.2 | [Configuration](/contentmap/docs/reference/configuration/) |
+| Diagnostics | Grouped by kind, with code frames, did-you-mean hints and `--json` output for CI | 0.1 | [Diagnostics and CI](/contentmap/docs/guides/diagnostics-and-ci/) |
+
+## Output and querying
+
+| Feature | What it does | Since | Docs |
+| --- | --- | --- | --- |
+| A module per document | Bodies load only when a page asks for one; listing never touches them | 0.1 | [How it works](/contentmap/docs/start/how-it-works/) |
+| Typed projections | `select()` narrows the row type, while `where`, `sortBy` and `groupBy` still reach the whole index | 0.1 | [Querying](/contentmap/docs/guides/querying/) |
+| Generated types | `contentmap/generated` is typed from your schemas and transforms, with no `any` | 0.1 | [Querying](/contentmap/docs/guides/querying/) |
+| Unique output files | Two documents can never be written to the same file, whatever their ids contain | 0.3 | [How it works](/contentmap/docs/start/how-it-works/) |
+| A 684-byte runtime | No dependencies, no `eval`, no `Proxy`; runs under a strict CSP and on React Native | 0.1 | [Runtime](/contentmap/docs/reference/runtime/) |
+
+## Transforms
+
+| Feature | What it does | Since | Docs |
+| --- | --- | --- | --- |
+| The transform context | `markdown()`, `mdx()`, `plain()`, `excerpt()`, `toc()`, `readingTime()`, `image()`, `asset()` and more | 0.1 | [Transforms](/contentmap/docs/guides/transforms/) |
+| References | Cross-collection lookups with cycle detection, and `siblings()` for related posts and previous/next | 0.1 | [References](/contentmap/docs/guides/references/) |
+| `ctx.sourcePath` | The absolute path of a document's file, for transforms that `stat` it or ask git about it | 1.1 | [Transforms](/contentmap/docs/guides/transforms/) |
+
+## Rendering
+
+| Feature | What it does | Since | Docs |
+| --- | --- | --- | --- |
+| Markdown with marked | `@contentmap/markdown`, with heading ids and a table of contents | 0.1 | [@contentmap/markdown](/contentmap/docs/packages/markdown/) |
+| remark and rehype | `@contentmap/unified` runs your plugins; `[plugin, options]` tuples since 1.1 | 0.1 | [@contentmap/unified](/contentmap/docs/packages/unified/) |
+| MDX | `@contentmap/mdx` compiles JSX, component imports and value exports at build time | 0.4 | [@contentmap/mdx](/contentmap/docs/packages/mdx/) |
+| mdx-bundler compatibility | `compat: 'mdx-bundler'` renders under `getMDXComponent`, so existing pages port unchanged | 1.1 | [@contentmap/mdx](/contentmap/docs/packages/mdx/) |
+| Syntax highlighting | `@contentmap/shiki` colours code at build time with VS Code grammars, light and dark | 0.5 | [@contentmap/shiki](/contentmap/docs/packages/shiki/) |
+
+## Images and assets
+
+| Feature | What it does | Since | Docs |
+| --- | --- | --- | --- |
+| Image dimensions | Read at build time, so pages don't jump as images load | 0.1 | [Images and assets](/contentmap/docs/guides/images-and-assets/) |
+| Placeholders | `@contentmap/image` adds thumbhash placeholders that need no client JavaScript | 0.1 | [@contentmap/image](/contentmap/docs/packages/image/) |
+| Assets | Content-hashed copying, URLs rewritten in rendered HTML, orphans cleaned up | 0.1 | [Images and assets](/contentmap/docs/guides/images-and-assets/) |
+
+## Building
+
+| Feature | What it does | Since | Docs |
+| --- | --- | --- | --- |
+| The CLI | `build`, `dev`, `check`, `clean` and `init`; `init` detects your framework | 0.1 | [CLI](/contentmap/docs/reference/cli/) |
+| Incremental builds | A transform cache keyed by content digest, never by modification time alone | 0.1 | [Watch mode and caching](/contentmap/docs/guides/watch-and-cache/) |
+| Watch mode | Debounced and coalesced, one build at a time; a broken config keeps the last good output | 0.1 | [Watch mode and caching](/contentmap/docs/guides/watch-and-cache/) |
+| `afterBuild` | A hook with every document in hand, for search indexes, feeds and tag counts | 1.1 | [After the build](/contentmap/docs/guides/after-build/) |
+| Search indexes | `@contentmap/search` builds Pagefind, Orama or MiniSearch indexes, keeping bodies searchable without shipping them | 1.2 | [Search](/contentmap/docs/guides/search/) |
+
+## Frameworks
+
+| Feature | What it does | Since | Docs |
+| --- | --- | --- | --- |
+| Five integrations | Vite (and the frameworks built on it), Next.js on Turbopack and webpack, Nuxt, Astro, webpack and Rspack | 0.1 | [Frameworks](/contentmap/docs/frameworks/) |
+| Proven in CI | An example application for each integration is built with its real toolchain on every commit | 0.1 | [Frameworks](/contentmap/docs/frameworks/) |
+| Production builds fail on invalid content | Every integration stops on exactly what stops `contentmap build`, and shows the error in development without stopping the server | 1.1 | [Diagnostics and CI](/contentmap/docs/guides/diagnostics-and-ci/) |
+| Fresh server-rendered pages in dev | Content edits reach SSR and `load()` on every Vite from 5 to 8, and unrelated edits don't rebuild content | 1.2.1 | [Vite](/contentmap/docs/frameworks/vite/) |
+
+## Moving over
+
+| Feature | What it does | Since | Docs |
+| --- | --- | --- | --- |
+| The migration codemod | `npx @contentmap/migrate` converts a Contentlayer, Velite or Content Collections config and reports what needs a human | 0.1 | [Migrating](/contentmap/docs/migrate/) |
+| Real-project hardening | Carries helpers and imports across, keeps document shapes, and turns completion callbacks into `afterBuild` | 1.1 | [Migrating](/contentmap/docs/migrate/) |
+
+## Stability
+
+| Feature | What it does | Since | Docs |
+| --- | --- | --- | --- |
+| Semver | The API is frozen; anything being removed is deprecated first, with its replacement named | 1.0 | [Stability](/contentmap/docs/project/stability/) |
+| A recorded API | Every exported symbol of every package is snapshotted under `api/` and checked in CI | 1.0 | [Stability](/contentmap/docs/project/stability/) |
+| Cross-platform CI | Linux, macOS and Windows, on Node 22 and 24 | 0.1 | [Contributing](/contentmap/docs/project/contributing/) |

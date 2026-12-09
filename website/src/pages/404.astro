@@ -1,0 +1,29 @@
+---
+// The not-found page. Starlight's own 404 route is off (disable404Route in
+// astro.config.mjs) so this page doesn't also come out of the docs collection.
+import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro'
+
+const base = import.meta.env.BASE_URL.replace(/\/$/, '')
+---
+
+<StarlightPage
+  frontmatter={{
+    title: 'Page not found',
+    description: "The page you asked for isn't here.",
+    template: 'splash',
+    pagefind: false,
+    hero: {
+      title: 'Page not found',
+      tagline: 'The page may have moved when the docs were reorganised, or the link may have a typo.',
+      actions: [
+        { text: 'Go to the docs', link: `${base}/docs/`, icon: 'right-arrow' },
+        { text: 'Quick start', link: `${base}/docs/start/quick-start/`, variant: 'minimal' }
+      ]
+    }
+  }}
+>
+  <p>
+    Search (press <kbd>/</kbd>) finds any page by its title or content. If a link on this site sent you here,
+    <a href="https://github.com/satvikmaker/contentmap/issues/new">open an issue</a> with the address and it will be fixed.
+  </p>
+</StarlightPage>

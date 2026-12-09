@@ -1,0 +1,146 @@
+---
+title: contentmap vs Keystatic
+description: Keystatic is a git-based CMS with an editing UI; contentmap is a build-time content layer. Where each is stronger, and how to run both on the same files.
+sidebar:
+  order: 19
+  label: Keystatic
+---
+
+import { LinkCard } from '@astrojs/starlight/components'
+import BenchmarkVs from '~/components/BenchmarkVs.astro'
+
+[Keystatic](https://keystatic.com), by Thinkmill, is a CMS that keeps content as files in your repository. It gives editors an admin UI at `/keystatic`, which writes YAML, JSON, Markdoc and MDX files to the local disk or commits them to GitHub, and gives your app a Reader API, `createReader()`, to read those files back. `@keystatic/core` had 1.1 million npm downloads in the month to 9 December 2026; its latest release is 0.6.10 (17 November 2026), and the last commit to its repository was on 7 December 2026.
+
+Keystatic is a CMS first: its strength is editing. contentmap has no editing UI at all; its strength is the build. It validates every document in one pass, generates typed modules and queries, and does build-time work such as rendering and image measurement. The two are not exclusive. Keystatic's files are ordinary files, and contentmap reads them, so a project can keep Keystatic for editing and use contentmap as the layer the app reads from.
+
+## At a glance
+
+|                            | contentmap 1.2                                                 | Keystatic 0.6                                                          |
+| -------------------------- | -------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| What it is                 | a build-time content layer                                     | a CMS: an editing UI over files in your repository, and a Reader API   |
+| Editing UI                 | none                                                           | yes, for local files, a GitHub repository or Keystatic Cloud           |
+| Tied to                    | nothing: a CLI, plus integrations for Vite, Next.js, Nuxt, Astro and webpack | the UI mounts in Next.js, Astro or Remix; the reader runs in Node.js |
+| Schema                     | any [Standard Schema](https://standardschema.dev) validator    | Keystatic's `fields`, which drive both the editor and the reader       |
+| Invalid content            | the build fails, with every bad document reported              | the editor validates on save; the reader throws when it reads an invalid entry |
+| A link to a deleted entry  | `ctx.reference()` fails the build, naming the file             | `fields.relationship` stores the slug; nothing checks it still exists  |
+| Reading content            | generated modules: typed queries over an index, `load()` for one document | `reader.collections.posts.all()`, `.read(slug)` and `.list()`, which read and parse files when called |
+| Formats                    | Markdown, MDX, YAML, JSON, TOML, and custom parsers            | YAML or JSON data, with Markdoc or MDX content fields                  |
+| Rendering                  | opt-in at build time: marked, unified, MDX, shiki              | the reader returns a Markdoc node or an MDX string, rendered in your page |
+| Images                     | `ctx.image()`: dimensions and a thumbhash placeholder          | `fields.image` uploads the file and stores its path                    |
+| Activity, as of 9 Dec 2026 | 1.2.1 released 9 Dec 2026                                      | 0.6.10 released 17 Nov 2026; last commit 7 Dec 2026                    |
+
+The Keystatic rows were read from the published `@keystatic/core` 0.6.10 package and its documentation. The validation and relationship rows were checked by reading the same files with Keystatic's reader and with contentmap on 9 December 2026.
+
+## Measured
+
+<BenchmarkVs tool="keystatic" reason="Keystatic is a CMS whose reader reads files when your app calls it; there is no build step of its own to set against contentmap's, so it isn't in the head-to-head benchmark." />
+
+## Where contentmap is better
+
+### Every document is checked, every build
+
+Keystatic validates in two places: the editor, when someone saves, and the reader, when a page reads an entry. Content that never passes through the editor, such as a text-editor change, a merge or a bulk find-and-replace, is checked only when a page happens to read it. With `publishedDate: 5` in one post, Keystatic's reader throws as that page renders:
+
+```txt
+Invalid data for "second-post" in collection "posts":
+publishedDate: Must be a string
+```
+
+contentmap validates the whole corpus before anything renders and reports every problem at once, with the file, line and field. `contentmap check` does the same in CI without writing anything, so a pull request that breaks content fails before it merges. See [diagnostics and CI](/contentmap/docs/guides/diagnostics-and-ci/).
+
+### References are checked
+
+`fields.relationship({ collection: 'authors' })` lets an editor pick an existing author, and stores the slug. Delete or rename that author later and the post still holds the old slug: the reader returns it, and `reader.collections.authors.read()` of it returns `null`. In contentmap the transform checks the link:
+
+```ts
+// in the posts collection
+transform: async (doc, ctx) => ({
+  ...doc,
+  author: await ctx.reference(authors, doc.author)
+})
+```
+
+and a missing author fails the build:
+
+```txt
+  Transform (1)
+  └─ second-post.mdoc
+                  "john-smith" not found in collection "authors"
+                  1 document(s) in that collection.
+```
+
+See [references](/contentmap/docs/guides/references/).
+
+### Listing reads an index, not the files
+
+`reader.collections.posts.all()` reads and parses every entry when it is called (memoised per request under React Server Components). contentmap does that once, in the build, and generates an index of light fields and one module per document:
+
+```ts
+import { posts } from 'contentmap/generated'
+
+const list = posts
+  .select('title', 'slug', 'publishedDate')
+  .where(post => !post.draft)
+  .sortBy('publishedDate', 'desc')
+  .all()
+```
+
+`select()` narrows the row type to the fields you asked for, and bodies only load with `posts.load(id)`. See [querying](/contentmap/docs/guides/querying/).
+
+### Build-time work
+
+The reader hands you a Markdoc node or an MDX string, and rendering, excerpts, reading time and image sizes are your page's job. contentmap's transforms do them once per document in the build: `ctx.markdown()`, `ctx.mdx()`, `ctx.excerpt()`, `ctx.readingTime()`, and `ctx.image()`, which reads an image's dimensions and makes a placeholder so pages don't jump as images load. A Markdoc file can be validated against your tags in the transform too, so an unknown tag fails the build instead of a page. [Search indexes](/contentmap/docs/guides/search/) and an [`afterBuild`](/contentmap/docs/guides/after-build/) hook for feeds run on the same documents.
+
+### Reading Keystatic's files takes three lines
+
+Keystatic writes entries as frontmatter and a body, in `.mdoc`, `.mdx` or `.md` files, and data as `.yaml` or `.json`. contentmap reads all of them; Markdoc's `.mdoc` needs the built-in frontmatter parser registered under that extension:
+
+```ts title="contentmap.config.ts"
+import { defineCollection, defineConfig, defineParser, frontmatterParser } from 'contentmap'
+import { z } from 'zod'
+
+const markdoc = defineParser({ ...frontmatterParser, name: 'markdoc', extensions: ['.mdoc'] })
+
+const authors = defineCollection({
+  directory: 'content/authors',
+  include: '*/index.yaml',
+  schema: z.object({ name: z.string(), bio: z.string().default('') })
+})
+
+const posts = defineCollection({
+  directory: 'content/posts',
+  include: '*.mdoc',
+  schema: z.object({
+    title: z.string(),
+    publishedDate: z.coerce.date(),
+    author: z.string(),
+    draft: z.boolean().default(false),
+    content: z.string()
+  }),
+  transform: async (doc, ctx) => ({
+    ...doc,
+    slug: ctx.meta.slug,
+    author: await ctx.reference(authors, doc.author)
+  })
+})
+
+export default defineConfig({ parsers: [markdoc], collections: { authors, posts } })
+```
+
+It was checked on 9 December 2026 against entries in Keystatic's on-disk format, which Keystatic's own reader read back unchanged. The [migration guide](/contentmap/docs/migrate/from-keystatic/) maps each field type.
+
+### Framework-independent output
+
+`contentmap build` writes ordinary ES modules, so the same collections serve Next.js, a Vite framework, Nuxt or Astro, and a plain Node script. contentmap is 1.x under semver, with every exported symbol recorded under [`api/`](https://github.com/satvikmaker/contentmap/tree/main/api) and CI on Linux, macOS and Windows; Keystatic is pre-1.0.
+
+## Where Keystatic is the better choice
+
+- **People who don't edit files.** If writers, marketers or clients change content, Keystatic gives them forms, a rich-text editor and image uploads, and commits their work to GitHub for them. contentmap has no editing UI, and none is on the roadmap; it expects content to arrive as files.
+- **Editing in production through GitHub.** Keystatic's GitHub mode lets someone edit on the deployed site, on a branch, without a local checkout.
+- **Components editors can insert.** Keystatic's Markdoc and MDX fields take content components, which editors insert into a document from the editor.
+
+A project with any of those needs keeps Keystatic for them. contentmap can still be the layer the app reads, on the same files.
+
+## Moving over
+
+<LinkCard title="Migrating from Keystatic" href="/contentmap/docs/migrate/from-keystatic/" description="Replace the Reader API with contentmap's generated modules, keep the Keystatic admin UI if your editors use it, and map each field type to a schema." />

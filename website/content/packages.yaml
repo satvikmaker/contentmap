@@ -1,0 +1,79 @@
+# Every package contentmap publishes. The site's package catalogue and the
+# docs' packages overview read this file.
+- name: contentmap
+  slug: contentmap
+  group: Core
+  summary: The builder, the CLI and the 684-byte runtime. Parsers, validation, transforms, caching, watch mode, remote sources.
+  install: npm i contentmap zod
+
+- name: '@contentmap/vite'
+  slug: vite
+  group: Frameworks
+  summary: One plugin for Vite, SvelteKit, SolidStart, Qwik, React Router, TanStack Start and Analog.
+  install: npm i -D @contentmap/vite
+
+- name: '@contentmap/next'
+  slug: next
+  group: Frameworks
+  summary: Next.js on Turbopack and webpack alike. A build fails on exactly what fails contentmap build.
+  install: npm i -D @contentmap/next
+
+- name: '@contentmap/nuxt'
+  slug: nuxt
+  group: Frameworks
+  summary: A Nuxt module that builds content before Nitro and reloads it in dev.
+  install: npm i -D @contentmap/nuxt
+
+- name: '@contentmap/astro'
+  slug: astro
+  group: Frameworks
+  summary: A loader for Astro's content layer, so getCollection() serves contentmap collections.
+  install: npm i @contentmap/astro
+
+- name: '@contentmap/webpack'
+  slug: webpack
+  group: Frameworks
+  summary: A plugin for webpack and Rspack.
+  install: npm i -D @contentmap/webpack
+
+- name: '@contentmap/markdown'
+  slug: markdown
+  group: Rendering
+  summary: The light Markdown renderer, built on marked. ctx.markdown() in one line.
+  install: npm i @contentmap/markdown
+
+- name: '@contentmap/unified'
+  slug: unified
+  group: Rendering
+  summary: The remark and rehype pipeline, for projects that need its plugin ecosystem.
+  install: npm i @contentmap/unified
+
+- name: '@contentmap/mdx'
+  slug: mdx
+  group: Rendering
+  summary: MDX compiled at build time — components in, values out — with an mdx-bundler compatibility mode.
+  install: npm i @contentmap/mdx
+
+- name: '@contentmap/shiki'
+  slug: shiki
+  group: Rendering
+  summary: Syntax highlighting with VS Code grammars and themes, light and dark, at build time.
+  install: npm i @contentmap/shiki
+
+- name: '@contentmap/image'
+  slug: image
+  group: Assets and search
+  summary: Image dimensions read at build time and 21-byte thumbhash placeholders, so pages stop jumping.
+  install: npm i @contentmap/image
+
+- name: '@contentmap/search'
+  slug: search
+  group: Assets and search
+  summary: Pagefind, Orama and MiniSearch indexes built from your collections, bodies searchable without being shipped.
+  install: npm i @contentmap/search
+
+- name: '@contentmap/migrate'
+  slug: migrate
+  group: Tooling
+  summary: A codemod from Contentlayer, Velite and Content Collections. Your original config is never touched.
+  install: npx @contentmap/migrate

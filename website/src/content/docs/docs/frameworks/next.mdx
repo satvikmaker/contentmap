@@ -1,0 +1,187 @@
+---
+title: Next.js
+description: '@contentmap/next wraps next.config so content builds on Turbopack and webpack alike. Setup, server components, dev and production behaviour.'
+sidebar:
+  order: 2
+---
+import { Steps } from '@astrojs/starlight/components'
+import Install from '~/components/Install.astro'
+
+`@contentmap/next` exports `withContentmap`, a wrapper for your Next config. It builds content while Next loads its config, before any bundler starts, so it behaves the same on Turbopack and on webpack.
+
+<Install pkg="contentmap zod @contentmap/next" />
+
+`next` is a peer dependency in the range `^13 || ^14 || ^15 || ^16`. The example CI builds uses Next 16.
+
+## Set up
+
+<Steps>
+
+1. Wrap your config:
+
+   ```ts title="next.config.ts"
+   import { withContentmap } from '@contentmap/next'
+
+   export default withContentmap({
+     // your Next config
+   })
+   ```
+
+2. Add the path alias to `tsconfig.json`. Next resolves `contentmap/generated` through `paths`, which both Turbopack and webpack read:
+
+   ```json title="tsconfig.json"
+   {
+     "compilerOptions": {
+       "paths": { "contentmap/generated": ["./.contentmap"] }
+     }
+   }
+   ```
+
+   `npx contentmap init` adds this for you. If your config sets `output.dir`, point the path there instead.
+
+3. Add `.contentmap` to `.gitignore`. It is generated on every build.
+
+</Steps>
+
+## Why a config wrapper
+
+Contentlayer's Next integration ran inside webpack. Turbopack runs no webpack plugins, and from Next 16 Turbopack is the default and a `webpack()` function in `next.config` fails there, so a plugin-based integration has nothing to hook into. `withContentmap` does its work while `next.config` is evaluated instead. No bundler is involved, so whichever one Next uses, and whatever replaces them, sees the same files already on disk.
+
+`withContentmap` returns your config with a non-enumerable `then` method. Next awaits the config, which waits for the first content build to finish. Anything that spreads or enumerates the config sees a plain object.
+
+## Import content
+
+Generated modules are ordinary ESM, so server components import them directly:
+
+```tsx title="app/page.tsx"
+import { posts } from 'contentmap/generated'
+
+// Reads the index only. Bodies live in per-document modules this never imports.
+export default function Home() {
+  const cards = posts.select('title', 'slug').sortBy('date', 'desc').all()
+  return (
+    <main>
+      <h1>Posts</h1>
+      <ul>
+        {cards.map(post => (
+          <li key={post.slug}>{post.title}</li>
+        ))}
+      </ul>
+    </main>
+  )
+}
+```
+
+That is the page in [`examples/next`](https://github.com/satvikmaker/contentmap/tree/main/examples/next), which CI builds. A page for one document finds it in the index and loads its module:
+
+```tsx title="app/posts/[slug]/page.tsx"
+import { notFound } from 'next/navigation'
+import { posts } from 'contentmap/generated'
+
+export function generateStaticParams() {
+  return posts.select('slug').all().map(post => ({ slug: post.slug }))
+}
+
+export default async function Post({ params }: { params: Promise<{ slug: string }> }) {
+  const { slug } = await params
+  const summary = posts.where({ slug }).first()
+  if (!summary) notFound()
+  const post = await posts.load(summary._meta.id)
+  return <article dangerouslySetInnerHTML={{ __html: post.html }} />
+}
+```
+
+This assumes a collection whose transform adds `slug` and `html`:
+
+```ts title="contentmap.config.ts"
+import { defineCollection, defineConfig } from 'contentmap'
+import { markdown } from '@contentmap/markdown'
+import { z } from 'zod'
+
+const posts = defineCollection({
+  directory: 'content/posts',
+  include: '**/*.md',
+  schema: z.object({ title: z.string(), date: z.coerce.date(), content: z.string() }),
+  transform: async (doc, ctx) => ({ ...doc, slug: ctx.meta.slug, html: await ctx.markdown() })
+})
+
+export default defineConfig({ collections: { posts }, renderer: markdown() })
+```
+
+`html` and `content` are heavy fields by default, so they stay out of the index and only `load()` brings them in. See [querying](/contentmap/docs/guides/querying/) and [rendering](/contentmap/docs/guides/rendering/), which covers MDX with `@contentmap/mdx`.
+
+:::caution[Client components]
+Importing a collection in a `'use client'` component sends its whole index to the browser. Query in a server component and pass the rows you need down as props.
+:::
+
+## In development
+
+`next dev` sets `NODE_ENV=development`, and `withContentmap` treats that as dev:
+
+- it builds once, then starts contentmap's own watcher and rebuilds on change;
+- a failed build prints the report to stderr and the dev server keeps running;
+- each successful build prints `contentmap: N document(s) in Xms` (turn this off with `logging: false`).
+
+The output is written to disk, where `next dev` picks up the changed modules.
+
+Next evaluates `next.config` more than once: `next dev` forks a child that evaluates it again, and a webpack build evaluates it per compiler. A module-level guard keyed on `config`, then `root`, then the working directory makes sure content builds once per process. It also skips building in two cases:
+
+- under `next start`, which serves an existing build;
+- in a dev process whose parent has exited (parent process id 1), the orphan `next dev` can leave behind.
+
+The check deliberately does not look for `dev` in the command line. Next 16 runs the dev server in a forked process that never sees the original arguments.
+
+## In production
+
+`next build` (any `NODE_ENV` other than `development`) builds once with no watcher. If the build has errors, `withContentmap` throws `BuildFailedError` with the same report `contentmap build` prints, and `next build` fails. It fails on exactly what makes the CLI exit 1; warnings do not fail it.
+
+## With other config plugins
+
+Put `withContentmap` last, so it wraps everything else. A wrapper that spreads the config it receives (`{ ...config }`) drops the non-enumerable `then`, and Next would no longer wait for the first build.
+
+```js title="next.config.js"
+const { withContentmap } = require('@contentmap/next')
+const withBundleAnalyzer = require('@next/bundle-analyzer')({
+  enabled: process.env.ANALYZE === 'true'
+})
+
+module.exports = () => {
+  const plugins = [withBundleAnalyzer, withContentmap]
+  return plugins.reduce((acc, next) => next(acc), {
+    // your Next config
+  })
+}
+```
+
+This is the shape of the migrated [tailwind-nextjs-starter-blog](/contentmap/docs/migrate/from-contentlayer/#a-real-migration-tailwind-nextjs-starter-blog), which loads the ESM-only package with `require` from a CommonJS config.
+
+## Options
+
+```ts
+withContentmap(nextConfig?, options?)
+```
+
+The second argument takes every [`BuilderOptions`](/contentmap/docs/reference/configuration/#builder-options) field (`config`, `root`, `outDir`, `cacheDir`, `concurrency`, `format`, `clean`, `onValidationError`, `frozen`, `dryRun`) plus:
+
+| Option | Type | Default | Description |
+| --- | --- | --- | --- |
+| `watch` | `boolean` | `true` | Watch and rebuild during `next dev`. Never applies to `next build`. |
+| `logging` | `boolean` | `true` | Print a line after each successful build. |
+
+```ts title="next.config.ts"
+import { withContentmap } from '@contentmap/next'
+
+export default withContentmap({ reactStrictMode: true }, { logging: false })
+```
+
+## How it is tested
+
+- [`examples/next`](https://github.com/satvikmaker/contentmap/tree/main/examples/next) is built twice on every CI run, with `next build` (Turbopack) and `next build --webpack`. Before each, the script deletes `public/search.json`; after each, it checks the config's `afterBuild` wrote it again.
+- [`adapters.test.ts`](https://github.com/satvikmaker/contentmap/blob/main/packages/contentmap/test/adapters.test.ts) checks a production build throws on an invalid document, dev reports it and carries on, and `afterBuild` writes the same file it writes under the CLI.
+- Two real applications have been migrated and built with `next build`: tailwind-nextjs-starter-blog (from Contentlayer) and neobrutalism-components (from Velite). See [migrating](/contentmap/docs/migrate/).
+
+## Caveats
+
+- **The tsconfig path is required.** Unlike the Vite, Nuxt and webpack integrations, `withContentmap` registers no alias; Next resolves the import through `tsconfig.json`.
+- **Delete the old content layer's config after migrating.** `next build` type-checks every file the tsconfig includes, so a leftover `contentlayer.config.ts` fails the build even though nothing imports it.
+- **Without the wrapper**, run `contentmap build && next build` and `contentmap dev` beside `next dev`. The output is identical.

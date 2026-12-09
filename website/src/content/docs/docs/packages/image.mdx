@@ -1,0 +1,123 @@
+---
+title: '@contentmap/image'
+description: Image dimensions read at build time and thumbhash placeholders, for ctx.image() and for images in rendered Markdown. sharp is optional.
+sidebar:
+  order: 6
+---
+import { Aside } from '@astrojs/starlight/components'
+import Install from '~/components/Install.astro'
+
+Reads the width and height of every image your content references, at build time, and makes a blurred placeholder for each. Setting `width` and `height` on an `<img>` is the difference between a page that settles and a page that jumps while it loads.
+
+<Install pkg="@contentmap/image" />
+
+Copying images, hashing their names and rewriting their URLs is done by core and needs no package. This one adds what core cannot do without a dependency: measuring them. See [images and assets](/contentmap/docs/guides/images-and-assets/) for the whole picture.
+
+## Use
+
+```ts title="contentmap.config.ts"
+import { defineCollection, defineConfig } from 'contentmap'
+import { image } from '@contentmap/image'
+import { z } from 'zod'
+
+const posts = defineCollection({
+  directory: 'content/posts',
+  include: '**/*.md',
+  schema: z.object({ title: z.string(), cover: z.string() }),
+  transform: async (doc, ctx) => ({
+    ...doc,
+    cover: await ctx.image(doc.cover)
+  })
+})
+
+export default defineConfig({
+  images: image(),
+  collections: { posts }
+})
+```
+
+```md title="content/posts/hello.md"
+---
+title: Hello
+cover: ./hello/cover.png
+---
+```
+
+`ctx.image(path)` resolves the path against the document's own file, copies the image into the public assets directory under a content-hashed name, measures it, and returns an `Image`:
+
+```ts
+{
+  src: '/_content/cover-1a2b3c4d.png',  // public URL
+  size: 48123,                          // bytes on disk
+  width: 1200,
+  height: 630,
+  format: 'png',
+  aspectRatio: 1.9047619047619047,       // width / height
+  placeholder: 'data:image/png;base64,…',
+  color: '#d5e1e7'                       // average colour
+}
+```
+
+`placeholder` and `color` are present only when a placeholder could be made; see [sharp](#sharp-is-optional). Where the copy goes and what it is called are set by `output.assets`, `output.assetsBase` and `output.assetsName`, described in the [assets guide](/contentmap/docs/guides/images-and-assets/#where-files-go).
+
+Render it with the dimensions and the placeholder as a background:
+
+```tsx
+<img
+  src={post.cover.src}
+  width={post.cover.width}
+  height={post.cover.height}
+  alt=""
+  style={{ backgroundImage: `url(${post.cover.placeholder})`, backgroundSize: 'cover' }}
+/>
+```
+
+## Images inside the body
+
+With `images` configured, every relative `<img>` in the HTML `ctx.markdown()` produces is measured as it is copied, and gets `width` and `height` attributes if it had neither:
+
+```html
+<!-- ![Cover](./img/cover.png) becomes -->
+<img src="/_content/cover-b3284f7c.png" alt="Cover" width="180" height="180">
+```
+
+An `<img>` that already sets `width` or `height` is left as written.
+
+## Options
+
+| Option | Default | What it does |
+| --- | --- | --- |
+| `placeholder` | `true` | Make a thumbhash placeholder. Set `false` to measure only. |
+| `sampleSize` | `100` | The longest edge, in pixels, of the copy decoded to compute the hash. thumbhash accepts at most 100 by 100, so a larger value produces no placeholder. |
+
+```ts
+images: image({ placeholder: false })
+```
+
+## How it measures
+
+Dimensions come from [image-size](https://github.com/image-size/image-size), which reads the file's header and never decodes the image, so measuring a large corpus is cheap. It is one package with no dependencies. A file it cannot read (an unknown format, a corrupt header) is still copied; it just comes back with zero dimensions rather than failing the document.
+
+## Placeholders
+
+A [thumbhash](https://evanw.github.io/thumbhash/) is a tiny hash of an image that expands to a recognisable blur, with alpha and an average colour. The expansion happens at build time: `placeholder` is a ready-made PNG data URI, so the client ships no decoder and no JavaScript.
+
+That data URI is an uncompressed PNG a few dozen pixels across, so it is kilobytes, not the hash's handful of bytes. It is an ordinary field, which means it travels in the collection's index unless you keep it out. If a list page shows a hundred covers, that is a hundred placeholders in the index; if the list never shows them, keep the image on a field that is in `heavy`, or split the placeholder into its own field and list that one in `heavy`. See [heavy fields](/contentmap/docs/guides/rendering/#keep-rendered-output-out-of-the-index).
+
+## sharp is optional
+
+A placeholder needs pixels, so it needs a decoder: [sharp](https://sharp.pixelplumbing.com). It is an **optional dependency** of this package, which npm, pnpm and yarn install by default, and it works wherever sharp publishes a prebuilt binary for your platform.
+
+When sharp is not there (installed with `--omit=optional`, or on a platform it has no binary for) nothing fails. You still get `src`, `size`, `width`, `height`, `format` and `aspectRatio`; `placeholder` and `color` are simply absent. To be sure it is installed, add it explicitly:
+
+<Install pkg="sharp" />
+
+sharp is large, which is why it is optional and used only to decode the small sample the hash is computed from. Measuring never touches it.
+
+## Without an image processor
+
+If `images` is not set, `ctx.image()` still copies the file and returns its `src` and `size`, but `width`, `height` and `aspectRatio` are `0` and `format` is taken from the extension. Images inside rendered HTML are copied and rewritten without dimensions. Nothing warns you, so if your pages rely on the dimensions, check that `images: image()` is in the config.
+
+<Aside type="note">
+`ctx.image()` and `ctx.asset()` take a path relative to the document. A URL (`https://…`), a rooted path (`/images/x.png`) or a file whose extension is not in the [asset allowlist](/contentmap/docs/guides/images-and-assets/#which-files-count-as-assets) is not resolved, and the call fails with `Image not found relative to this document` (`Asset not found…` from `ctx.asset()`). A path that resolves to no file fails with the file system's `ENOENT`. Files under `public/` are already served as they are; reference them directly instead.
+</Aside>

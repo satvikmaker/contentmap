@@ -1,0 +1,141 @@
+---
+title: '@contentmap/unified'
+description: The remark and rehype renderer, for projects that need the plugin ecosystem. Plugins with options, the pipeline order, raw HTML and its cost.
+sidebar:
+  order: 3
+---
+import { Aside } from '@astrojs/starlight/components'
+import Install from '~/components/Install.astro'
+
+A Markdown renderer built on [unified](https://unifiedjs.com): remark parses the Markdown, rehype turns it into HTML, and any plugin from either ecosystem can run in between. Reach for it when you need those plugins: math, custom directives, autolinked headings, `rehype-pretty-code`, or a plugin your project wrote. When you do not, [`@contentmap/markdown`](/contentmap/docs/packages/markdown/) is the lighter default.
+
+<Install pkg="@contentmap/unified" />
+
+## Use
+
+```ts title="contentmap.config.ts"
+import { defineCollection, defineConfig } from 'contentmap'
+import { unifiedRenderer } from '@contentmap/unified'
+import remarkMath from 'remark-math'
+import rehypeKatex from 'rehype-katex'
+import rehypeAutolinkHeadings from 'rehype-autolink-headings'
+import { z } from 'zod'
+
+const docs = defineCollection({
+  directory: 'content/docs',
+  include: '**/*.md',
+  schema: z.object({ title: z.string(), content: z.string() }),
+  transform: async (doc, ctx) => ({
+    ...doc,
+    html: await ctx.markdown(),
+    toc: await ctx.toc()
+  })
+})
+
+export default defineConfig({
+  renderer: unifiedRenderer({
+    remarkPlugins: [remarkMath],
+    rehypePlugins: [rehypeKatex, [rehypeAutolinkHeadings, { behavior: 'wrap' }]]
+  }),
+  collections: { docs }
+})
+```
+
+The package exports `unifiedRenderer` as both a named and a default export, and the `UnifiedOptions` and `UnifiedPlugin` types.
+
+## Options
+
+| Option | Default | What it does |
+| --- | --- | --- |
+| `gfm` | `true` | Adds `remark-gfm`: tables, strikethrough, task lists, footnotes, autolinks. |
+| `headingIds` | `true` | Adds `rehype-slug`, so every heading has an `id`. |
+| `allowDangerousHtml` | `false` | Passes raw HTML in the source through to the output. Needs `rehype-raw`; see [below](#raw-html). |
+| `remarkPlugins` | `[]` | remark plugins, run on the Markdown tree. |
+| `rehypePlugins` | `[]` | rehype plugins, run on the HTML tree. |
+
+Your plugins are added to the defaults, not swapped for them. To replace `remark-gfm` or `rehype-slug` with your own configuration, turn the default off (`gfm: false`, `headingIds: false`) and add the plugin yourself.
+
+## Plugins with options
+
+Each entry in `remarkPlugins` and `rehypePlugins` is a plugin, or a `[plugin, options]` tuple, the form every remark and rehype config in the ecosystem uses:
+
+```ts
+unifiedRenderer({
+  rehypePlugins: [
+    rehypeKatex,                                       // a plugin
+    [rehypeAutolinkHeadings, { behavior: 'wrap' }],    // a plugin and its options
+    [rehypeExternalLinks, { target: '_blank', rel: ['noopener'] }]
+  ]
+})
+```
+
+The tuple is spread into unified's `use(plugin, options)`. Before that was done, a `[plugin, options]` entry was read as a preset and every document failed; migrating a real site off Content Collections found it.
+
+<Aside type="caution" title="Typed rehype plugins and TypeScript in 1.2.1">
+The `UnifiedPlugin` type is narrower than the plugins it runs. A rehype plugin whose type declares a transformer over a specific tree, such as `rehype-raw` or `rehype-slug`, is reported as not assignable, so a config that `tsc` or `next build` type-checks fails there even though the build itself works. Until the type is widened, pass the list through `unknown[]`:
+
+```ts
+import { unifiedRenderer, type UnifiedPlugin } from '@contentmap/unified'
+
+const rehypePlugins = [rehypeKatex, [rehypeAutolinkHeadings, { behavior: 'wrap' }]] as unknown[] as UnifiedPlugin[]
+
+unifiedRenderer({ rehypePlugins })
+```
+
+remark plugins that return no transformer, `remark-gfm` among them, type-check as they are.
+</Aside>
+
+## The pipeline, in order
+
+```txt
+remark-parse
+remark-gfm                 (gfm: true)
+…your remarkPlugins
+remark-rehype
+rehype-raw                 (allowDangerousHtml: true)
+rehype-slug                (headingIds: true)
+…your rehypePlugins
+rehype-stringify
+```
+
+Because your rehype plugins run after `rehype-slug`, a plugin that needs heading ids, such as `rehype-autolink-headings`, sees them. The processor is assembled once, on the first document, frozen and reused for every document after it.
+
+## Headings and the table of contents
+
+`rehype-slug` assigns ids the way GitHub does. This renderer does not report headings itself, so `ctx.toc()` reads them back out of the rendered HTML and keeps the ids already there. Whatever a plugin does to a heading's id, the table of contents agrees with the page.
+
+## Raw HTML
+
+Raw HTML in the source is **dropped** by default, comments included. On content you do not control, passing it through is an XSS vector, so turning it on is a decision you make explicitly:
+
+```ts
+unifiedRenderer({ allowDangerousHtml: true })
+```
+
+It needs `rehype-raw`, an optional peer dependency, because parsing HTML inside Markdown brings in parse5 and most content does not need it:
+
+<Install pkg="rehype-raw" />
+
+Without it, the first render fails with ``allowDangerousHtml requires the `rehype-raw` package. Install it, or leave the option off.`` Only enable it for content you control.
+
+The excerpt marker is unaffected: `ctx.excerpt()` looks for `<!--more-->` in the source, so it works even though the comment never reaches the HTML.
+
+## Syntax highlighting
+
+Use [`@shikijs/rehype`](https://shiki.style/packages/rehype), or `rehype-pretty-code`, in `rehypePlugins`:
+
+```ts
+import rehypeShiki from '@shikijs/rehype'
+
+unifiedRenderer({
+  rehypePlugins: [[rehypeShiki, { themes: { light: 'github-light', dark: 'github-dark' } }]]
+})
+```
+
+[`@contentmap/shiki`](/contentmap/docs/packages/shiki/) is a marked extension for `@contentmap/markdown`. It does nothing here.
+
+## What it costs
+
+unified is the heavy option. It brings the remark and rehype tree with it, and each document goes through two syntax trees rather than one pass of marked. When you need the plugins, that is the price of them.
+
+One measured case: migrating [svgl](https://github.com/pheralb/svgl) (at commit `b496499`) off Content Collections, the contentmap side, through `@contentmap/vite` and this renderer, added 116 packages and 11.9 MB to a Svelte and Vite baseline, against 122 packages and 56.4 MB for Content Collections. The package counts are close because this renderer brings the remark and rehype tree with it; the size is what differs. The full conditions are in the [svgl case study](/contentmap/docs/migrate/from-content-collections/#a-real-migration-svgl). A project that does not need rehype plugins pays far less with `@contentmap/markdown`.
