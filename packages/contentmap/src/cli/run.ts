@@ -3,6 +3,7 @@ import { createBuilder } from '../builder.ts'
 import { ConfigError, notAFormat, notOneOf, SEVERITIES } from '../config/resolve.ts'
 import { codeFrame, DiagnosticBag, renderDiagnostics } from '../diagnostics/index.ts'
 import { init } from './init.ts'
+import { COMMANDS, detectPackageManager } from './package-manager.ts'
 import { cleanOutput } from '../write/emit.ts'
 import { resolveConfig } from '../config/resolve.ts'
 import { bold, cyan, dim, green, red, yellow } from '../utils/ansi.ts'
@@ -469,10 +470,11 @@ async function scaffold(options: BuilderOptions, values: Values): Promise<number
   process.stdout.write('\n')
   for (const note of result.notes) process.stdout.write(`  ${dim(note)}\n`)
 
+  const commands = COMMANDS[await detectPackageManager(root)]
   if (result.install.length > 0) {
-    process.stdout.write(`\n  Install: ${cyan(`npm i ${result.install.join(' ')}`)}\n`)
+    process.stdout.write(`\n  Install: ${cyan(commands.install(result.install))}\n`)
   }
-  process.stdout.write(`  Then:    ${cyan('npx contentmap build')}\n`)
+  process.stdout.write(`  Then:    ${cyan(commands.build)}\n`)
   return 0
 }
 

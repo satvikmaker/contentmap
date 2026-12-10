@@ -95,6 +95,41 @@ jobs:
       # had passed over, including a Nuxt module that never ran at all.
       - run: pnpm verify:examples
 
+  # Bun and Deno, run the way their users run contentmap: every package packed
+  # into a fresh project and driven by the runtime, then the example apps built
+  # by their own framework CLIs on it. This caught `contentmap dev` on Bun
+  # reloading a config with the old version of a file it imports.
+  runtimes:
+    name: ${{ matrix.runtime }} runtime
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        runtime: [bun, deno]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - if: matrix.runtime == 'bun'
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - if: matrix.runtime == 'deno'
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: node scripts/verify-runtime.mjs ${{ matrix.runtime }} project
+      - run: node scripts/verify-runtime.mjs ${{ matrix.runtime }} frameworks
+      # The whole test suite, on Deno. Not on Bun: Vitest's module runner loses
+      # zod's `z` export there, and 262 tests fail that pass on Bun itself.
+      - if: matrix.runtime == 'deno'
+        run: deno run -A node_modules/vitest/vitest.mjs run --typecheck.enabled=false
+
   bench:
     name: performance gates
     runs-on: ubuntu-latest

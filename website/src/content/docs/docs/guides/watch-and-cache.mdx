@@ -96,7 +96,7 @@ transform: async (post, ctx) => ({
 
 `fn` runs once. Its result is stored under a key made of three parts, and reused on any later build, in any process, while all three match:
 
-- **the config digest**: a hash of the config file, every file it imports at any depth, and the nearest lockfile (`pnpm-lock.yaml`, `package-lock.json`, `yarn.lock`, `bun.lock` or `bun.lockb`) at or above the project root. Any edit to them, even a comment, and any dependency upgrade invalidates every cached value, so neither an edited transform nor an upgraded highlighter serves results the old code computed;
+- **the config digest**: a hash of the config file, every file it imports at any depth, and the nearest lockfile (`pnpm-lock.yaml`, `package-lock.json`, `yarn.lock`, `bun.lock`, `bun.lockb` or `deno.lock`) at or above the project root. Any edit to them, even a comment, and any dependency upgrade invalidates every cached value, so neither an edited transform nor an upgraded highlighter serves results the old code computed;
 - **`input`**, serialised with stable key order. Make it everything the result depends on;
 - **`options.key`**, a string to tell two computations over the same input apart.
 

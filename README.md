@@ -78,7 +78,7 @@ npx contentmap init
 npx contentmap build
 ```
 
-`init` detects your framework, writes a config and a sample document, registers the tsconfig path and updates `.gitignore`. The [quick start](https://satvikmaker.github.io/contentmap/docs/start/quick-start/) walks through the rest.
+`init` detects your framework, writes a config and a sample document, registers the tsconfig path and updates `.gitignore`. On Bun, use `bun add` and `bunx --bun contentmap`; on Deno, `deno add npm:contentmap npm:zod` and `deno run -A npm:contentmap`. Both are tested in CI, see [Bun and Deno](https://satvikmaker.github.io/contentmap/docs/start/bun-and-deno/). The [quick start](https://satvikmaker.github.io/contentmap/docs/start/quick-start/) walks through the rest.
 
 ## Why contentmap
 
@@ -211,7 +211,7 @@ It reads your Contentlayer, Velite or Content Collections config, writes a conte
 
 ## Stability
 
-**1.x follows semver.** Every exported symbol of every package is recorded under [`api/`](api), and CI fails on a signature change that wasn't deliberate. Anything being removed is deprecated first, with its replacement named. CI runs Linux, macOS and Windows on Node 22 and 24. See [CONTRIBUTING.md](CONTRIBUTING.md).
+**1.x follows semver.** Every exported symbol of every package is recorded under [`api/`](api), and CI fails on a signature change that wasn't deliberate. Anything being removed is deprecated first, with its replacement named. CI runs Linux, macOS and Windows on Node 22 and 24, and checks Bun and Deno on every change. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Roadmap
 

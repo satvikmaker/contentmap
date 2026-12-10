@@ -44,7 +44,11 @@ export async function init(options: InitOptions): Promise<InitResult> {
   }
 
   const pkg = await readJson(join(root, 'package.json'))
-  const detected = detect(pkg)
+  // A Deno project may have no package.json at all: `deno add npm:astro`
+  // records the dependency in deno.json's imports instead.
+  const denoConfig = await readJson(join(root, 'deno.json'))
+  const installed = dependencyNames(pkg, denoConfig)
+  const detected = detect(installed)
   result.detected = detected.name
   result.notes.push(detected.hint)
 
@@ -65,12 +69,22 @@ export async function init(options: InitOptions): Promise<InitResult> {
     result.created.push(relativeName(detected.contentDir, 'posts/hello-world.md'))
   }
 
+  // Deno reads no tsconfig paths: its import map is where the alias goes, and
+  // it serves both the runtime and type checking, which finds the index.d.ts
+  // written beside index.js.
+  const deno = await addDenoImport(root)
+  if (deno.status === 'added') result.updated.push(deno.file)
+
   // Asked for only when it is missing: a second init used to ask again for
   // the alias the first one had already added.
   const alias = await addTsconfigPath(root)
   if (alias === 'added') result.updated.push('tsconfig.json')
-  else if (alias === 'missing') {
-    result.notes.push('Add "contentmap/generated": ["./.contentmap"] to compilerOptions.paths.')
+  else if (alias === 'missing' && deno.status === 'missing') {
+    result.notes.push(
+      process.versions['deno'] === undefined
+        ? 'Add "contentmap/generated": ["./.contentmap"] to compilerOptions.paths.'
+        : 'Add "contentmap/generated": "./.contentmap/index.js" to "imports" in deno.json.'
+    )
   }
 
   if (await addGitignore(root)) result.updated.push('.gitignore')
@@ -79,7 +93,6 @@ export async function init(options: InitOptions): Promise<InitResult> {
   // its integration. Scaffolding a project that cannot build, then failing on
   // the next command with "Cannot find module 'zod'", is a worse first run than
   // one extra line of output.
-  const installed = dependencyNames(pkg)
   for (const name of ['contentmap', 'zod', detected.integration]) {
     if (name !== undefined && !installed.has(name)) result.install.push(name)
   }
@@ -87,17 +100,20 @@ export async function init(options: InitOptions): Promise<InitResult> {
   return result
 }
 
-function dependencyNames(pkg: Record<string, unknown> | undefined): Set<string> {
+function dependencyNames(
+  pkg: Record<string, unknown> | undefined,
+  denoConfig: Record<string, unknown> | undefined
+): Set<string> {
   return new Set(
     Object.keys({
       ...(pkg?.['dependencies'] as Record<string, string> | undefined),
-      ...(pkg?.['devDependencies'] as Record<string, string> | undefined)
+      ...(pkg?.['devDependencies'] as Record<string, string> | undefined),
+      ...(denoConfig?.['imports'] as Record<string, string> | undefined)
     })
   )
 }
 
-function detect(pkg: Record<string, unknown> | undefined): Detected {
-  const deps = dependencyNames(pkg)
+function detect(deps: ReadonlySet<string>): Detected {
   const has = (name: string): boolean => deps.has(name)
 
   if (has('next')) {
@@ -217,6 +233,45 @@ async function addTsconfigPath(root: string): Promise<'added' | 'present' | 'mis
     return 'added'
   }
   return 'missing'
+}
+
+/**
+ * Register the alias in a Deno project's import map.
+ *
+ * Only in a deno.json or deno.jsonc that exists: creating one would change how
+ * Deno treats a project that runs on package.json alone. Textual, like the
+ * tsconfig edit, so comments in a deno.jsonc survive.
+ */
+async function addDenoImport(
+  root: string
+): Promise<{ status: 'added' | 'present' | 'missing'; file: string }> {
+  for (const file of ['deno.json', 'deno.jsonc']) {
+    const path = join(root, file)
+    const source = await readText(path)
+    if (source === undefined) continue
+    if (source.includes('contentmap/generated')) return { status: 'present', file }
+
+    const entry = '"contentmap/generated": "./.contentmap/index.js"'
+    const withImports = /"imports"\s*:\s*\{/.exec(source)
+    const open = /^\s*\{/.exec(source)
+    let patched: string | undefined
+    if (withImports) {
+      const at = withImports.index + withImports[0].length
+      const rest = source.slice(at)
+      // No trailing comma before an empty object's closing brace: deno.json
+      // is JSON, and Deno rejects it.
+      const comma = /^\s*\}/.test(rest) ? '' : ','
+      patched = `${source.slice(0, at)}\n    ${entry}${comma}${rest}`
+    } else if (open) {
+      const at = open.index + open[0].length
+      const comma = /^\s*\}/.test(source.slice(at)) ? '' : ','
+      patched = `${source.slice(0, at)}\n  "imports": {\n    ${entry}\n  }${comma}${source.slice(at)}`
+    }
+    if (patched === undefined) return { status: 'missing', file }
+    await writeFile(path, patched, 'utf8')
+    return { status: 'added', file }
+  }
+  return { status: 'missing', file: 'deno.json' }
 }
 
 async function addGitignore(root: string): Promise<boolean> {

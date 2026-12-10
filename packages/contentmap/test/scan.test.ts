@@ -130,6 +130,17 @@ describe('the lockfile digest', () => {
     ])
   })
 
+  fixtureTest("counts Bun's and Deno's lockfiles", async ({ fixture }) => {
+    // A Deno project that installs with `deno install` has only deno.lock, and
+    // upgrading a dependency has to invalidate ctx.cache() there too.
+    for (const file of ['bun.lock', 'bun.lockb', 'deno.lock']) {
+      await fixture.write(`${file}-app/${file}`, '{}')
+      expect(await lockfileDigest(join(fixture.dir, `${file}-app`))).toMatch(
+        new RegExp(`^${file.replace('.', '\\.')}:[0-9a-f]{40}$`)
+      )
+    }
+  })
+
   fixtureTest('is empty without a lockfile, and the config still resolves', async ({ fixture }) => {
     expect(await lockfileDigest(fixture.dir)).toBe('')
     await fixture.write(

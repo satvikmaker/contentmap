@@ -133,10 +133,16 @@ export async function loadModule(path: string): Promise<LoadedModule> {
   const { createJiti } = await import('jiti')
   // No module cache: jiti shares Node's CommonJS cache otherwise, which would
   // serve an edited dependency stale exactly as the ESM cache does.
+  //
+  // tryNative off, because jiti turns it on whenever it detects Bun: it then
+  // hands the import straight back to Bun's loader, whose registry still holds
+  // the old dependency. Under `contentmap dev` on Bun, editing a file the config
+  // imported logged "config changed, reloading" and rebuilt with the old code.
   const jiti = createJiti(import.meta.url, {
     tsconfigPaths: true,
     interopDefault: true,
-    moduleCache: false
+    moduleCache: false,
+    tryNative: false
   })
   const mod: unknown = await jiti.import(abs, {})
   return { value: unwrap(mod), deps, digest, loader: 'jiti' }
@@ -192,7 +198,14 @@ function unwrap(mod: unknown): unknown {
 }
 
 /** What each package manager writes, in the order they are looked for. */
-const LOCKFILES = ['pnpm-lock.yaml', 'package-lock.json', 'yarn.lock', 'bun.lock', 'bun.lockb']
+const LOCKFILES = [
+  'pnpm-lock.yaml',
+  'package-lock.json',
+  'yarn.lock',
+  'bun.lock',
+  'bun.lockb',
+  'deno.lock'
+]
 
 /** Lockfile path -> digest, read once per process. */
 const lockfiles = new Map<string, string>()
@@ -214,7 +227,7 @@ const lockfiles = new Map<string, string>()
  * them. Restarting is what loads the new code, and is what changes the digest.
  */
 export async function lockfileDigest(root: string): Promise<string> {
-  for (let dir = resolve(root); ; ) {
+  for (let dir = resolve(root); ;) {
     const found: string[] = []
     for (const name of LOCKFILES) {
       const path = join(dir, name)

@@ -82,12 +82,6 @@
   summary: AVIF and WebP variants and srcset generation in @contentmap/image, content-hashed and cached like every other asset.
   detail: Optional and sharp-backed, so a project that only wants dimensions and placeholders keeps today's footprint.
 
-- key: runtimes
-  title: Bun and Deno in CI
-  status: next
-  area: Ecosystem
-  summary: Both runtimes verified in the CI matrix with the same gates as Node, instead of assumed to work.
-
 - key: stable-ids-and-paths
   title: Stable ids and paths
   status: next

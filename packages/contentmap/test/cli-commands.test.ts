@@ -184,14 +184,41 @@ describe('contentmap clean', () => {
 })
 
 describe('contentmap init', () => {
+  // init scaffolds into the working directory, and takes no flag to change
+  // it. Run from the repo, this test once scaffolded the repo itself, and the
+  // config and sample it wrote were committed.
+  const initIn = async (dir: string) => {
+    const cwd = process.cwd()
+    process.chdir(dir)
+    try {
+      return await cli(['init'])
+    } finally {
+      process.chdir(cwd)
+    }
+  }
+
   fixtureTest('scaffolds a project through the CLI', async ({ fixture }) => {
     await fixture.write('package.json', JSON.stringify({ name: 'x', dependencies: {} }))
+    // The lockfile decides which commands it prints, whatever runs the tests.
+    await fixture.write('package-lock.json', '{}')
 
-    const { code, out } = await cli(['init', '--config', `${fixture.dir}/x`])
+    const { code, out } = await initIn(fixture.dir)
 
     expect(code).toBe(0)
-    expect(out).toContain('Install:')
+    expect(await fixture.read('contentmap.config.ts')).toContain('defineConfig')
+    expect(out).toContain('Install: npm i contentmap zod')
     expect(out).toContain('npx contentmap build')
+  })
+
+  fixtureTest("prints the commands of the project's package manager", async ({ fixture }) => {
+    await fixture.write('package.json', JSON.stringify({ name: 'x', dependencies: {} }))
+    await fixture.write('bun.lock', '{}')
+
+    const { code, out } = await initIn(fixture.dir)
+
+    expect(code).toBe(0)
+    expect(out).toContain('Install: bun add contentmap zod')
+    expect(out).toContain('bunx --bun contentmap build')
   })
 })
 

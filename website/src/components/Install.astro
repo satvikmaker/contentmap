@@ -14,7 +14,15 @@ const managers = [
   { label: 'npm', cmd: `npm i ${dev ? '-D ' : ''}${pkg}` },
   { label: 'pnpm', cmd: `pnpm add ${dev ? '-D ' : ''}${pkg}` },
   { label: 'yarn', cmd: `yarn add ${dev ? '-D ' : ''}${pkg}` },
-  { label: 'bun', cmd: `bun add ${dev ? '-d ' : ''}${pkg}` }
+  { label: 'bun', cmd: `bun add ${dev ? '-d ' : ''}${pkg}` },
+  // Deno installs from npm with an `npm:` prefix on each package.
+  {
+    label: 'deno',
+    cmd: `deno add ${dev ? '-D ' : ''}${pkg
+      .split(/\s+/)
+      .map(name => `npm:${name}`)
+      .join(' ')}`
+  }
 ]
 ---
 

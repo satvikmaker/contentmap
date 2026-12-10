@@ -54,6 +54,7 @@ pnpm verify:migrate     # migrated configs still build
 | `pnpm verify:docs` | Every config example in the READMEs and on this website type-checks against the built packages | adapter parity |
 | `pnpm verify:migrate` | Configs the codemod writes build | adapter parity |
 | `pnpm verify:examples` | Next, Nuxt, Astro and webpack build with their own toolchains | real framework builds |
+| `pnpm verify:runtime bun`, `pnpm verify:runtime deno` | Every package, packed and installed into a fresh project, run on the runtime: each CLI command including `dev`, the builder API, the generated modules, the companion packages. Then the Vite check and the example applications, built by their framework CLIs on it. Deno also runs `pnpm test`'s suite | bun runtime, deno runtime |
 | `scripts/fd-limit-gate.sh` | A build under a low file-descriptor limit never reports success with documents missing | silent-data-loss gate |
 | `pnpm bench`, `pnpm bench:bundle` | A 10,000-document build stays under time and memory ceilings; the client runtime stays under 1 KB | performance gates |
 | `pnpm check:publish` | publint and are-the-types-wrong, with the ESM-only profile, on every package | publint + are-the-types-wrong |
