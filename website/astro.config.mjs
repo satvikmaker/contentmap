@@ -55,8 +55,17 @@ export default defineConfig({
         Footer: './src/components/DocsFooter.astro'
       },
       head: [
-        { tag: 'link', attrs: { rel: 'apple-touch-icon', href: '/contentmap/apple-touch-icon.png' } },
-        { tag: 'meta', attrs: { property: 'og:image', content: 'https://satvikmaker.github.io/contentmap/og.png' } },
+        {
+          tag: 'link',
+          attrs: { rel: 'apple-touch-icon', href: '/contentmap/apple-touch-icon.png' }
+        },
+        {
+          tag: 'meta',
+          attrs: {
+            property: 'og:image',
+            content: 'https://satvikmaker.github.io/contentmap/og.png'
+          }
+        },
         { tag: 'meta', attrs: { name: 'twitter:card', content: 'summary_large_image' } },
         {
           tag: 'link',
@@ -68,10 +77,6 @@ export default defineConfig({
           }
         }
       ],
-      expressiveCode: {
-        themes: ['github-dark-default', 'github-light'],
-        styleOverrides: { borderRadius: '0.6rem', codeFontFamily: "'JetBrains Mono Variable', ui-monospace, monospace" }
-      },
       sidebar: [
         {
           label: 'Start here',
