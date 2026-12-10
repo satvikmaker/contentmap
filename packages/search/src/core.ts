@@ -139,7 +139,7 @@ export function read(document: AnyDocument, path: string): unknown {
 
 /** A missing optional peer should name itself, not surface as a bare resolver error. */
 export async function optional<T>(name: string, what: string): Promise<T> {
-  return (await import(name).catch(() => {
+  return (await import(/* @vite-ignore */ name).catch(() => {
     throw new Error(
       `${what} requires the \`${name}\` package. Install it alongside @contentmap/search.`
     )

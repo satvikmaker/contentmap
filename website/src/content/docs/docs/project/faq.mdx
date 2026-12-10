@@ -70,7 +70,7 @@ Yes. CI builds, type-checks and tests every package on Windows, macOS and Linux,
 
 Yes, Bun and Deno 2, and CI tests both on every change. Every package is packed as it would be published, installed into a fresh project, and run on the runtime: every CLI command including `dev`, the builder API, the generated modules, Markdown, MDX, images, search and remote collections. Then Vite, Astro, Nuxt and webpack builds run on each runtime, and on Deno so do Next.js builds and the whole test suite.
 
-Two things differ from Node. On Bun, pass `--bun` (`bunx --bun contentmap build`), or Bun runs the CLI on Node. On Deno, `contentmap/generated` goes in the `imports` of `deno.json`, because Deno ignores tsconfig paths; `contentmap init` adds it. Next.js 16 does not build on the Bun runtime with or without contentmap, so with Next, let `bun run build` run it on Node. [Bun and Deno](/contentmap/docs/start/bun-and-deno/) has the details.
+Two things differ from Node. On Bun, pass `--bun` (`bunx --bun contentmap build`), or Bun runs the CLI on Node. On Deno, `contentmap/generated` goes in the `imports` of `deno.json`, because Deno ignores tsconfig paths; `contentmap init` adds it. Next.js 16 needs Bun 1.4 or later on the Bun runtime, with or without contentmap; on Bun 1.3, let `bun run build` run it on Node. [Bun and Deno](/contentmap/docs/start/bun-and-deno/) has the details.
 
 ## Can I load content from a CMS or an API?
 
