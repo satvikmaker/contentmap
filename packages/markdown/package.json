@@ -1,6 +1,6 @@
 {
   "name": "@contentmap/markdown",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "Default markdown renderer for contentmap, built on marked.",
   "type": "module",
   "license": "MIT",
