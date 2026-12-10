@@ -1,0 +1,89 @@
+---
+title: Bun and Deno
+description: Run contentmap on Bun or Deno. How to install it, run the CLI on the runtime rather than on Node, import the generated modules without a bundler, and which frameworks build on each.
+sidebar:
+  order: 2
+---
+
+contentmap runs on Bun and on Deno 2 as well as on Node. Nothing changes in your config or in the generated modules; what differs is how you install the package, start the CLI, and point `contentmap/generated` at the output.
+
+Both runtimes are tested in CI on every change, alongside Node. Every package is packed as it would be published and installed into a fresh project, and then every command runs on the runtime:
+
+- `build`, `check`, `check --json` and `clean`;
+- `dev`, rebuilding after a content edit and after an edit to a file the config imports, then exiting cleanly on an interrupt;
+- `init`, the builder API and `@contentmap/migrate`;
+- the generated modules, imported with no bundler;
+- Markdown with Shiki, MDX, `@contentmap/image`, `@contentmap/search`, and a remote collection fetched over HTTP.
+
+The example applications are then built by their own framework CLIs on each runtime, and on Deno the whole test suite runs as well. The table at the end lists what builds where.
+
+## Bun
+
+```sh
+bun add contentmap zod
+bunx --bun contentmap init
+bunx --bun contentmap build
+```
+
+`--bun` is what makes Bun run contentmap. The `contentmap` command starts with `#!/usr/bin/env node`, and `bunx` and `bun run` honour that line, so without `--bun`, and with Node installed, contentmap runs on Node. That works too, but it is not Bun. In package scripts, use `bun --bun run build`.
+
+Bun reads `compilerOptions.paths` from `tsconfig.json` when it runs a file, so the alias `contentmap init` adds works in a plain script, with no bundler:
+
+```ts title="scripts/titles.ts"
+// bun scripts/titles.ts
+import { posts } from 'contentmap/generated'
+
+console.log(posts.select('title').all())
+```
+
+## Deno
+
+```sh
+deno add npm:contentmap npm:zod
+deno run -A npm:contentmap init
+deno run -A npm:contentmap build
+```
+
+`-A` grants what a build tool needs: reading your content and config, writing the output, environment variables, and the network for [remote collections](/contentmap/docs/guides/remote-content/).
+
+Deno does not read tsconfig paths. Its equivalent is the `imports` map in `deno.json`. From 1.4.0, `contentmap init` adds the entry there when the project has a `deno.json` or `deno.jsonc`:
+
+```json title="deno.json"
+{
+  "imports": {
+    "contentmap/generated": "./.contentmap/index.js",
+    "contentmap": "npm:contentmap@^1.4.0",
+    "zod": "npm:zod@^4.4.3"
+  }
+}
+```
+
+`deno check` and the Deno language server pick up the `index.d.ts` written beside `index.js`, so queries are typed exactly as they are under TypeScript.
+
+Both kinds of Deno project work: one that installs into `node_modules` from a `package.json`, and one with only a `deno.json` and no `node_modules`. In a project with no lockfile yet, `init` prints Deno's commands when Deno runs it; once there is a `deno.lock`, it always does.
+
+:::note
+By default, Deno 2.9 does not install an npm version published less than 24 hours ago. To install a contentmap release on its release day, pass `--min-dep-age=0` to `deno add` or `deno install`.
+:::
+
+## Frameworks
+
+Each framework's CLI runs on the runtime, with the contentmap integration loaded by the framework as usual:
+
+| Framework, as built in CI             | Bun                               | Deno   |
+| ------------------------------------- | --------------------------------- | ------ |
+| Vite 8, with `@contentmap/vite`       | builds                            | builds |
+| Astro 5, with `@contentmap/astro`     | builds                            | builds |
+| Nuxt 4, with `@contentmap/nuxt`       | builds                            | builds |
+| webpack 5, with `@contentmap/webpack` | builds                            | builds |
+| Next.js 16, with `@contentmap/next`   | run Next on Node: `bun run build` | builds |
+
+Next.js 16 does not build on the Bun runtime, with or without contentmap. Measured with Next 16.3.1 on Bun 1.3.11, both Turbopack and webpack builds fail in Next's page-data step, unable to load Next's own compiled server runtime: `Expected CommonJS module to have a function wrapper`, which Bun's message calls a bug in Bun. contentmap's part of the build completes before that. `bun run build`, without `--bun`, runs Next on Node while Bun still installs your dependencies, and that builds.
+
+## Versions
+
+CI runs the latest Bun and the latest Deno 2. The `engines` range in every package, `^22.11.0 || >=24`, is Node's: Bun and Deno ignore it, but whenever something hands contentmap to Node, as `bun run build` does for Next, that Node has to be in the range.
+
+## How it is tested
+
+`pnpm verify:runtime bun` and `pnpm verify:runtime deno` run the same checks CI runs, against the Bun or Deno on your `PATH`. See [contributing](/contentmap/docs/project/contributing/#the-gates).

@@ -19,7 +19,11 @@ const CORE = pathToFileURL(resolve(import.meta.dirname, '../../contentmap/src/in
  * reproduction, kept as the gate.
  */
 describe('vite dev server with an SSR module runner', { timeout: 60_000 }, () => {
-  fixtureTest(
+  // Not on Deno: Vitest's stand-in for import.meta.resolve throws "Invalid
+  // arguments" there, so the plugin, imported from source through Vitest,
+  // cannot locate contentmap/runtime. Deno's own import.meta.resolve finds it,
+  // and the built plugin runs real Vite builds on Deno in scripts/verify-runtime.mjs.
+  fixtureTest.skipIf(process.versions['deno'] !== undefined)(
     'an SSR consumer sees an edit when Vite does not watch the generated output',
     async ({ fixture }) => {
       await fixture.write(

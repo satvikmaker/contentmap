@@ -78,6 +78,7 @@ export default defineConfig({
           items: [
             { label: 'Introduction', slug: 'docs' },
             { label: 'Quick start', slug: 'docs/start/quick-start' },
+            { label: 'Bun and Deno', slug: 'docs/start/bun-and-deno' },
             { label: 'How it works', slug: 'docs/start/how-it-works' },
             { label: 'Why contentmap', slug: 'docs/start/why' },
             { label: 'Philosophy', slug: 'docs/start/philosophy' }

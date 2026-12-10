@@ -6,8 +6,9 @@ sidebar:
 ---
 import { Steps, CardGrid, LinkCard } from '@astrojs/starlight/components'
 import Install from '~/components/Install.astro'
+import Run from '~/components/Run.astro'
 
-From an empty project to a typed query in five steps. This page uses zod; any [Standard Schema validator](/contentmap/docs/guides/schemas/) works the same way. contentmap needs Node 22.11 or later on the 22 line, or Node 24 and later.
+From an empty project to a typed query in five steps. This page uses zod; any [Standard Schema validator](/contentmap/docs/guides/schemas/) works the same way. contentmap needs Node 22.11 or later on the 22 line, or Node 24 and later. It runs on [Bun and Deno](/contentmap/docs/start/bun-and-deno/) too: pick yours in any tab below and every command on the site follows.
 
 <Steps>
 
@@ -17,9 +18,7 @@ From an empty project to a typed query in five steps. This page uses zod; any [S
 
 2. **Scaffold a config.**
 
-   ```sh
-   npx contentmap init
-   ```
+   <Run args="init" />
 
    `init` reads `package.json` to work out what you build with, then writes or edits four files. A file that already exists is left alone unless you pass `--force`.
 
@@ -29,6 +28,7 @@ From an empty project to a typed query in five steps. This page uses zod; any [S
    | `content/posts/hello-world.md` | Writes a sample document. In an Astro project it goes in `src/content/posts/`. |
    | `tsconfig.json` | Adds `"contentmap/generated": ["./.contentmap"]` to `compilerOptions.paths`. The edit is textual, so your comments and formatting survive. |
    | `.gitignore` | Adds `.contentmap`, creating the file if there is none. Generated output is not something to commit. |
+   | `deno.json` | Only if the project has one: adds `"contentmap/generated": "./.contentmap/index.js"` to `imports`, because Deno ignores tsconfig paths. |
 
    In a Vite project with a `tsconfig.json`, it prints:
 
@@ -45,7 +45,7 @@ From an empty project to a typed query in five steps. This page uses zod; any [S
      Then:    npx contentmap build
    ```
 
-   The `Install` line lists whichever of `contentmap`, `zod` and your framework's integration are not yet in `package.json`. Detection checks `dependencies` and `devDependencies` in this order, and the first match wins: `next`, `nuxt`, `astro`, `@sveltejs/kit`, `vite`. With none of them, `init` tells you to run `contentmap build` yourself. If there is no `tsconfig.json`, or it has no `compilerOptions`, `init` prints the path alias for you to add by hand.
+   The `Install` line lists whichever of `contentmap`, `zod` and your framework's integration are not yet in `package.json`, and both lines use your package manager: the one whose lockfile the project has, or else the one that ran `init`. Detection checks `dependencies` and `devDependencies` in this order, and the first match wins: `next`, `nuxt`, `astro`, `@sveltejs/kit`, `vite`. With none of them, `init` tells you to run `contentmap build` yourself. If there is no `tsconfig.json`, or it has no `compilerOptions`, `init` prints the path alias for you to add by hand.
 
 3. **Read the collection.**
 
@@ -93,9 +93,7 @@ From an empty project to a typed query in five steps. This page uses zod; any [S
 
 4. **Build.**
 
-   ```sh
-   npx contentmap build
-   ```
+   <Run args="build" />
 
    ```
    ✔ built 2 documents in 1 collection (55ms)

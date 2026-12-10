@@ -1,0 +1,29 @@
+---
+// A contentmap command for every package manager, in tabs synced with
+// <Install>: pick deno once and every command on the site follows.
+import { Tabs, TabItem, Code } from '@astrojs/starlight/components'
+
+interface Props {
+  /** Arguments after `contentmap`, e.g. "build" or "dev --debounce 100". */
+  args: string
+}
+const { args } = Astro.props
+const managers = [
+  { label: 'npm', cmd: `npx contentmap ${args}` },
+  { label: 'pnpm', cmd: `pnpm exec contentmap ${args}` },
+  { label: 'yarn', cmd: `yarn contentmap ${args}` },
+  // --bun: the CLI's shebang names Node, and bunx honours shebangs.
+  { label: 'bun', cmd: `bunx --bun contentmap ${args}` },
+  { label: 'deno', cmd: `deno run -A npm:contentmap ${args}` }
+]
+---
+
+<Tabs syncKey="package-manager">
+  {
+    managers.map(m => (
+      <TabItem label={m.label}>
+        <Code code={m.cmd} lang="sh" />
+      </TabItem>
+    ))
+  }
+</Tabs>

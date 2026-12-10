@@ -9,7 +9,7 @@ sidebar:
 contentmap <command> [options]
 ```
 
-The CLI ships in the `contentmap` package. Every framework integration calls the same builder, so content that fails `contentmap build` fails `next build`, `vite build`, `nuxt build` and `astro build` with the same diagnostics, and content that passes it passes them.
+The CLI ships in the `contentmap` package. Run it with `npx contentmap`, `pnpm exec contentmap`, `yarn contentmap`, `bunx --bun contentmap` or `deno run -A npm:contentmap`; on Bun and Deno it behaves the same, see [Bun and Deno](/contentmap/docs/start/bun-and-deno/). Every framework integration calls the same builder, so content that fails `contentmap build` fails `next build`, `vite build`, `nuxt build` and `astro build` with the same diagnostics, and content that passes it passes them.
 
 ## Commands
 
@@ -163,8 +163,10 @@ Scaffolds a working project in the current directory:
 - **The framework** is detected from `package.json` dependencies, checked in this order: `next`, `nuxt`, `astro`, `@sveltejs/kit`, `vite`. The hint and the integration in the install line follow from it. Astro projects get their sample content under `src/content`; everything else under `content`.
 - **`contentmap.config.ts`** defines one `posts` collection with `title`, `date` and `draft`, and a transform that adds `slug`.
 - **`tsconfig.json`** gains `"contentmap/generated": ["./.contentmap"]` in `compilerOptions.paths`. The file is edited as text, so comments and formatting survive. If there is no `tsconfig.json`, the path is printed as a note instead.
+- **`deno.json`** or **`deno.jsonc`**, when the project has one, gains `"contentmap/generated": "./.contentmap/index.js"` in `imports`. Deno does not read tsconfig paths; its import map serves both running and `deno check`, which finds the `index.d.ts` beside `index.js`. `init` never creates a `deno.json`. Run under Deno with neither file, it prints the import map entry as the note.
 - **`.gitignore`** gains `.contentmap`, unless it is already listed.
 - **The install line** lists only what `package.json` does not already depend on.
+- **Both commands** are your package manager's. The nearest lockfile at or above the project decides (`bun.lock`, `bun.lockb`, `deno.lock`, `pnpm-lock.yaml`, `yarn.lock`, `package-lock.json`), so an app in a monorepo gets the workspace's. Without one, it is the manager that started `init`, then the runtime, then npm. Bun prints `bun add` and `bunx --bun contentmap build`; Deno prints `deno add npm:…` and `deno run -A npm:contentmap build`.
 
 Files that exist are left alone and listed with `=`. `--force` overwrites the config and the sample document. `init` does not read `--config` or `--outdir`.
 

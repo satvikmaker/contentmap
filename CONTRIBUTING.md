@@ -42,6 +42,8 @@ pnpm verify:migrate     # migrated configs still build
 
 `pnpm verify:examples` builds Next, Nuxt, Astro and webpack against their real toolchains. It is slow, and it is the only thing that catches an adapter breaking.
 
+`pnpm verify:runtime bun` and `pnpm verify:runtime deno` pack every package, install them into a fresh project, and run each CLI command, the builder API and the generated modules on that runtime, then build the examples on it. They need `bun` or `deno` on your `PATH`; add `project` or `frameworks` to run half.
+
 ## Tests
 
 A test that cannot fail is worse than no test. If you add one, try breaking the code it covers and confirm it goes red — several tests in this repository were found to pass with the feature they described removed entirely.

@@ -59,7 +59,88 @@ describe('init', () => {
   fixtureTest('still asks for the alias when there is no tsconfig', async ({ fixture }) => {
     await fixture.write('package.json', '{"name":"x"}')
     const result = await init({ root: fixture.dir })
-    expect(result.notes.join('\n')).toContain('compilerOptions.paths')
+    // In the place the runtime running init reads it from: CI runs this suite
+    // on Deno too, where tsconfig paths are ignored.
+    expect(result.notes.join('\n')).toContain(
+      process.versions['deno'] === undefined ? 'compilerOptions.paths' : '"imports" in deno.json'
+    )
+  })
+
+  describe('a Deno project', () => {
+    // Deno reads no tsconfig paths, so the alias goes in its import map, which
+    // both the runtime and `deno check` use.
+    fixtureTest('gets the alias in the imports of its deno.json', async ({ fixture }) => {
+      await fixture.write(
+        'deno.json',
+        '{\n  "imports": {\n    "@std/path": "jsr:@std/path@^1"\n  }\n}\n'
+      )
+      const result = await init({ root: fixture.dir })
+
+      expect(result.updated).toContain('deno.json')
+      const text = await readFile(join(fixture.dir, 'deno.json'), 'utf8')
+      expect(JSON.parse(text)).toEqual({
+        imports: {
+          'contentmap/generated': './.contentmap/index.js',
+          '@std/path': 'jsr:@std/path@^1'
+        }
+      })
+      expect(result.notes.join('\n')).not.toContain('compilerOptions.paths')
+    })
+
+    fixtureTest('gets an imports field when it has none, still valid JSON', async ({ fixture }) => {
+      await fixture.write('deno.json', '{ "tasks": { "dev": "deno run -A main.ts" } }\n')
+      await init({ root: fixture.dir })
+      expect(JSON.parse(await readFile(join(fixture.dir, 'deno.json'), 'utf8'))).toEqual({
+        imports: { 'contentmap/generated': './.contentmap/index.js' },
+        tasks: { dev: 'deno run -A main.ts' }
+      })
+    })
+
+    fixtureTest('an empty deno.json and an empty imports stay valid JSON', async ({ fixture }) => {
+      await fixture.write('deno.json', '{}')
+      await init({ root: fixture.dir })
+      expect(JSON.parse(await readFile(join(fixture.dir, 'deno.json'), 'utf8'))).toEqual({
+        imports: { 'contentmap/generated': './.contentmap/index.js' }
+      })
+
+      await fixture.write('deno.json', '{ "imports": {} }')
+      await init({ root: fixture.dir })
+      expect(JSON.parse(await readFile(join(fixture.dir, 'deno.json'), 'utf8'))).toEqual({
+        imports: { 'contentmap/generated': './.contentmap/index.js' }
+      })
+    })
+
+    fixtureTest('keeps the comments of a deno.jsonc, and is idempotent', async ({ fixture }) => {
+      await fixture.write('deno.jsonc', '{\n  // mine\n  "imports": {}\n}\n')
+      await init({ root: fixture.dir })
+      const once = await readFile(join(fixture.dir, 'deno.jsonc'), 'utf8')
+      expect(once).toContain('// mine')
+      expect(once).toContain('"contentmap/generated": "./.contentmap/index.js"')
+
+      const second = await init({ root: fixture.dir })
+      expect(second.updated).not.toContain('deno.jsonc')
+      expect(await readFile(join(fixture.dir, 'deno.jsonc'), 'utf8')).toBe(once)
+    })
+
+    fixtureTest(
+      'with no package.json, reads its dependencies from deno.json',
+      async ({ fixture }) => {
+        // `deno add npm:astro npm:contentmap` writes these, and nothing else.
+        await fixture.write(
+          'deno.json',
+          JSON.stringify({ imports: { astro: 'npm:astro@^5', contentmap: 'npm:contentmap@^1' } })
+        )
+        const result = await init({ root: fixture.dir })
+        expect(result.detected).toBe('Astro')
+        expect(result.install).toEqual(['zod', '@contentmap/astro'])
+      }
+    )
+
+    fixtureTest('is not given a deno.json it did not have', async ({ fixture }) => {
+      await fixture.write('package.json', '{"name":"x"}')
+      await init({ root: fixture.dir })
+      await expect(readFile(join(fixture.dir, 'deno.json'), 'utf8')).rejects.toThrow()
+    })
   })
 
   fixtureTest('the scaffolded project builds', async ({ fixture }) => {
