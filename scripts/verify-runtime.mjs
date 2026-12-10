@@ -84,6 +84,7 @@ if (version.status !== 0) {
   console.error(`${runtime} is not installed`)
   process.exit(2)
 }
+const runtimeVersion = version.stdout.match(/\d+\.\d+\.\d+/)?.[0] ?? '0.0.0'
 console.log(`${runtime} ${version.stdout.trim().split('\n')[0]}\n`)
 
 /**
@@ -191,24 +192,26 @@ async function verifyFrameworks() {
       r.stdout + r.stderr
     )
   }
+  // [example, package whose CLI builds it, arguments]
   const apps = [
-    ['astro', 'node_modules/astro/astro.js', ['build']],
-    ['nuxt', 'node_modules/nuxt/bin/nuxt.mjs', ['build']],
-    ['webpack', 'node_modules/webpack-cli/bin/cli.js', ['--mode', 'production']],
-    ['next', 'node_modules/next/dist/bin/next', ['build']]
+    ['astro', 'astro', ['build']],
+    ['nuxt', 'nuxt', ['build']],
+    ['webpack', 'webpack-cli', ['--mode', 'production']],
+    ['next', 'next', ['build']]
   ]
-  for (const [app, bin, args] of apps) {
-    // Next on Bun fails in Next's own page-data step, with or without
-    // contentmap: Bun 1.3 cannot load Next 16's compiled server runtime
-    // ("Expected CommonJS module to have a function wrapper"). `bun run build`
-    // without --bun runs Next on Node, which is what Bun users of Next do.
-    if (app === 'next' && runtime === 'bun') {
+  for (const [app, cli, args] of apps) {
+    // Next on Bun 1.3 fails in Next's own page-data step, with or without
+    // contentmap: it cannot load Next 16's compiled server runtime ("Expected
+    // CommonJS module to have a function wrapper"). Bun 1.4 loads it, and Next
+    // builds. CI installs the latest Bun, so there it always runs.
+    if (app === 'next' && runtime === 'bun' && olderThan(runtimeVersion, [1, 4])) {
       console.log(
-        'SKIP  next: Next 16 does not build on the Bun runtime, with or without contentmap'
+        `SKIP  next: Next 16 needs Bun 1.4 or later on the Bun runtime (this is ${runtimeVersion})`
       )
       continue
     }
     const cwd = join(repo, 'examples', app)
+    const bin = await binOf(cwd, cli)
     await exec(process.execPath, ['../check-hook.mjs', 'reset'], cwd)
     const r = await exec(...argv.file(bin, args), cwd)
     const hook = await exec(process.execPath, ['../check-hook.mjs', 'verify'], cwd)
@@ -218,6 +221,23 @@ async function verifyFrameworks() {
       `exit ${r.status}\n${r.stdout}${r.stderr}\n${hook.stdout}${hook.stderr}`
     )
   }
+}
+
+/** Whether a `major.minor.patch` version is below `[major, minor]`. */
+function olderThan(version, [major, minor]) {
+  const [a, b] = version.split('.').map(Number)
+  return a < major || (a === major && b < minor)
+}
+
+/**
+ * The file a package's command runs, read from its `bin` field. Frameworks
+ * move it between majors: Astro 7 moved `astro.js` to `bin/astro.mjs`.
+ */
+async function binOf(cwd, name) {
+  const dir = join('node_modules', name)
+  const { bin } = JSON.parse(await readFile(join(cwd, dir, 'package.json'), 'utf8'))
+  const file = typeof bin === 'string' ? bin : (bin[name] ?? Object.values(bin)[0])
+  return join(dir, file)
 }
 
 async function writeProject(root, tarball) {
@@ -237,7 +257,7 @@ async function writeProject(root, tarball) {
             '@contentmap/search',
             '@contentmap/migrate'
           ].map(name => [name, tarball(name)]),
-          ['zod', '^4.4.3'],
+          ['zod', '^4.6.6'],
           ['minisearch', '^7.2.0']
         ])
       },

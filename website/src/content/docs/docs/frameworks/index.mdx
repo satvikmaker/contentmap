@@ -22,7 +22,7 @@ Every integration runs the same builder as `contentmap build`, writes the same f
 | Rspack | `@contentmap/webpack` | Not tested |
 | Anything else | none | `contentmap build` in a script |
 
-The four example applications are built by the "real framework builds" job in CI (`pnpm verify:examples`, Linux, Node 24), and again on Bun and on Deno by the runtime jobs: all four on Deno, and all but Next on Bun, where Next 16 itself does not build (see [Bun and Deno](/contentmap/docs/start/bun-and-deno/#frameworks)). Each one's config has an `afterBuild` hook that writes `public/search.json`; the build script deletes that file first and checks it was written again, so the job proves the integration ran the build, not that a file was left over from an earlier one.
+The four example applications are built by the "real framework builds" job in CI (`pnpm verify:examples`, Linux, Node 24), and again on Bun and on Deno by the runtime jobs: all four on each (Next on Bun needs Bun 1.4 or later; see [Bun and Deno](/contentmap/docs/start/bun-and-deno/#frameworks)). Each one's config has an `afterBuild` hook that writes `public/search.json`; the build script deletes that file first and checks it was written again, so the job proves the integration ran the build, not that a file was left over from an earlier one.
 
 ## The CLI is the product
 

@@ -65,11 +65,11 @@ Removal happens only in a major release.
 | Operating systems | Linux, macOS, Windows | Ubuntu, macOS and Windows runners, each on Node 22 and 24 |
 | Module format | ESM only | publint and are-the-types-wrong on every package, with the `esm-only` profile |
 | TypeScript | an optional peer: `^5`, `^6` or `^7` | |
-| Bun, Deno | Bun 1.3 and Deno 2, except Next.js builds on the Bun runtime | the latest Bun and Deno 2, on Ubuntu: the packed packages in a fresh project, and the example applications. Deno also runs the test suite |
+| Bun, Deno | Bun 1.3 and later, and Deno 2. Next.js on the Bun runtime needs Bun 1.4 | the latest Bun and Deno 2, on Ubuntu: the packed packages in a fresh project, and the example applications. Deno also runs the test suite |
 
 On each of the six platform and Node combinations, CI builds every package, type-checks them and runs the test suite. The other jobs run on Ubuntu: the adapter parity checks, the real framework builds, the performance gates and the publish checks. See [contributing](/contentmap/docs/project/contributing/#the-gates) for what each one does.
 
-On Bun and Deno, CI runs every CLI command, the builder API, the generated modules and the companion packages in a project installed from the packed packages, then builds the Vite check and the example applications with their own framework CLIs on the runtime. On Deno it also runs the whole test suite; on Bun it cannot, because Vitest's module runner loses exports there that Bun itself loads correctly. Next.js 16 does not build on the Bun runtime with or without contentmap, so that combination is not supported; Next on Node with Bun as the package manager is. See [Bun and Deno](/contentmap/docs/start/bun-and-deno/).
+On Bun and Deno, CI runs every CLI command, the builder API, the generated modules and the companion packages in a project installed from the packed packages, then builds the Vite check and the example applications with their own framework CLIs on the runtime. On Deno it also runs the whole test suite; on Bun it cannot, because Vitest's module runner loses exports there that Bun itself loads correctly. Next.js 16 builds on the Bun runtime from Bun 1.4; on Bun 1.3 it fails with or without contentmap, and Next on Node with Bun as the package manager is the supported setup. See [Bun and Deno](/contentmap/docs/start/bun-and-deno/).
 
 ### Framework versions
 
@@ -80,7 +80,7 @@ Each integration declares the versions it supports as an optional peer dependenc
 | `@contentmap/vite` | Vite `^5 \|\| ^6 \|\| ^7 \|\| ^8 \|\| ^9` | Vite 8 |
 | `@contentmap/next` | Next `^13 \|\| ^14 \|\| ^15 \|\| ^16` | Next 16 |
 | `@contentmap/nuxt` | Nuxt `^3 \|\| ^4` | Nuxt 4 |
-| `@contentmap/astro` | Astro `^5 \|\| ^6 \|\| ^7` | Astro 5 |
+| `@contentmap/astro` | Astro `^5 \|\| ^6 \|\| ^7` | Astro 7 |
 | `@contentmap/webpack` | webpack `^5` | webpack 5 |
 
 The "built in CI" column is what the example applications and the Vite parity check install. The rest of each range is declared but not exercised on every change. The SvelteKit, SolidStart, TanStack Start, React Router, Qwik and Analog setups on the [Vite page](/contentmap/docs/frameworks/vite/) are not built in CI either.

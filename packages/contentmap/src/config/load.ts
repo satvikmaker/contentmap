@@ -117,7 +117,9 @@ export async function loadModule(path: string): Promise<LoadedModule> {
 
   if (!stale) {
     try {
-      return native(await withoutTypelessWarning(() => import(url)))
+      // The config is meant to be loaded by URL; @vite-ignore stops Vite, when it
+      // bundles this file into an Astro or SSR build, warning that it can't.
+      return native(await withoutTypelessWarning(() => import(/* @vite-ignore */ url)))
     } catch (error) {
       // Retry outside the bundler's graph before deciding anything is wrong
       // with the config. Only for a runner that has already shut down: any
