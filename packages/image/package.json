@@ -35,7 +35,7 @@
     "thumbhash": "^0.1.1"
   },
   "optionalDependencies": {
-    "sharp": ">=0.35.2"
+    "sharp": ">=0.35.5"
   },
   "peerDependencies": {
     "contentmap": "workspace:^"

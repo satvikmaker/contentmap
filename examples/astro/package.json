@@ -8,9 +8,9 @@
   "dependencies": {
     "@contentmap/astro": "workspace:*",
     "contentmap": "workspace:*",
-    "zod": "^4.4.3"
+    "zod": "^4.6.6"
   },
   "devDependencies": {
-    "astro": "^5.16.2"
+    "astro": "^7.4.7"
   }
 }
