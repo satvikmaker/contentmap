@@ -1,5 +1,12 @@
 # @contentmap/image
 
+## 1.4.0
+
+### Patch Changes
+
+- Updated dependencies [77d3362]
+  - contentmap@1.4.0
+
 ## 1.3.0
 
 ### Patch Changes
