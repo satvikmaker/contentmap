@@ -1,5 +1,12 @@
 # @contentmap/nuxt
 
+## 1.4.1
+
+### Patch Changes
+
+- Updated dependencies [1c6b5b2]
+  - contentmap@1.4.1
+
 ## 1.4.0
 
 ### Patch Changes
