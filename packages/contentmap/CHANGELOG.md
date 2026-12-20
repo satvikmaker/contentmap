@@ -1,5 +1,11 @@
 # contentmap
 
+## 1.4.2
+
+### Patch Changes
+
+- No change to the published code. The repository's own toolchain, which builds, tests and publishes these packages, moved to patched versions of its transitive dependencies, and `pnpm audit` reports no known vulnerabilities in it.
+
 ## 1.4.1
 
 ### Patch Changes

@@ -1,6 +1,6 @@
 {
   "name": "@contentmap/image",
-  "version": "1.4.1",
+  "version": "1.4.2",
   "description": "Image dimensions and thumbhash placeholders for contentmap.",
   "type": "module",
   "license": "MIT",
