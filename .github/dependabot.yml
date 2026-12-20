@@ -1,0 +1,33 @@
+version: 2
+updates:
+  # Security fixes only, in one pull request. Left to its defaults, Dependabot
+  # opened seven overlapping ones in a day, each rewriting the lockfile.
+  #
+  # Routine npm updates stay off and are made on purpose. The limit of 0 covers
+  # version updates only, not security ones.
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 0
+    groups:
+      npm-security:
+        applies-to: security-updates
+        patterns: ['*']
+
+  # Workflow actions are pinned to a commit, so a moved tag cannot change what
+  # runs with the release job's publishing rights. A pin never moves by itself:
+  # this is what keeps the pins, and the version comments beside them, current.
+  # The cooldown skips releases too new for anyone to have noticed a bad one.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ['*']
+      actions-security:
+        applies-to: security-updates
+        patterns: ['*']
