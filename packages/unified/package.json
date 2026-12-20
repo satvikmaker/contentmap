@@ -1,6 +1,6 @@
 {
   "name": "@contentmap/unified",
-  "version": "1.4.1",
+  "version": "1.4.2",
   "description": "remark/rehype renderer for contentmap, for the plugin ecosystem.",
   "type": "module",
   "license": "MIT",

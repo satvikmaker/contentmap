@@ -1,6 +1,6 @@
 {
   "name": "@contentmap/astro",
-  "version": "1.4.1",
+  "version": "1.4.2",
   "description": "Astro content-layer loader backed by contentmap.",
   "type": "module",
   "license": "MIT",

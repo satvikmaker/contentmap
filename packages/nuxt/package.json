@@ -1,6 +1,6 @@
 {
   "name": "@contentmap/nuxt",
-  "version": "1.4.1",
+  "version": "1.4.2",
   "description": "Nuxt module for contentmap.",
   "type": "module",
   "license": "MIT",
