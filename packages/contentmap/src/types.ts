@@ -390,6 +390,26 @@ export interface CollectionDefinition<
    * build time is free and removes universal boilerplate.
    */
   sort?: (a: AnyDocument, b: AnyDocument) => number
+  /**
+   * Which documents are drafts: `draft: post => post.draft`.
+   *
+   * `contentmap dev` and a framework's dev server include them. `contentmap
+   * build`, `contentmap check` and production builds leave them out, unless
+   * run with `--drafts` or the `drafts` option, for a preview deployment.
+   *
+   * A draft left out is out of everything: it is never transformed, its
+   * images are not copied, and `ctx.documents()`, `ctx.siblings()` and
+   * `afterBuild` hooks do not see it. Nor does it fail the build when it does
+   * not match the schema yet.
+   *
+   * Called with each document as the schema validated it, plus `_meta`, so a
+   * folder or a file name can decide as well as a field. Nothing, as an
+   * optional field left unset gives, means no. Method syntax for the reason
+   * given on `transform`.
+   */
+  draft?(
+    doc: InferOutput<TSchema> & { _meta: Omit<DocumentMeta, 'digest'> }
+  ): boolean | null | undefined
   format?: EmitFormat
 }
 
@@ -589,6 +609,8 @@ export interface ResolvedOutput {
 export interface ResolvedConfig {
   dryRun: boolean
   frozen: boolean
+  /** Whether this build includes drafts. See `CollectionDefinition.draft`. */
+  drafts: boolean
   root: string
   configPath: string
   /** Files whose change should reload the config. */
@@ -624,6 +646,8 @@ export interface StoreEntry {
   mtimeMs: number
   /** Byte length, paired with mtimeMs so a same-millisecond rewrite is seen. */
   size: number
+  /** Set on a draft, which is only ever here when the build includes them. */
+  draft?: true
   /** Emitted asset filenames this document owns. */
   assets?: readonly string[]
   /** Files this document referenced, so a changed asset invalidates it. */
@@ -658,6 +682,11 @@ export interface BuildResult {
   scanned: number
   errors: number
   warnings: number
+  /**
+   * Documents their collection's `draft` option calls drafts, and whether this
+   * build included them. Left out, they are not counted in `documents`.
+   */
+  drafts: { readonly found: number; readonly included: boolean }
   durationMs: number
   cacheHits: number
   diagnostics: readonly Diagnostic[]
@@ -678,6 +707,13 @@ export interface BuilderOptions {
   cacheDir?: string
   /** Refuse network access; remote collections must be satisfied from cache. */
   frozen?: boolean
+  /**
+   * Include the documents their collection's `draft` option calls drafts.
+   *
+   * Left undefined, `contentmap dev` and a framework's dev server include
+   * them, and everything else leaves them out.
+   */
+  drafts?: boolean | undefined
   root?: string
   outDir?: string
   concurrency?: number

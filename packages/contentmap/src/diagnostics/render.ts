@@ -22,6 +22,7 @@ const TITLES: Record<string, string> = {
   CM_SERIALIZE: 'Not serializable',
   CM_TRANSFORM: 'Transform',
   CM_SKIPPED: 'Skipped',
+  CM_DRAFT: 'Draft',
   CM_LOADER: 'Loader',
   CM_MODULE_COLLISION: 'Module name collision',
   CM_AFTER_BUILD: 'afterBuild hook',

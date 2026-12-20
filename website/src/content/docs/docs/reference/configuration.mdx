@@ -108,6 +108,7 @@ Infers the document type from the schema and the transform. If the transform ret
 | `name` | `string` | the key in `collections` | The export name. Must be a valid JavaScript identifier and not reserved. |
 | `typeName` | `string` | the name, singularised and capitalised | The generated type names: `Post` and `PostIndex` for `posts`. |
 | `transform` | `(doc, ctx) => object` | none | Derive fields after validation. Its return value is the document type. See [transform context](/contentmap/docs/reference/transform-context/). |
+| `draft` | `(doc) => boolean` | none | Whether a document is a draft. Receives the validated document with `_meta`. Dev servers include drafts and builds leave them out. Since 1.5.0. See [drafts](/contentmap/docs/guides/drafts/). |
 | `single` | `boolean` | `false` | The collection is one document. It is exported as that document, not a query, and the build fails unless exactly one document matches. |
 | `heavy` | `string[]` | `['content', 'html', 'mdx', 'body', 'raw']` | Fields kept out of the index, available only through `load()`. Replaces the default. |
 | `index` | `string[]` | every field not in `heavy` | Fields carried in the index. When set, the index holds only these and `_meta`, and its type narrows to match. |
@@ -207,6 +208,7 @@ Options passed to the CLI as flags, to every framework integration, and to `crea
 | `format` | `EmitFormat` | `output.format` | Output format. |
 | `clean` | `boolean` | `output.clean` | Remove the output at the start of every build. |
 | `onValidationError` | `Severity` | `onValidationError` | Validation policy. |
+| `drafts` | `boolean` | on in dev servers, off in builds | Include [drafts](/contentmap/docs/guides/drafts/). `undefined` keeps the default. Since 1.5.0. |
 | `frozen` | `boolean` | `false` | Never fetch remote content. A remote collection with no cached data fails the build. |
 | `dryRun` | `boolean` | `false` | Build everything and write nothing. What `contentmap check` sets. |
 
@@ -252,7 +254,7 @@ Events:
 | `'watch:change'` | `path: string` |
 | `'log'` | `level: 'info' \| 'warn' \| 'debug'`, `message: string` |
 
-`BuildResult` has `collections`, `documents`, `scanned`, `errors`, `warnings`, `durationMs`, `cacheHits`, `diagnostics` and `phases`, with the meanings given for [`--json`](/contentmap/docs/reference/cli/#json). `formatDiagnostics(result)` renders the diagnostics as the CLI prints them, and `new BuildFailedError(result)` is the error the integrations throw in a production build, carrying `result`.
+`BuildResult` has `collections`, `documents`, `scanned`, `errors`, `warnings`, `drafts`, `durationMs`, `cacheHits`, `diagnostics` and `phases`, with the meanings given for [`--json`](/contentmap/docs/reference/cli/#json). `formatDiagnostics(result)` renders the diagnostics as the CLI prints them, and `new BuildFailedError(result)` is the error the integrations throw in a production build, carrying `result`.
 
 ## Config errors
 
@@ -271,6 +273,8 @@ These stop the build before anything is read. Each comes with a hint, and the CL
 | `Collection "x" sets both loader and directory/include` | A collection has two sources |
 | `Collection "x" is missing directory` (or `include`) | A file collection without one |
 | `Collection "x" has no Standard Schema in schema` | `schema` is missing or not a Standard Schema |
+| `Collection "x" has a draft that is not a function` | `draft` takes a function: `draft: doc => doc.draft` |
+| `drafts must be true or false, got "false"` | An environment variable is a string. Compare it: `process.env.PREVIEW === 'true'` |
 | `Collections "a" and "b" both produce the type name "T"` | Set `typeName` on one |
 | `Collection "x" lists "f" in both index and heavy` | A heavy field is never in the index |
 | `output.cacheDir must not be the output directory itself` | `clean` could not keep the cache |

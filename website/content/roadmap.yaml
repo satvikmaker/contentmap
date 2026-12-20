@@ -12,13 +12,6 @@
   summary: Last-modified dates, authors and full history read from git, so "updated on" stops depending on frontmatter someone forgot to touch.
   detail: Exposed as ctx.git() inside a transform. Cached by blob digest, so a history walk happens once per change, not once per build. Shallow clones in CI are detected and reported rather than silently producing wrong dates.
 
-- key: drafts
-  title: Drafts and preview builds
-  status: now
-  area: Content
-  summary: A first-class draft convention — included by contentmap dev, excluded by contentmap build — with a --drafts flag for preview deployments.
-  detail: Today every project reinvents this with a where() filter, and every project eventually ships a draft by accident. One option on the collection, honoured by the CLI and every integration.
-
 - key: feeds
   title: Feeds and sitemaps
   status: now

@@ -102,6 +102,8 @@ contentmap: no collection named "post". Known: posts, authors
 - `astro dev`: errors go to Astro's logger and the dev server keeps running. The loader tells the two apart by whether Astro hands it a file watcher, which Astro does only in dev.
 - Rebuilds in dev: the loader listens on that watcher, which is Vite's, so no second watcher starts. Saving a file in a collection directory, the config, or a file the config imports rebuilds once, and every collection the loader serves is updated in Astro's store. Writes to the output and assets directories are ignored, so a build never starts another. Before 1.3.0 the loader built once and an edit reached `astro dev` only after a restart.
 
+- [Drafts](/contentmap/docs/guides/drafts/): in the store under `astro dev`, left out of `astro build`. If you override that with the `drafts` option, pass the same value to every `contentmapLoader()`, because they share one build.
+
 With no `root` or `config`, the loader looks for `contentmap.config.ts` in Astro's project root. Before 1.3.0 it used the directory the command was started from.
 
 ### Options

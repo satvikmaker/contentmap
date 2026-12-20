@@ -64,17 +64,17 @@ During Nuxt's setup, in this order:
 
 ## In development
 
-Under `nuxt dev`, a failed build prints the report to stderr and Nuxt keeps running. The module watches your content and config and rebuilds on change, printing the report again whenever a rebuild fails.
+Under `nuxt dev`, a failed build prints the report to stderr and Nuxt keeps running. The module watches your content and config and rebuilds on change, printing the report again whenever a rebuild fails. [Drafts](/contentmap/docs/guides/drafts/) are included.
 
 ## In production
 
-Under `nuxt build`, a build with errors throws `BuildFailedError` with the same report `contentmap build` prints, and the Nuxt build fails. It fails on exactly what makes the CLI exit 1.
+Under `nuxt build`, a build with errors throws `BuildFailedError` with the same report `contentmap build` prints, and the Nuxt build fails. It fails on exactly what makes the CLI exit 1. [Drafts](/contentmap/docs/guides/drafts/) are left out, unless you set `drafts: true`.
 
 `nuxt prepare` is the exception. It only generates types, and installs often run it, so failing it would break `npm install` for anyone whose content has an error. Under `nuxt prepare` the module builds, prints any errors without failing, and closes the builder without watching, so the command exits.
 
 ## Options
 
-Every [`BuilderOptions`](/contentmap/docs/reference/configuration/#builder-options) field is accepted (`config`, `root`, `outDir`, `cacheDir`, `concurrency`, `format`, `clean`, `onValidationError`, `frozen`, `dryRun`), plus:
+Every [`BuilderOptions`](/contentmap/docs/reference/configuration/#builder-options) field is accepted (`config`, `root`, `outDir`, `cacheDir`, `concurrency`, `format`, `clean`, `onValidationError`, `drafts`, `frozen`, `dryRun`), plus:
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |

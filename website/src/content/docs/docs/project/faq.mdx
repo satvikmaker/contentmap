@@ -72,6 +72,10 @@ Yes, Bun and Deno 2, and CI tests both on every change. Every package is packed 
 
 Two things differ from Node. On Bun, pass `--bun` (`bunx --bun contentmap build`), or Bun runs the CLI on Node. On Deno, `contentmap/generated` goes in the `imports` of `deno.json`, because Deno ignores tsconfig paths; `contentmap init` adds it. Next.js 16 and webpack need Bun 1.4 or later on the Bun runtime, with or without contentmap; on Bun 1.3, let `bun run build` run them on Node. [Bun and Deno](/contentmap/docs/start/bun-and-deno/) has the details.
 
+## How do I keep drafts out of production?
+
+Since 1.5.0, tell the collection which documents are drafts: `draft: doc => doc.draft`. Every dev server shows them, every build leaves them out, and `contentmap build --drafts` includes them for a preview deployment. See [drafts and preview builds](/contentmap/docs/guides/drafts/).
+
 ## Can I load content from a CMS or an API?
 
 Yes. Give a collection a `loader` instead of a `directory`. `http()` covers most JSON APIs:

@@ -1,0 +1,184 @@
+---
+title: Drafts and preview builds
+description: Tell a collection which documents are drafts. They show up in every dev server, stay out of every build, and one flag brings them back for a preview deployment.
+sidebar:
+  order: 8.5
+---
+
+import { Aside } from '@astrojs/starlight/components'
+
+A draft is a document you want to see while you write it and nobody else should see at all. Say once which documents those are, on the collection:
+
+```ts title="contentmap.config.ts"
+import { defineCollection, defineConfig } from 'contentmap'
+import { z } from 'zod'
+
+const posts = defineCollection({
+  directory: 'content/posts',
+  include: '**/*.md',
+  schema: z.object({
+    title: z.string(),
+    draft: z.boolean().default(false)
+  }),
+  draft: post => post.draft
+})
+
+export default defineConfig({ collections: { posts } })
+```
+
+Dev servers now include drafts, builds leave them out, and no query has to remember to filter them:
+
+```txt
+✔ built 3 documents in 2 collections, 1 draft left out (101ms)
+```
+
+<Aside type="caution" title="Needs 1.5.0">
+Earlier versions do not know the `draft` option. TypeScript marks it as an error in your editor, but the build ignores it and **publishes your drafts**. Keep any `where(post => !post.draft)` filter until you have upgraded.
+</Aside>
+
+## Where drafts are included
+
+| Running | Drafts |
+| --- | --- |
+| `contentmap dev` | included |
+| `next dev`, `nuxt dev`, `astro dev`, a Vite dev server | included |
+| `webpack serve` or `webpack --watch` | included, unless `mode` is `'production'` |
+| `contentmap build`, `contentmap check` | left out |
+| `next build`, `nuxt build`, `astro build`, `vite build`, a one-off webpack compile | left out |
+| `vite preview`, Vitest | left out |
+| [`createBuilder()`](/contentmap/docs/reference/configuration/#the-builder) in your own code | left out |
+
+To override the default, pass `--drafts` or `--no-drafts` to the CLI, or the `drafts` option to an integration or to `createBuilder()`:
+
+```sh
+npx contentmap build --drafts
+npx contentmap dev --no-drafts
+```
+
+`contentmap dev --no-drafts` shows you the site as it will be published.
+
+## Deciding what a draft is
+
+`draft` is a function. It receives the validated document and its [`_meta`](/contentmap/docs/reference/configuration/#ids-and-_meta), and returns `true` for a draft, so a draft is whatever you say it is:
+
+```ts title="contentmap.config.ts"
+import { defineCollection, defineConfig } from 'contentmap'
+import { z } from 'zod'
+
+// A folder: everything in content/posts/drafts.
+const posts = defineCollection({
+  directory: 'content/posts',
+  include: '**/*.md',
+  schema: z.object({ title: z.string() }),
+  draft: post => post._meta.path.startsWith('drafts/')
+})
+
+// A date: an event is a draft until the day it is announced.
+const events = defineCollection({
+  directory: 'content/events',
+  include: '**/*.md',
+  schema: z.object({ title: z.string(), announce: z.coerce.date() }),
+  draft: event => event.announce > new Date()
+})
+
+export default defineConfig({ collections: { posts, events } })
+```
+
+It runs after the schema and before the transform, on files and on records from a [loader](/contentmap/docs/guides/remote-content/) alike. It must answer at once with `true` or `false`; `undefined` and `null` count as `false`. An `async` function, a thrown error or any other value fails the build with `CM_DRAFT`, because guessing wrong would publish something.
+
+A date is compared when the document is read, so a site does not change by itself when the day comes. Schedule a build for that.
+
+## What leaving a draft out means
+
+A draft that is left out is treated as if its file did not exist:
+
+- It is not in the generated modules, the index or `load()`.
+- `ctx.siblings()` and `ctx.documents()` do not return it, so it cannot turn up as a related post.
+- [`afterBuild`](/contentmap/docs/guides/after-build/) hooks do not receive it, so it is in no feed, sitemap or search index.
+- Its transform does not run, and its images are not copied.
+
+The build reports how many it left out. `-v` names them, and `--json` has the count:
+
+```txt
+draft left out of "posts": next-year
+```
+
+An included draft is an ordinary document. If the schema has a `draft` field, the document still carries it, so a page can label it:
+
+```tsx
+{post.draft && <span className="badge">Draft</span>}
+```
+
+## Half-written drafts
+
+A draft often does not satisfy the schema yet. It has no date, or the summary is missing. Builds that leave drafts out do not report those problems, so an unfinished post on the main branch never blocks a deploy. Dev servers and `--drafts` builds do report them, like any other document's.
+
+This works only when the frontmatter itself says the document is a draft. A document that fails its schema has no validated form, so `draft` is asked about the raw data, and only a plain `true` counts. With the first example above, `draft: true` is recognised and `draft: "yes"` is not.
+
+To check drafts before you publish them:
+
+```sh
+npx contentmap check --drafts
+```
+
+## References to a draft
+
+A published page that [references](/contentmap/docs/guides/references/) a draft works in dev, where the draft exists, and fails the build:
+
+```txt
+✖ contentmap — 1 error, 0 warnings in 4 documents (3 ok)
+
+  Transform (1)
+  └─ home.md
+                  "next-year" not found in collection "posts"
+                  "next-year" is a draft, and this build leaves drafts out. Publish it, or include drafts with `--drafts` (the `drafts` option in an integration).
+```
+
+The alternative is a link to a page that does not exist. Run `contentmap check` on pull requests to catch it before the deploy does.
+
+## Preview deployments
+
+A preview deployment is a build, so it leaves drafts out unless you ask for them.
+
+With an integration, read the variable your host sets and leave the option `undefined` everywhere else, so the defaults above still apply. On Vercel:
+
+```ts title="next.config.ts"
+import { withContentmap } from '@contentmap/next'
+
+export default withContentmap(
+  {},
+  { drafts: process.env.VERCEL_ENV === 'preview' || undefined }
+)
+```
+
+The other integrations take the same option: `contentmap({ drafts })` from `@contentmap/vite`, `contentmapLoader({ drafts })` from `@contentmap/astro`, `new ContentmapWebpackPlugin({ drafts })`, and `drafts` in the Nuxt module's options.
+
+Netlify lets you set a variable for previews only. Read it as `process.env.DRAFTS === 'true' || undefined`:
+
+```toml title="netlify.toml"
+[context.deploy-preview.environment]
+  DRAFTS = "true"
+```
+
+With the CLI, choose the flag in the build command. On Cloudflare Pages, where `main` is the production branch:
+
+```sh
+if [ "$CF_PAGES_BRANCH" = "main" ]; then npx contentmap build; else npx contentmap build --drafts; fi
+```
+
+<Aside type="caution">
+A preview deployment usually has a public URL. Including drafts makes them readable by anyone who has it, so turn on your host's access protection if that matters.
+</Aside>
+
+## Replacing a filter
+
+If you already keep drafts out by hand, the option replaces both common ways of doing it:
+
+- **`where(post => !post.draft)` in queries.** Every page, feed and search index needs its own, and the one that forgets publishes the draft. Add `draft` to the collection, then delete the filters. They do no harm if you keep them, but they also hide drafts in dev.
+- **`ctx.skip()` in a transform.** It drops the document after validation, so a half-written draft still fails the build, and each one is listed as a `CM_SKIPPED` note.
+
+## Pitfalls
+
+- **Your bundler's output folder.** contentmap removes a draft's module from `.contentmap` as soon as a build leaves it out. webpack does not empty its own `dist` by default, so a chunk from an earlier `--drafts` build can stay there. Set [`output.clean`](https://webpack.js.org/configuration/output/#outputclean), or deploy from a clean checkout, as CI does.
+- **Files from `ctx.emitFile()`.** A draft's transform may have written some during an earlier build with drafts. They stay in `.contentmap/files` until a build with `--clean`.
+- **Unpublishing.** Marking a published document as a draft removes it from the next build, not from sites already deployed.

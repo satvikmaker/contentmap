@@ -48,7 +48,7 @@ A document that violates its schema stops the build by default, and every proble
                     6 | ---
                     7 |
 
-✖ Build failed — 3 errors. Run with --on-validation-error=warn to build anyway.
+✖ Build failed — 3 errors. Run with --on-validation-error=skip to build without the invalid documents.
 ```
 
 ## Reading the report
@@ -74,6 +74,7 @@ The report goes to stderr; the final `✔ built …` line goes to stdout. `--sil
 | `CM_DUPLICATE_ID`     | Duplicate id         | error                       | Two files (`a.md` and `a/index.md`) or two loader records share an id        |
 | `CM_SINGLETON`        | Singleton            | error                       | A `single: true` collection matched zero or several documents                |
 | `CM_TRANSFORM`        | Transform            | error                       | A transform threw, including a missing reference or renderer, or returned something other than an object |
+| `CM_DRAFT`            | Draft                | error                       | A collection's [`draft`](/contentmap/docs/guides/drafts/) option threw, or returned something other than true or false |
 | `CM_SKIPPED`          | Skipped              | info                        | A transform called `ctx.skip()`                                              |
 | `CM_LOADER`           | Loader               | error                       | A loader failed: a fetch, a `--frozen` build without a snapshot, a thrown error |
 | `CM_SECRET_PATTERN`   | Looks like a credential | warning (see `onSecretPattern`) | A remote record holds a string shaped like a token. See [credentials](/contentmap/docs/guides/remote-content/#credentials) |
@@ -131,6 +132,7 @@ Under `--json`, a fatal error writes **nothing to stdout**: the message goes to 
   "scanned": 6,
   "errors": 3,
   "warnings": 1,
+  "drafts": { "found": 0, "included": false },
   "cacheHits": 0,
   "durationMs": 79,
   "phases": {
@@ -190,13 +192,14 @@ Under `--json`, a fatal error writes **nothing to stdout**: the message goes to 
 
 | Field          | Meaning                                                                                     |
 | -------------- | ------------------------------------------------------------------------------------------- |
-| `version`      | The shape's version, `1`. Fields such as `phases` have been added within it, so ignore any you do not recognise. |
+| `version`      | The shape's version, `1`. Fields such as `phases` and `drafts` have been added within it, so ignore any you do not recognise. |
 | `ok`           | `true` when there are no errors.                                                            |
 | `command`      | `"build"` or `"check"`.                                                                     |
 | `collections`  | Collections in the config.                                                                  |
 | `documents`    | Documents emitted (or, under `check`, that would have been).                                |
 | `scanned`      | Documents considered, including the ones errors dropped.                                    |
 | `errors`, `warnings` | Diagnostic counts. Notes such as `CM_SKIPPED` count as neither.                       |
+| `drafts`       | `found`: how many drafts there are. `included`: whether this build has them. See [drafts](/contentmap/docs/guides/drafts/). |
 | `cacheHits`    | Documents reused without being processed again; always `0` in a fresh process.              |
 | `durationMs`   | Wall-clock time, rounded.                                                                   |
 | `phases`       | Cumulative milliseconds per phase, rounded; see [`--verbose`](#--verbose).                    |

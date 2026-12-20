@@ -63,7 +63,7 @@ Both tools validate frontmatter. They differ in when, and in how much they tell 
                     4 | ---
                     5 |
 
-✖ Build failed — 1 error. Run with --on-validation-error=warn to build anyway.
+✖ Build failed — 1 error. Run with --on-validation-error=skip to build without the invalid documents.
 ```
 
 `npx contentmap check` printed that and exited 1, without compiling the site, so it can run in CI before the site build does. `--json` gives the same diagnostics to a step that annotates a pull request ([diagnostics and CI](/contentmap/docs/guides/diagnostics-and-ci/)). `next build` through [`@contentmap/next`](/contentmap/docs/frameworks/next/) fails on the same error.

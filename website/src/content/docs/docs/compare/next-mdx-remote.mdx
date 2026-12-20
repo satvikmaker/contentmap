@@ -102,7 +102,7 @@ With one post titled `5` and another with no title, the build stops and says whe
   └─ third-post.mdx
      title        Invalid input: expected string, received undefined
 
-✖ Build failed — 2 errors. Run with --on-validation-error=warn to build anyway.
+✖ Build failed — 2 errors. Run with --on-validation-error=skip to build without the invalid documents.
 ```
 
 It exits 1, and so does `next build` through [`@contentmap/next`](/contentmap/docs/frameworks/next/), on exactly the same documents. The type of every post comes from the schema, so `post.date` is a `Date` in the editor because it is a `Date` at runtime. zod is one choice; valibot, arktype and effect work the same way. See [schemas](/contentmap/docs/guides/schemas/).

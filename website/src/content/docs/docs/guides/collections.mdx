@@ -292,6 +292,7 @@ The query API is the same in every format. Under `bundle`, `load()` resolves fro
 | `parser` | `string \| Parser` | Chosen by extension |
 | `schema` | A Standard Schema | Required |
 | `transform` | `(doc, ctx) => object \| Promise<object>` | None: the validated document is written as is |
+| [`draft`](/contentmap/docs/guides/drafts/) | `(doc) => boolean` | None: nothing is a draft |
 | `name` | `string` | The key in `collections` |
 | `typeName` | `string` | Singular PascalCase of `name` |
 | `single` | `boolean` | Off |

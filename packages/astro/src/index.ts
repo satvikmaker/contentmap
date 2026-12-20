@@ -114,10 +114,16 @@ export function contentmapLoader(options: AstroLoaderOptions = {}): ContentmapAs
       // Astro's root, not the current directory: `astro build --root site`
       // runs from elsewhere, and contentmap looked for its config there.
       const root = context.config?.root
-      const options: BuilderOptions =
-        builderOptions.root === undefined && builderOptions.config === undefined && root !== undefined
-          ? { ...builderOptions, root: typeof root === 'string' ? root : fileURLToPath(root) }
-          : builderOptions
+      const options: BuilderOptions = {
+        ...builderOptions,
+        ...(builderOptions.root === undefined &&
+        builderOptions.config === undefined &&
+        root !== undefined
+          ? { root: typeof root === 'string' ? root : fileURLToPath(root) }
+          : {}),
+        // Drafts under `astro dev` only, as under `contentmap dev`.
+        drafts: builderOptions.drafts ?? dev
+      }
       // In dev every load() is a sync Astro asked for — a re-sync after the
       // content config changed, or a refresh — so it gets a build of its own.
       // Reusing the first one stored the same documents again, whatever had
@@ -257,7 +263,9 @@ export function contentmapLoader(options: AstroLoaderOptions = {}): ContentmapAs
     key = config.configPath
 
     const existing = sessions.get(config.configPath)
-    if (existing) {
+    // A session that includes drafts must never answer for a build without
+    // them: `dev()` then `build()` in one process would publish them.
+    if (existing && existing.config.drafts === config.drafts) {
       await probe.close()
       if (fresh && !existing.running) start(existing)
       await existing.build.catch(() => undefined)

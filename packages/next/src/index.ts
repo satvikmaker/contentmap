@@ -200,8 +200,9 @@ async function run(
   builderOptions: BuilderOptions,
   { watch, logging }: { watch: boolean; logging: boolean }
 ): Promise<BuildResult> {
-  const builder = createBuilder(builderOptions)
   const dev = process.env['NODE_ENV'] === 'development'
+  // Drafts under `next dev` only, as under `contentmap dev`.
+  const builder = createBuilder({ ...builderOptions, drafts: builderOptions.drafts ?? dev })
   builder.on(event => {
     // Warnings are what the builder says when it carries on degraded: a config
     // edit that failed to load, a rebuild that threw, a remote collection
@@ -220,8 +221,10 @@ async function run(
     const report = formatDiagnostics(result)
     if (report) process.stderr.write(`${report}\n`)
     if (result.errors === 0 && logging) {
+      const { found, included } = result.drafts
+      const drafts = found === 0 ? '' : `, ${found} draft(s) ${included ? 'included' : 'left out'}`
       process.stderr.write(
-        `contentmap: ${result.documents} document(s) in ${Math.round(result.durationMs)}ms\n`
+        `contentmap: ${result.documents} document(s)${drafts} in ${Math.round(result.durationMs)}ms\n`
       )
     }
   })

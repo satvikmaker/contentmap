@@ -364,3 +364,39 @@ describe("the builder's own warnings", () => {
     expect(await until(() => logged.some(line => line.includes(FAILED)))).toBe(true)
   })
 })
+
+/** `seed` with a draft in it, and the collection told which one it is. */
+async function seedDraft(fixture: Fixture) {
+  await seed(fixture)
+  const config = await fixture.read('contentmap.config.ts')
+  await fixture.write(
+    'contentmap.config.ts',
+    config.replace(
+      'z.object({ title: z.string() })',
+      'z.object({ title: z.string(), draft: z.boolean().default(false) }), draft: doc => doc.draft'
+    )
+  )
+  await fixture.write('content/wip.md', '---\ntitle: Wip\ndraft: true\n---\nbody')
+}
+
+describe('drafts', () => {
+  fixtureTest('are in the store under `astro dev` and not in a build', async ({ fixture }) => {
+    await seedDraft(fixture)
+    const loader = contentmapLoader({ root: fixture.dir })
+    const dev = contextFor('posts', { watcher: new FakeWatcher() })
+    await loader.load(dev.context as never)
+    expect([...dev.store.keys()]).toEqual(['a', 'wip'])
+
+    // In the same process, so the dev session is there to be reused.
+    const build = contextFor('posts')
+    await loader.load(build.context as never)
+    expect([...build.store.keys()]).toEqual(['a'])
+  })
+
+  fixtureTest('are in a build that asks for them', async ({ fixture }) => {
+    await seedDraft(fixture)
+    const build = contextFor('posts')
+    await contentmapLoader({ root: fixture.dir, drafts: true }).load(build.context as never)
+    expect([...build.store.keys()]).toEqual(['a', 'wip'])
+  })
+})

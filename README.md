@@ -221,6 +221,7 @@ Shipped:
 - [x] Markdown, MDX, YAML, JSON, JSONC, TOML, raw text and custom parsers
 - [x] Syntax highlighting, images, assets and cross-collection references
 - [x] Remote sources, watch mode and an incremental cache
+- [x] Drafts that show in dev, stay out of every build, and return with `--drafts` for previews (1.5)
 - [x] Five framework integrations, each proven against its real toolchain
 - [x] A codemod for Contentlayer, Velite and Content Collections
 - [x] `afterBuild` for search indexes, feeds and tag counts
@@ -230,7 +231,6 @@ Shipped:
 Building now:
 
 - [ ] `@contentmap/git` — last-modified dates, authors and history from git
-- [ ] Drafts and preview builds
 - [ ] Feeds and sitemaps as ready-made `afterBuild` hooks
 - [ ] JSON Schema for frontmatter autocomplete in your editor
 

@@ -72,16 +72,16 @@ The plugin sets `resolve.alias['contentmap/generated']` to the output directory,
 
 ## Modes
 
-The plugin decides by `mode`:
+The plugin decides by whether webpack is watching, not by `mode`:
 
-| `mode` | On content errors | Watches |
-| --- | --- | --- |
-| `'development'` | Prints the report to stderr and carries on | Yes, unless `watch: false` |
-| anything else, including unset | Throws `BuildFailedError` and the compilation fails | No |
+| webpack is | On content errors | Rebuilds content | Drafts |
+| --- | --- | --- | --- |
+| watching (`webpack serve`, `--watch`) | Prints the report to stderr and carries on | Yes, unless `watch: false` | Included, unless `mode` is `'production'` |
+| compiling once | Throws `BuildFailedError` and the compilation fails | No | Left out |
 
-A config without `mode` therefore counts as production, and fails on exactly what makes `contentmap build` exit 1.
+A one-off compile therefore fails on exactly what makes `contentmap build` exit 1, with `--mode development` too. [Drafts](/contentmap/docs/guides/drafts/) are in 1.5.0 and later, and the `drafts` option overrides the table.
 
-In development, every rebuild that fails prints its report again. Rebuilt output is written to disk, where webpack's own watcher picks it up.
+While watching, every rebuild that fails prints its report again. Rebuilt output is written to disk, where webpack's own watcher picks it up.
 
 ## How it runs
 
@@ -92,11 +92,11 @@ In development, every rebuild that fails prints its report again. Rebuilt output
 
 ## Options
 
-Every [`BuilderOptions`](/contentmap/docs/reference/configuration/#builder-options) field (`config`, `root`, `outDir`, `cacheDir`, `concurrency`, `format`, `clean`, `onValidationError`, `frozen`, `dryRun`), plus:
+Every [`BuilderOptions`](/contentmap/docs/reference/configuration/#builder-options) field (`config`, `root`, `outDir`, `cacheDir`, `concurrency`, `format`, `clean`, `onValidationError`, `drafts`, `frozen`, `dryRun`), plus:
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
-| `watch` | `boolean` | `true` | Watch and rebuild when `mode` is `'development'`. Ignored otherwise. |
+| `watch` | `boolean` | `true` | Rebuild content on change while webpack is watching. Ignored in a one-off compile. |
 
 ```js title="webpack.config.js"
 import ContentmapWebpackPlugin from '@contentmap/webpack'
@@ -110,7 +110,7 @@ export default {
 ## How it is tested
 
 - [`examples/webpack`](https://github.com/satvikmaker/contentmap/tree/main/examples/webpack) is built with `webpack --mode production` on every CI run. Its `afterBuild` hook writes `public/search.json`, and the build script checks that file was written during that build.
-- [`adapters.test.ts`](https://github.com/satvikmaker/contentmap/blob/main/packages/contentmap/test/adapters.test.ts) drives the plugin in both modes: production must throw on an invalid document, development must report and carry on, and `afterBuild` must write what it writes under the CLI.
+- [`adapters.test.ts`](https://github.com/satvikmaker/contentmap/blob/main/packages/contentmap/test/adapters.test.ts) drives the plugin both ways: a one-off compile must throw on an invalid document, a watching one must report and carry on, and `afterBuild` must write what it writes under the CLI.
 
 ## Caveats
 

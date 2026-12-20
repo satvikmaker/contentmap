@@ -65,6 +65,35 @@ interface ResolvedViteConfig {
   logger?: LoggerLike
 }
 
+/** What Vite passes a `config` hook beside the config. */
+export interface ViteEnvLike {
+  command: 'build' | 'serve'
+  isPreview?: boolean | undefined
+}
+
+/**
+ * Is this the server someone is writing content in front of?
+ *
+ * `command` alone does not say. `astro build` syncs its content through a
+ * temporary Vite server, so "serve" means drafts in a production build;
+ * `vite preview` serves one that is already built, and Vitest runs on a server
+ * too. NODE_ENV tells them apart: Vite defaults it before any plugin runs, and
+ * Astro and Vitest set their own.
+ */
+function isDevServer(env: ViteEnvLike | undefined): boolean {
+  return (
+    env?.command === 'serve' && env.isPreview !== true && process.env['NODE_ENV'] === 'development'
+  )
+}
+
+/**
+ * Sessions are shared by project, but never between a build with drafts and
+ * one without: the second would publish what the first included.
+ */
+function sessionKeyOf(config: { configPath: string; drafts: boolean }): string {
+  return `${config.configPath}\u0000${config.drafts ? 'drafts' : ''}`
+}
+
 export interface ContentmapPluginOptions extends BuilderOptions {
   /**
    * Decide whether this Vite instance should run the build.
@@ -83,7 +112,7 @@ export interface VitePluginLike {
   name: string
   enforce?: 'pre' | 'post'
   sharedDuringBuild?: boolean
-  config?: (config: unknown) => unknown
+  config?: (config: unknown, env?: ViteEnvLike) => unknown
   configResolved?: (config: ResolvedViteConfig) => void | Promise<void>
   configureServer?: (server: ViteServerLike) => void | Promise<void>
   buildEnd?: () => void | Promise<void>
@@ -128,14 +157,15 @@ export function contentmap(options: ContentmapPluginOptions = {}): VitePluginLik
     // `config` runs BEFORE `configResolved`, so the output directory has to be
     // discovered here. Returning an alias whose target is still undefined makes
     // Vite's alias plugin reject the whole config.
-    async config(userConfig: unknown) {
+    async config(userConfig: unknown, env?: ViteEnvLike) {
       const root =
         builderOptions.root ?? (userConfig as { root?: string } | undefined)?.root ?? process.cwd()
-      const probe = createBuilder({ ...builderOptions, root })
+      const drafts = builderOptions.drafts ?? isDevServer(env)
+      const probe = createBuilder({ ...builderOptions, root, drafts })
       await requireConfig(root, builderOptions)
       const resolved = await probe.resolve()
       generatedDir = resolved.output.dir
-      sessionKey = resolved.configPath
+      sessionKey = sessionKeyOf(resolved)
 
       const existing = sessions.get(sessionKey)
       if (existing) {
@@ -168,11 +198,12 @@ export function contentmap(options: ContentmapPluginOptions = {}): VitePluginLik
       enabled = isEnabled ? isEnabled(config) : true
       if (!builder || !sessionKey) {
         const root = builderOptions.root ?? config.root
-        builder = createBuilder({ ...builderOptions, root })
+        const drafts = builderOptions.drafts ?? isDevServer(config)
+        builder = createBuilder({ ...builderOptions, root, drafts })
         await requireConfig(root, builderOptions)
         const resolved = await builder.resolve()
         generatedDir ??= resolved.output.dir
-        sessionKey = resolved.configPath
+        sessionKey = sessionKeyOf(resolved)
       }
 
       // Patch, never replace. SvelteKit sets its own allow list, and

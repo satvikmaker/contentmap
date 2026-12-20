@@ -277,10 +277,12 @@ Drops the document. It is reported as `CM_SKIPPED`, an informational diagnostic 
 
 ```ts
 transform: (doc, ctx) => {
-  if (doc.draft) ctx.skip('draft')
+  if (doc.redirectTo) ctx.skip('moved')
   return doc
 }
 ```
+
+For drafts, use the collection's [`draft`](/contentmap/docs/guides/drafts/) option.
 
 ### emitFile
 

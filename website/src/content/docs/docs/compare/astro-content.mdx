@@ -77,7 +77,7 @@ export default defineConfig({ collections: { authors, posts } })
                   "grace" not found in collection "authors"
                   1 document(s) in that collection.
 
-✖ Build failed — 1 error. Run with --on-validation-error=warn to build anyway.
+✖ Build failed — 1 error. Run with --on-validation-error=skip to build without the invalid documents.
 ```
 
 The build exits 1, and `astro build` fails on it too, through either integration. `ctx.resolve()` also embeds the author, typed, so the page needs no second lookup. See [references](/contentmap/docs/guides/references/).
