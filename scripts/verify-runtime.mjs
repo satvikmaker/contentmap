@@ -148,6 +148,8 @@ async function verifyPackages() {
     const tarballs = join(work, 'tarballs')
     await mkdir(tarballs)
     for (const dir of await readdir(join(repo, 'packages'))) {
+      // Not a package: Finder leaves a .DS_Store here.
+      if (!existsSync(join(repo, 'packages', dir, 'package.json'))) continue
       const r = await exec(
         'pnpm',
         ['pack', '--pack-destination', tarballs],
