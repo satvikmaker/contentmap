@@ -11,3 +11,17 @@ packages:
 # Remove once Starlight depends on satteri ^0.11.
 overrides:
   '@astrojs/starlight>satteri': ^0.11.6
+  # Security fixes whose parents' ranges stop below the patched major. They only
+  # affect this repository's example apps, website and tests: the published
+  # integrations take Nuxt and Astro as peers, so users get whatever those
+  # resolve to. Remove each once its parent allows the patched version.
+  # tar: @mapbox/node-pre-gyp 2.0.3 wants ^7 (Nuxt, via nitropack and @vercel/nft).
+  # tar 8's extract() returns a promise, so node-pre-gyp's binary installer would
+  # throw with it. Nothing here runs that: @vercel/nft only uses its version
+  # lookup. Adding a dependency that installs through node-pre-gyp needs this gone.
+  '@mapbox/node-pre-gyp>tar': ^8.0.2
+  # minimatch: readdir-glob 4 has it, archiver 8 still wants readdir-glob ^3 (Nuxt).
+  'readdir-glob>minimatch': ^11.0.8
+  # css-what: svgo 4.1.0 wants ^7, and css-select ^6, which wants the same (Astro).
+  'svgo>css-select': ^7.0.0
+  'svgo>css-what': ^8.1.0
