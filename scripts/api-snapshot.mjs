@@ -7,6 +7,7 @@
 //
 // Reads the emitted `.d.ts`, which is what a consumer actually sees. Reading
 // `src` instead would miss anything the declaration emit changes on the way out.
+import { existsSync } from 'node:fs'
 import { readFile, writeFile, readdir } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import ts from 'typescript'
@@ -19,6 +20,7 @@ async function entryPoints() {
   const out = []
   for (const dir of (await readdir(join(repo, 'packages'))).sort()) {
     const manifestPath = join(repo, 'packages', dir, 'package.json')
+    if (!existsSync(manifestPath)) continue // not a package: Finder's .DS_Store
     const manifest = JSON.parse(await readFile(manifestPath, 'utf8'))
     for (const [subpath, target] of Object.entries(manifest.exports ?? {})) {
       if (subpath === './package.json') continue
