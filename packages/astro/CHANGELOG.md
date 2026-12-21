@@ -1,5 +1,13 @@
 # @contentmap/astro
 
+## 1.5.0
+
+### Patch Changes
+
+- Updated dependencies [c05751f]
+- Updated dependencies [a47177b]
+  - contentmap@1.5.0
+
 ## 1.4.2
 
 ### Patch Changes
