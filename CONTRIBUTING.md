@@ -44,6 +44,18 @@ pnpm verify:migrate     # migrated configs still build
 
 `pnpm verify:runtime bun` and `pnpm verify:runtime deno` pack every package, install them into a fresh project, and run each CLI command, the builder API and the generated modules on that runtime, then build the examples on it. They need `bun` or `deno` on your `PATH`; add `project` or `frameworks` to run half.
 
+## Changes to `main`
+
+`main` takes changes through pull requests only, once every CI check has passed. Force pushes and deletion are blocked, for maintainers too.
+
+The required checks are matched by name. If you rename a CI job or change its matrix, update the **Protect main** ruleset in the repository settings as well, or pull requests wait for a check that never reports. The website build is not required, because it only runs when a change touches the site or the packages.
+
+Workflow actions are pinned to a commit, with the version in a comment beside it. Pin any action you add the same way; Dependabot keeps the pins current.
+
+## Security
+
+Report vulnerabilities privately, as [SECURITY.md](SECURITY.md) describes, not in an issue.
+
 ## Tests
 
 A test that cannot fail is worse than no test. If you add one, try breaking the code it covers and confirm it goes red — several tests in this repository were found to pass with the feature they described removed entirely.
