@@ -33,6 +33,8 @@ ${bold('Options')}
       --concurrency <n>          Max parallel transforms
       --format <modules|bundle>
       --on-validation-error <fail|warn|skip|ignore>
+      --drafts                   Include drafts, for a preview build
+      --no-drafts                Leave drafts out (dev, which includes them)
       --frozen                   Fail rather than fetch remote content (CI)
       --debounce <ms>            Coalesce watch events (dev, default 50)
       --force                    Overwrite existing files (init)
@@ -58,6 +60,9 @@ export async function run(argv: readonly string[] = process.argv.slice(2)): Prom
         concurrency: { type: 'string' },
         format: { type: 'string' },
         'on-validation-error': { type: 'string' },
+        drafts: { type: 'boolean' },
+        // Named, not `allowNegative`: that would give every flag a negation.
+        'no-drafts': { type: 'boolean' },
         frozen: { type: 'boolean' },
         debounce: { type: 'string' },
         force: { type: 'boolean' },
@@ -101,7 +106,14 @@ export async function run(argv: readonly string[] = process.argv.slice(2)): Prom
     return 1
   }
 
+  if (values.drafts === true && values['no-drafts'] === true) {
+    process.stderr.write(`${red('✖')} --drafts and --no-drafts contradict each other. Pass one.\n`)
+    return 1
+  }
+  const drafts = values.drafts ?? (values['no-drafts'] === true ? false : undefined)
+
   const options: BuilderOptions = {
+    ...(drafts === undefined ? {} : { drafts }),
     ...(values.config === undefined ? {} : { config: values.config }),
     ...(values.outdir === undefined ? {} : { outDir: values.outdir }),
     ...(values['cache-dir'] === undefined ? {} : { cacheDir: values['cache-dir'] }),
@@ -123,7 +135,7 @@ export async function run(argv: readonly string[] = process.argv.slice(2)): Prom
       case 'clean':
         return await clean(options)
       case 'dev':
-        return await dev(options, values, debounce)
+        return await dev({ ...options, drafts: drafts ?? true }, values, debounce)
       case 'init':
         return await scaffold(options, values)
       default:
@@ -355,12 +367,25 @@ async function build(options: BuilderOptions, values: Values, checkOnly = false)
     const what = checkOnly ? 'checked' : 'built'
     process.stdout.write(
       `${green('✔')} ${what} ${cyan(String(result.documents))} document${result.documents === 1 ? '' : 's'} ` +
-        `in ${cyan(String(result.collections))} collection${result.collections === 1 ? '' : 's'} ` +
+        `in ${cyan(String(result.collections))} collection${result.collections === 1 ? '' : 's'}` +
+        `${draftNote(result)} ` +
         dim(`(${ms}ms)`) +
         '\n'
     )
   }
   return 0
+}
+
+/**
+ * What happened to the drafts, when there are any.
+ *
+ * Both ways round: "why is my post missing" and "why is this unfinished post
+ * on the site" are each answered by the line the build already prints.
+ */
+function draftNote({ drafts }: BuildResult): string {
+  if (drafts.found === 0) return ''
+  const what = `${drafts.found} draft${drafts.found === 1 ? '' : 's'}`
+  return drafts.included ? `, including ${what}` : `, ${what} left out`
 }
 
 /**
@@ -380,6 +405,8 @@ function toJson(result: BuildResult, checkOnly: boolean): unknown {
     scanned: result.scanned,
     errors: result.errors,
     warnings: result.warnings,
+    // Additive to the v1 contract, as `phases` is.
+    drafts: { found: result.drafts.found, included: result.drafts.included },
     cacheHits: result.cacheHits,
     durationMs: Math.round(result.durationMs),
     // Additive to the v1 contract. Rounded, because sub-millisecond noise in a
@@ -426,7 +453,7 @@ async function dev(
     const ms = Math.round(result.durationMs)
     const mark = result.errors > 0 ? red('✖') : green('✔')
     process.stderr.write(
-      `${mark} ${result.documents} document${result.documents === 1 ? '' : 's'} ${dim(`(${ms}ms)`)}\n`
+      `${mark} ${result.documents} document${result.documents === 1 ? '' : 's'}${draftNote(result)} ${dim(`(${ms}ms)`)}\n`
     )
     if (values['verbose'] === true) reportPhases(result.phases, result.durationMs)
   }

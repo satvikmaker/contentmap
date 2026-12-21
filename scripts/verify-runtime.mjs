@@ -28,6 +28,9 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
 const [runtime, part] = process.argv.slice(2)
+// `pnpm verify:runtime` leaves this set, and `init` reads it to tell which
+// package manager started it: here that has to be the runtime's own.
+delete process.env['npm_config_user_agent']
 if (
   (runtime !== 'bun' && runtime !== 'deno') ||
   ![undefined, 'project', 'frameworks'].includes(part)
@@ -209,6 +212,13 @@ async function verifyFrameworks() {
     if (app === 'next' && runtime === 'bun' && olderThan(runtimeVersion, [1, 4])) {
       console.log(
         `SKIP  next: Next 16 needs Bun 1.4 or later on the Bun runtime (this is ${runtimeVersion})`
+      )
+      continue
+    }
+    // webpack on Bun 1.3 exits 0 having written no bundle, with any config.
+    if (app === 'webpack' && runtime === 'bun' && olderThan(runtimeVersion, [1, 4])) {
+      console.log(
+        `SKIP  webpack: it writes nothing on the Bun runtime before 1.4 (this is ${runtimeVersion})`
       )
       continue
     }
@@ -607,6 +617,17 @@ async function verifyDev(root, env) {
       )
     )
       check('dev: editing a file the config imports reloads it', true)
+
+    // And the config itself, which Bun kept serving as it first was.
+    const path = join(root, 'contentmap.config.ts')
+    const config = await readFile(path, 'utf8')
+    await writeFile(path, config.replace('slugify(', "'config-' + slugify("))
+    if (
+      await until('dev: editing the config itself reloads it', async () =>
+        (await module('hello.js')).includes('config-x-hello-world')
+      )
+    )
+      check('dev: editing the config itself reloads it', true)
   } finally {
     child.kill('SIGINT')
     const timeout = new Promise(done => setTimeout(() => done('timeout'), 10_000))

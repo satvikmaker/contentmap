@@ -36,6 +36,8 @@ Running `contentmap` with no command prints the help and exits 1. `contentmap he
 | `--concurrency <n>` | `build`, `dev`, `check` | Maximum parallel transforms. Default: the number of CPUs available. |
 | `--format <modules\|bundle\|both>` | `build`, `dev`, `check` | Overrides `output.format`. See [formats](/contentmap/docs/reference/configuration/#output-options). |
 | `--on-validation-error <fail\|warn\|skip\|ignore>` | `build`, `dev`, `check` | Overrides `onValidationError`. |
+| `--drafts` | `build`, `dev`, `check` | Include [drafts](/contentmap/docs/guides/drafts/). Already the default for `dev`. Since 1.5.0. |
+| `--no-drafts` | `build`, `dev`, `check` | Leave drafts out. Already the default for `build` and `check`. Since 1.5.0. |
 | `--frozen` | `build`, `dev`, `check` | Never fetch remote content: use the cache, and fail a collection that has none. For CI. |
 | `--debounce <ms>` | `dev` | Coalesce file events for this long before rebuilding. Default 50. |
 | `--force` | `init` | Overwrite files that already exist. |
@@ -47,9 +49,12 @@ Running `contentmap` with no command prints the help and exits 1. `contentmap he
 
 Flags are parsed strictly. An unknown flag prints the error and the help, and exits 1. `--concurrency` and `--debounce` must be non-negative numbers, or the command exits 1 with `--concurrency expects a non-negative number, received "abc"`.
 
-:::caution
-The values of `--format` and `--on-validation-error` are not checked, so a typo does not fail. `--on-validation-error=wran` behaves like `skip`: the build passes, and each invalid document is reported as a warning and left out. Copy the spelling from the table.
-:::
+So are the values of `--format` and `--on-validation-error`, and `--drafts` together with `--no-drafts`. Each exits 1:
+
+```txt
+✖ --on-validation-error must be one of "fail", "warn", "skip", "ignore", got "wran"
+  Did you mean "warn"?
+```
 
 Flags override the config, and the config overrides the defaults. The full list of defaults is in [configuration](/contentmap/docs/reference/configuration/#builder-options).
 
@@ -69,7 +74,7 @@ Loads the config, builds every collection, writes `.contentmap/` and runs the `a
      title        Invalid input: expected string, received undefined
                   Did you mean "titel"?
 
-✖ Build failed — 1 error. Run with --on-validation-error=warn to build anyway.
+✖ Build failed — 1 error. Run with --on-validation-error=skip to build without the invalid documents.
 ```
 
 The exit code is 1 when any diagnostic is an error. When the build succeeds, one line goes to stdout, unless `--silent` is set:
@@ -77,6 +82,8 @@ The exit code is 1 when any diagnostic is an error. When the build succeeds, one
 ```txt
 ✔ built 2 documents in 1 collection (57ms)
 ```
+
+When the config has [drafts](/contentmap/docs/guides/drafts/), the line says what happened to them: `, 1 draft left out`, or `, including 1 draft` with `--drafts`.
 
 A build that takes longer than a second prints `building…` to stderr first, so a slow build is not mistaken for a hung one. `--silent` and `--json` suppress it.
 
@@ -161,7 +168,7 @@ Scaffolds a working project in the current directory:
 ```
 
 - **The framework** is detected from `package.json` dependencies, checked in this order: `next`, `nuxt`, `astro`, `@sveltejs/kit`, `vite`. The hint and the integration in the install line follow from it. Astro projects get their sample content under `src/content`; everything else under `content`.
-- **`contentmap.config.ts`** defines one `posts` collection with `title`, `date` and `draft`, and a transform that adds `slug`.
+- **`contentmap.config.ts`** defines one `posts` collection with `title`, `date` and `draft`, the [`draft` option](/contentmap/docs/guides/drafts/) that keeps drafts out of builds, and a transform that adds `slug`.
 - **`tsconfig.json`** gains `"contentmap/generated": ["./.contentmap"]` in `compilerOptions.paths`. The file is edited as text, so comments and formatting survive. If there is no `tsconfig.json`, the path is printed as a note instead.
 - **`deno.json`** or **`deno.jsonc`**, when the project has one, gains `"contentmap/generated": "./.contentmap/index.js"` in `imports`. Deno does not read tsconfig paths; its import map serves both running and `deno check`, which finds the `index.d.ts` beside `index.js`. `init` never creates a `deno.json`. Run under Deno with neither file, it prints the import map entry as the note.
 - **`.gitignore`** gains `.contentmap`, unless it is already listed.
@@ -184,6 +191,7 @@ Files that exist are left alone and listed with `=`. `--force` overwrites the co
   "scanned": 2,
   "errors": 1,
   "warnings": 0,
+  "drafts": { "found": 0, "included": false },
   "cacheHits": 0,
   "durationMs": 52,
   "phases": { "config": 42, "read": 4, "parse": 2, "validate": 1, "emit": 1 },
@@ -204,13 +212,14 @@ Files that exist are left alone and listed with `=`. `--force` overwrites the co
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `version` | `1` | The version of this report's shape. Fields are added without changing it, as `phases` was. |
+| `version` | `1` | The version of this report's shape. Fields are added without changing it, as `phases` and `drafts` were. |
 | `ok` | boolean | `errors === 0` |
 | `command` | `'build'` \| `'check'` | |
 | `collections` | number | Collections in the config |
 | `documents` | number | Documents written (or, under `check`, that would be) |
 | `scanned` | number | Records read, including ones that failed or were skipped |
 | `errors`, `warnings` | number | Diagnostic counts by severity |
+| `drafts` | object | `found`, how many drafts the corpus has, and `included`, whether this build has them. Since 1.5.0 |
 | `cacheHits` | number | Documents reused unchanged from the previous build of the same process. A one-off `build` or `check` reports 0; reuse from the on-disk transform cache is not counted |
 | `durationMs` | number | Wall clock, rounded |
 | `phases` | object | Cumulative milliseconds per phase, rounded |

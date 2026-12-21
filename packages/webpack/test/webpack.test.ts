@@ -188,3 +188,38 @@ describe('warnings', () => {
     }
   }, 30_000)
 })
+
+/** `seed` with a draft in it, and the collection told which one it is. */
+async function seedDraft(fixture: Fixture) {
+  await seed(fixture)
+  const config = await fixture.read('contentmap.config.ts')
+  await fixture.write(
+    'contentmap.config.ts',
+    config.replace(
+      'z.object({ title: z.string() })',
+      'z.object({ title: z.string(), draft: z.boolean().default(false) }), draft: doc => doc.draft'
+    )
+  )
+  await fixture.write('content/wip.md', '---\ntitle: Wip\ndraft: true\n---\nbody')
+}
+
+/** Whether the generated output carries the draft. */
+const hasDraft = async (fixture: Fixture): Promise<boolean> =>
+  (await fixture.read('.contentmap/posts/index.js')).includes('Wip')
+
+describe('drafts', () => {
+  for (const [what, mode, watchMode, included] of [
+    ['a dev server or `--watch` includes them', 'development', true, true],
+    ['a one-off compile leaves them out', 'development', false, false],
+    ['a production build leaves them out', 'production', false, false],
+    ['so does a production build that watches', 'production', true, false]
+  ] as const) {
+    fixtureTest(what, async ({ fixture }) => {
+      await seedDraft(fixture)
+      const webpack = compiler(fixture.dir, { mode, watchMode })
+      await webpack.compile()
+      expect(await hasDraft(fixture)).toBe(included)
+      await webpack.close()
+    })
+  }
+})

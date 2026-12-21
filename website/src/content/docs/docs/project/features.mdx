@@ -5,7 +5,7 @@ sidebar:
   order: 2
 ---
 
-Everything contentmap does as of 1.2, grouped by what it's for. **Since** is the release that introduced a feature; the [release history](/contentmap/docs/project/release-history/) has the detail of each one. What's being built next is on the [roadmap](/contentmap/roadmap/).
+Everything contentmap does as of 1.5, grouped by what it's for. **Since** is the release that introduced a feature; the [release history](/contentmap/docs/project/release-history/) has the detail of each one. What's being built next is on the [roadmap](/contentmap/roadmap/).
 
 ## Content in
 
@@ -70,6 +70,7 @@ Everything contentmap does as of 1.2, grouped by what it's for. **Since** is the
 | The CLI | `build`, `dev`, `check`, `clean` and `init`; `init` detects your framework | 0.1 | [CLI](/contentmap/docs/reference/cli/) |
 | Incremental builds | A transform cache keyed by content digest, never by modification time alone | 0.1 | [Watch mode and caching](/contentmap/docs/guides/watch-and-cache/) |
 | Watch mode | Debounced and coalesced, one build at a time; a broken config keeps the last good output | 0.1 | [Watch mode and caching](/contentmap/docs/guides/watch-and-cache/) |
+| Drafts | A `draft` option on the collection: shown in every dev server, left out of every build, back with `--drafts` | 1.5 | [Drafts and preview builds](/contentmap/docs/guides/drafts/) |
 | `afterBuild` | A hook with every document in hand, for search indexes, feeds and tag counts | 1.1 | [After the build](/contentmap/docs/guides/after-build/) |
 | Search indexes | `@contentmap/search` builds Pagefind, Orama or MiniSearch indexes, keeping bodies searchable without shipping them | 1.2 | [Search](/contentmap/docs/guides/search/) |
 

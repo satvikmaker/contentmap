@@ -64,6 +64,8 @@ From an empty project to a typed query in five steps. This page uses zod; any [S
        date: z.coerce.date(),
        draft: z.boolean().default(false)
      }),
+     // In `contentmap dev`, left out of `contentmap build`.
+     draft: doc => doc.draft,
      transform: (doc, ctx) => ({
        ...doc,
        slug: ctx.meta.slug
@@ -77,6 +79,7 @@ From an empty project to a typed query in five steps. This page uses zod; any [S
 
    - `directory` is resolved against the config file's folder, and `include` is a glob inside it.
    - `schema` is checked against each document's frontmatter. `z.coerce.date()` accepts `2026-01-01` whether the YAML parser read it as a date or as a string, and the generated module keeps it a real `Date`.
+   - `draft` says which documents are drafts. Dev servers show them and builds leave them out: see [drafts](/contentmap/docs/guides/drafts/). It needs 1.5.0.
    - `transform` receives the validated document and a context; what it returns is the document. Here it adds `slug`, the last segment of the document's id: for `hello-world.md`, `hello-world`.
    - `name` is optional. It defaults to the key in `collections`, and becomes the export name in `contentmap/generated`.
 
@@ -110,7 +113,7 @@ From an empty project to a typed query in five steps. This page uses zod; any [S
      └─ second-post.md
         title        Invalid input: expected string, received undefined
 
-   ✖ Build failed — 1 error. Run with --on-validation-error=warn to build anyway.
+   ✖ Build failed — 1 error. Run with --on-validation-error=skip to build without the invalid documents.
    ```
 
    The build exits 1 and the invalid document is not emitted. The message comes from your validator; the file, the field and the exit code come from contentmap. Put the title back before you go on.

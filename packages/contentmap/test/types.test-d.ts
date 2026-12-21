@@ -318,3 +318,41 @@ describe('projection and index keys are separate', () => {
     >()
   })
 })
+
+describe('draft', () => {
+  const files = { directory: 'content', include: '**/*.md' }
+  const schema = z.object({ title: z.string(), draft: z.boolean().optional() })
+
+  it('is given the validated document, and its _meta without the digest', () => {
+    defineCollection({
+      ...files,
+      schema,
+      draft: doc => {
+        expectTypeOf(doc.title).toEqualTypeOf<string>()
+        expectTypeOf(doc._meta).toEqualTypeOf<Omit<DocumentMeta, 'digest'>>()
+        return doc.draft
+      }
+    })
+  })
+
+  it('leaves the document type alone, with a transform or without', () => {
+    const plain = defineCollection({ ...files, schema, draft: doc => doc.draft })
+    expectTypeOf<DocumentOf<typeof plain>['title']>().toEqualTypeOf<string>()
+    const made = defineCollection({
+      ...files,
+      schema,
+      draft: doc => doc.draft,
+      transform: doc => ({ length: doc.title.length })
+    })
+    expectTypeOf<DocumentOf<typeof made>['length']>().toEqualTypeOf<number>()
+    // The container holds erased definitions; a narrower `draft` must still fit.
+    defineConfig({ collections: { plain, made } })
+  })
+
+  it('rejects a misspelt field and an async answer', () => {
+    // @ts-expect-error `drafted` is not a field of the schema
+    defineCollection({ ...files, schema, draft: doc => doc.drafted })
+    // @ts-expect-error a promise is not an answer
+    defineCollection({ ...files, schema, draft: async doc => doc.draft === true })
+  })
+})

@@ -74,9 +74,9 @@ function isDeadModuleRunner(error: unknown): boolean {
 }
 
 /**
- * Content each local dependency had when Node's ESM loader first evaluated it.
+ * Content each local file had when the runtime's ESM loader first evaluated it.
  *
- * Only the config's own URL carries a digest. Node caches every module it
+ * Only the config's own URL carries a digest, and Bun ignores that. Node caches every module it
  * imports by URL for the life of the process, so once `schema.ts` had been
  * evaluated, a reload after editing it re-ran the new config against the old
  * schema: the watcher logged "config changed, reloading" and nothing changed.
@@ -101,17 +101,21 @@ export async function loadModule(path: string): Promise<LoadedModule> {
   // identical content always reuses the same module.
   const url = `${pathToFileURL(abs).href}?t=${digest}`
 
-  // A dependency Node already holds in a different version cannot be
-  // re-imported natively, so that load goes through jiti without its module
-  // cache. Unchanged dependencies, the common case, stay native.
-  const stale = deps.some((dep, i) => {
-    const seen = evaluated.get(dep)
-    return seen !== undefined && seen !== depDigests[i]
+  // What the runtime holds by path alone. Bun ignores a URL's query, so there
+  // the config is held like its dependencies: `contentmap dev` on Bun logged
+  // "config changed, reloading" and rebuilt with the config as it was.
+  const held = deps.map((dep, i): [string, string] => [dep, depDigests[i]!])
+  if (process.versions['bun'] !== undefined) held.push([abs, cacheKey(source)])
+
+  // A module already held in a different version cannot be re-imported
+  // natively, so that load goes through jiti without its module cache.
+  // Unchanged modules, the common case, stay native.
+  const stale = held.some(([file, now]) => {
+    const seen = evaluated.get(file)
+    return seen !== undefined && seen !== now
   })
   const native = (mod: unknown): LoadedModule => {
-    deps.forEach((dep, i) => {
-      if (!evaluated.has(dep)) evaluated.set(dep, depDigests[i]!)
-    })
+    for (const [file, now] of held) if (!evaluated.has(file)) evaluated.set(file, now)
     return { value: unwrap(mod), deps, digest, loader: 'native' }
   }
 

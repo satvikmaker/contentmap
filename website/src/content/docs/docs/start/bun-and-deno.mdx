@@ -75,10 +75,12 @@ Each framework's CLI runs on the runtime, with the contentmap integration loaded
 | Vite 8, with `@contentmap/vite`       | builds               | builds |
 | Astro 7, with `@contentmap/astro`     | builds               | builds |
 | Nuxt 4, with `@contentmap/nuxt`       | builds               | builds |
-| webpack 5, with `@contentmap/webpack` | builds               | builds |
+| webpack 5, with `@contentmap/webpack` | builds, from Bun 1.4 | builds |
 | Next.js 16, with `@contentmap/next`   | builds, from Bun 1.4 | builds |
 
-Next.js 16 needs Bun 1.4 or later on the Bun runtime, with or without contentmap. On Bun 1.3, measured with Next 16.3.1 and 16.5.1 on Bun 1.3.11, both Turbopack and webpack builds fail in Next's page-data step, unable to load Next's own compiled server runtime: `Expected CommonJS module to have a function wrapper`, which Bun's message calls a bug in Bun. Bun 1.4.0 and 1.4.5 build it. On Bun 1.3, `bun run build`, without `--bun`, runs Next on Node while Bun still installs your dependencies, and that builds.
+webpack needs Bun 1.4 or later on the Bun runtime, with or without contentmap. On Bun 1.3.11 it exits 0 without writing a bundle.
+
+Next.js 16 needs Bun 1.4 or later on the Bun runtime too, with or without contentmap. On Bun 1.3, measured with Next 16.3.1 and 16.5.1 on Bun 1.3.11, both Turbopack and webpack builds fail in Next's page-data step, unable to load Next's own compiled server runtime: `Expected CommonJS module to have a function wrapper`, which Bun's message calls a bug in Bun. Bun 1.4.0 and 1.4.5 build it. On Bun 1.3, `bun run build`, without `--bun`, runs Next on Node while Bun still installs your dependencies, and that builds.
 
 ## Versions
 

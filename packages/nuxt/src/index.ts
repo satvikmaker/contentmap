@@ -81,7 +81,12 @@ export function contentmapModule(options: NuxtModuleOptions = {}): ContentmapNux
       const fromConfigKey = ((nuxt.options as Record<string, unknown>)[meta.configKey] ??
         {}) as NuxtModuleOptions
       const { watch = true, ...builderOptions } = { ...fromConfigKey, ...moduleOptions, ...options }
-      const builder: Builder = createBuilder({ root: nuxt.options.rootDir, ...builderOptions })
+      const builder: Builder = createBuilder({
+        root: nuxt.options.rootDir,
+        ...builderOptions,
+        // Drafts under `nuxt dev` only, as under `contentmap dev`.
+        drafts: builderOptions.drafts ?? nuxt.options.dev === true
+      })
       // Before the first build, so its warnings are reported too: a remote
       // collection served from its last fetch, and in watch mode a config
       // edit that failed to load or a rebuild that threw.

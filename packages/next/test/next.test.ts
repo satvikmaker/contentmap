@@ -270,3 +270,36 @@ describe('warnings', () => {
     }
   })
 })
+
+describe('drafts', () => {
+  for (const [what, env, options, included] of [
+    ['`next dev` includes them', 'development', {}, true],
+    ['`next build` leaves them out', 'production', {}, false],
+    ['`drafts: true` includes them in a build', 'production', { drafts: true }, true]
+  ] as const) {
+    fixtureTest(what, async ({ fixture }) => {
+      await seed(fixture)
+      const config = await fixture.read('contentmap.config.ts')
+      await fixture.write(
+        'contentmap.config.ts',
+        config.replace(
+          'z.object({ title: z.string() })',
+          'z.object({ title: z.string(), draft: z.boolean().default(false) }), draft: doc => doc.draft'
+        )
+      )
+      await fixture.write('content/wip.md', '---\ntitle: Wip\ndraft: true\n---\nbody')
+      const before = process.env['NODE_ENV']
+      process.env['NODE_ENV'] = env
+      try {
+        const output = await stderrOf(() =>
+          withContentmap({}, { root: fixture.dir, watch: false, ...options })
+        )
+        expect(output).toContain(`1 draft(s) ${included ? 'included' : 'left out'}`)
+      } finally {
+        process.env['NODE_ENV'] = before
+      }
+      const index = await fixture.read('.contentmap/posts/index.js')
+      expect(index.includes('Wip')).toBe(included)
+    })
+  }
+})

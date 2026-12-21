@@ -66,7 +66,16 @@ export class ContentmapWebpackPlugin {
     compiler.hooks.beforeCompile.tapPromise('contentmap', async () => {
       let session = ContentmapWebpackPlugin.#sessions.get(key)
       if (!session) {
-        const builder = createBuilder(builderOptions)
+        // Whether webpack is watching, not which mode it is in. `mode` stood
+        // in for it, so `--mode development` passed invalid content with
+        // exit 0, and `--watch --mode production` never rebuilt.
+        const watching = compiler.watchMode === true
+        const builder = createBuilder({
+          ...builderOptions,
+          // Drafts for a dev server or `--watch`, as under `contentmap dev`.
+          // A bundle asked for in production mode has none, watched or not.
+          drafts: builderOptions.drafts ?? (watching && compiler.options?.mode !== 'production')
+        })
         // Before the first build, so its warnings are reported too: a remote
         // collection served from its last fetch, and in watch mode a config
         // edit that failed to load or a rebuild that threw.
@@ -82,10 +91,6 @@ export class ContentmapWebpackPlugin {
           // at a directory that was never written fails as "Module not found",
           // naming nothing.
           created.generated = (await builder.resolve()).output.dir
-          // Whether webpack is watching, not which mode it is in. `mode` stood
-          // in for it, so `--mode development` passed invalid content with
-          // exit 0, and `--watch --mode production` never rebuilt.
-          const watching = compiler.watchMode === true
           // Awaited, unlike contentlayer's fire-and-forget dev path, which is
           // why its first dev render could show stale or missing data.
           const result = await builder.build()

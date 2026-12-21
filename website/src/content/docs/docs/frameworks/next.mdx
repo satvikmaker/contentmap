@@ -120,6 +120,7 @@ Importing a collection in a `'use client'` component sends its whole index to th
 
 - it builds once, then starts contentmap's own watcher and rebuilds on change;
 - a failed build prints the report to stderr and the dev server keeps running;
+- [drafts](/contentmap/docs/guides/drafts/) are included;
 - each successful build prints `contentmap: N document(s) in Xms` (turn this off with `logging: false`).
 
 The output is written to disk, where `next dev` picks up the changed modules.
@@ -133,7 +134,7 @@ The check deliberately does not look for `dev` in the command line. Next 16 runs
 
 ## In production
 
-`next build` (any `NODE_ENV` other than `development`) builds once with no watcher. If the build has errors, `withContentmap` throws `BuildFailedError` with the same report `contentmap build` prints, and `next build` fails. It fails on exactly what makes the CLI exit 1; warnings do not fail it.
+`next build` (any `NODE_ENV` other than `development`) builds once with no watcher. If the build has errors, `withContentmap` throws `BuildFailedError` with the same report `contentmap build` prints, and `next build` fails. It fails on exactly what makes the CLI exit 1; warnings do not fail it. [Drafts](/contentmap/docs/guides/drafts/) are left out, unless you pass `drafts: true`, as a preview deployment would.
 
 ## With other config plugins
 
@@ -161,7 +162,7 @@ This is the shape of the migrated [tailwind-nextjs-starter-blog](/contentmap/doc
 withContentmap(nextConfig?, options?)
 ```
 
-The second argument takes every [`BuilderOptions`](/contentmap/docs/reference/configuration/#builder-options) field (`config`, `root`, `outDir`, `cacheDir`, `concurrency`, `format`, `clean`, `onValidationError`, `frozen`, `dryRun`) plus:
+The second argument takes every [`BuilderOptions`](/contentmap/docs/reference/configuration/#builder-options) field (`config`, `root`, `outDir`, `cacheDir`, `concurrency`, `format`, `clean`, `onValidationError`, `drafts`, `frozen`, `dryRun`) plus:
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |

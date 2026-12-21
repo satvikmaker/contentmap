@@ -48,7 +48,7 @@ This guide builds a MiniSearch index for a blog and a search box that uses it, t
    })
    ```
 
-   `fields` are what a query matches. `store` is what each hit carries back: enough to show a title and build a link, and no more. `content` is searchable here but not stored, so the body never travels to the browser. `filter` keeps drafts out.
+   `fields` are what a query matches. `store` is what each hit carries back: enough to show a title and build a link, and no more. `content` is searchable here but not stored, so the body never travels to the browser. `filter` keeps drafts out. With the collection's [`draft`](/contentmap/docs/guides/drafts/) option you do not need it: a build that leaves drafts out gives the index none.
 
 3. Ignore the output. Every build writes it.
 

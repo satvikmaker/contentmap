@@ -5,7 +5,14 @@ const posts = defineCollection({
   name: 'posts',
   directory: 'content/posts',
   include: '**/*.md',
-  schema: z.object({ title: z.string(), date: z.coerce.date(), content: z.string() }),
+  schema: z.object({
+    title: z.string(),
+    date: z.coerce.date(),
+    draft: z.boolean().default(false),
+    content: z.string()
+  }),
+  // `unfinished.md` is one. The build script checks it is not in the site.
+  draft: doc => doc.draft,
   transform: (doc, ctx) => ({ ...doc, slug: ctx.meta.slug })
 })
 

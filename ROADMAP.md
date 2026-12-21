@@ -13,7 +13,6 @@ Dates are deliberately absent. Items move when they are ready, and the order ref
 Being built for the next minor release.
 
 - [ ] **`@contentmap/git`** — last-modified dates, authors and full history read from git, so "updated on" stops depending on frontmatter someone forgot to touch. Exposed as `ctx.git()`, cached by blob digest, and a shallow clone in CI is reported rather than silently producing wrong dates.
-- [ ] **Drafts and preview builds** — a first-class draft convention: included by `contentmap dev`, excluded by `contentmap build`, with a `--drafts` flag for preview deployments. One option on the collection, honoured by the CLI and every integration.
 - [ ] **Feeds and sitemaps** — RSS, Atom, JSON Feed and `sitemap.xml` from collections you already declared, as ready-made `afterBuild` hooks in a `@contentmap/feed` package. Each format validated against its spec in CI.
 - [ ] **Frontmatter autocomplete** — JSON Schema emitted for every collection, derived from the validator you already wrote, so VS Code and any YAML language server complete and check frontmatter as you type.
 - [ ] **Migration guides from the ten most-used content tools** — a guide and an honest comparison page for each of the ten most-downloaded alternatives: Fumadocs MDX, next-mdx-remote, mdx-bundler, Nuxt Content, Content Collections, Keystatic, Velite, Contentlayer2, Contentlayer and Astro's content collections. The three incumbents' guides are codemod-backed and proven on a real project each; every comparison page ends with where the other tool is the better choice.
@@ -65,6 +64,7 @@ A real use case exists; not yet committed to. Weigh in on any of these in an iss
 - [x] Parsers for frontmatter (`.md`, `.mdx`, `.markdown`), YAML, JSON, JSONC, TOML and raw text
 - [x] Custom parsers via `defineParser`, dispatched per file extension
 - [x] Array-at-root yields N documents, with issue paths prefixed by index
+- [x] Drafts: one `draft` option on a collection, included by every dev server, left out of every build, with `--drafts` for preview deployments
 
 ### Validation and types
 

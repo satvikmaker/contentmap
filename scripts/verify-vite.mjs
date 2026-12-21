@@ -5,7 +5,7 @@
 // the plugin.
 import { mkdtemp, mkdir, rm, writeFile, readFile, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
-import { build } from 'vite'
+import { build, createServer } from 'vite'
 import { contentmap } from '../packages/vite/src/index.ts'
 
 const root = await mkdtemp(join(process.cwd(), '.vite-e2e-'))
@@ -71,6 +71,56 @@ try {
     console.log(`      vite: ${viaPlugin}\n      cli:  ${viaCli}`)
     process.exitCode = 1
   }
+
+  // Drafts follow what Vite is doing, which only a real Vite can say: it sets
+  // NODE_ENV itself, and passes a `config` hook the command.
+  await writeFile(
+    join(root, 'contentmap.config.ts'),
+    `import { defineConfig, defineCollection } from '${cwd}/packages/contentmap/src/index.ts'\n` +
+      `import { z } from 'zod'\n` +
+      `const posts = defineCollection({ directory: 'content', include: '**/*.md', schema: z.object({ title: z.string(), draft: z.boolean().default(false) }), draft: doc => doc.draft })\n` +
+      `export default defineConfig({ collections: { posts } })\n`
+  )
+  await writeFile(
+    join(root, 'content/wip.md'),
+    '---\ntitle: Work In Progress\ndraft: true\n---\nbody'
+  )
+  const hasDraft = async () =>
+    (await readFile(join(root, '.contentmap/posts/index.js'), 'utf8')).includes('Work In Progress')
+  const serve = async nodeEnv => {
+    // Vite leaves a NODE_ENV that is already set alone, and the build above
+    // set it to production.
+    if (nodeEnv === undefined) delete process.env.NODE_ENV
+    else process.env.NODE_ENV = nodeEnv
+    const server = await createServer({
+      root,
+      logLevel: 'error',
+      server: { middlewareMode: true, ws: false },
+      plugins: [contentmap({ root })]
+    })
+    const found = await hasDraft()
+    return { found, close: () => server.close() }
+  }
+  const check = (ok, what) => {
+    console.log(`${ok ? 'PASS' : 'FAIL'}  ${what}`)
+    if (!ok) process.exitCode = 1
+  }
+
+  const dev = await serve(undefined)
+  check(dev.found, 'a Vite dev server includes drafts')
+  // With the server still open, so its build is there to be reused.
+  await build({
+    root,
+    logLevel: 'error',
+    plugins: [contentmap({ root })],
+    build: { write: false, lib: { entry: join(root, 'main.js'), formats: ['es'], fileName: 'out' } }
+  })
+  check(!(await hasDraft()), 'vite build leaves drafts out, in the same process too')
+  await dev.close()
+  // What `astro build` does to sync its content.
+  const sync = await serve('production')
+  check(!sync.found, 'a Vite server inside a production build leaves drafts out')
+  await sync.close()
 } finally {
   await rm(root, { recursive: true, force: true, maxRetries: 5 })
 }

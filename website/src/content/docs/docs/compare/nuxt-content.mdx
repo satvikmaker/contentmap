@@ -84,7 +84,7 @@ contentmap, given the same files and a schema with the same fields, stops the bu
                     6 | ---
                     7 |
 
-✖ Build failed — 1 error. Run with --on-validation-error=warn to build anyway.
+✖ Build failed — 1 error. Run with --on-validation-error=skip to build without the invalid documents.
 ```
 
 The post without a category fails on that field too. `nuxt build` through [`@contentmap/nuxt`](/contentmap/docs/frameworks/nuxt/) fails on exactly what makes the CLI exit 1, and `npx contentmap check` runs the same checks in CI without building the site. See [schemas](/contentmap/docs/guides/schemas/).

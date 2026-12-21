@@ -154,7 +154,7 @@ This is how this website is built. Astro also has a dedicated loader; the [Astro
 
 ## In development
 
-`vite dev` builds once before serving, then watches. The plugin reuses Vite's own file watcher rather than starting a second one, which would double the open handles and deliver every edit twice. A host whose watcher lacks the methods the builder needs gets contentmap's own watcher instead.
+`vite dev` builds once before serving, with [drafts](/contentmap/docs/guides/drafts/) included, then watches. The plugin reuses Vite's own file watcher rather than starting a second one, which would double the open handles and deliver every edit twice. A host whose watcher lacks the methods the builder needs gets contentmap's own watcher instead.
 
 After each rebuild the plugin:
 
@@ -180,7 +180,7 @@ The 1.2.1 core release also stopped the builder reacting to files outside your c
 
 ## In production
 
-`vite build` builds content once in `configResolved`, before any module resolves. If the build has errors, the plugin throws `BuildFailedError` and `vite build` fails with the same report `contentmap build` prints, on exactly the errors that make the CLI exit 1. Warnings never fail a build. To ship with invalid documents deliberately, set `onValidationError: 'warn'` (see [diagnostics](/contentmap/docs/guides/diagnostics-and-ci/)).
+`vite build` builds content once in `configResolved`, before any module resolves. If the build has errors, the plugin throws `BuildFailedError` and `vite build` fails with the same report `contentmap build` prints, on exactly the errors that make the CLI exit 1. Warnings never fail a build. [Drafts](/contentmap/docs/guides/drafts/) are left out. To ship with invalid documents deliberately, set `onValidationError: 'warn'` (see [diagnostics](/contentmap/docs/guides/diagnostics-and-ci/)).
 
 Vite 6 and later run a build per environment. The plugin shares one content build across them and reference-counts its teardown, so the first environment to finish does not abort work another is still doing.
 
@@ -211,6 +211,7 @@ The aliases are registered even when `isEnabled` returns false, so imports still
 | `format` | `'modules' \| 'bundle'` | the config's `output.format`, else `'modules'` | Emit format. `'both'` is deprecated. |
 | `clean` | `boolean` | the config's `output.clean`, else `false` | Remove output before building, keeping the cache. |
 | `onValidationError` | `'fail' \| 'warn' \| 'skip' \| 'ignore'` | the config's, else `'fail'` | What an invalid document does to the build. |
+| `drafts` | `boolean` | `true` under `vite dev`, else `false` | Include [drafts](/contentmap/docs/guides/drafts/). `undefined` keeps the default. Since 1.5.0. |
 | `frozen` | `boolean` | `false` | Never fetch remote content; use the cache or fail. |
 | `dryRun` | `boolean` | `false` | Validate without writing anything. |
 

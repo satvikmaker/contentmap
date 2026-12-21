@@ -146,3 +146,38 @@ describe('warnings', () => {
     }
   }, 30_000)
 })
+
+/** `seed` with a draft in it, and the collection told which one it is. */
+async function seedDraft(fixture: Fixture) {
+  await seed(fixture)
+  const config = await fixture.read('contentmap.config.ts')
+  await fixture.write(
+    'contentmap.config.ts',
+    config.replace(
+      'z.object({ title: z.string() })',
+      'z.object({ title: z.string(), draft: z.boolean().default(false) }), draft: doc => doc.draft'
+    )
+  )
+  await fixture.write('content/wip.md', '---\ntitle: Wip\ndraft: true\n---\nbody')
+}
+
+/** Whether the generated output carries the draft. */
+const hasDraft = async (fixture: Fixture): Promise<boolean> =>
+  (await fixture.read('.contentmap/posts/index.js')).includes('Wip')
+
+describe('drafts', () => {
+  for (const [what, dev, options, included] of [
+    ['`nuxt dev` includes them', true, {}, true],
+    ['`nuxt build` leaves them out', false, {}, false],
+    ['`drafts: true` includes them in a build', false, { drafts: true }, true],
+    ['`drafts: false` leaves them out of dev', true, { drafts: false }, false]
+  ] as const) {
+    fixtureTest(what, async ({ fixture }) => {
+      await seedDraft(fixture)
+      const { nuxt, hooks } = nuxtFor(fixture.dir, dev)
+      await contentmapModule(options).setup({}, nuxt as never)
+      expect(await hasDraft(fixture)).toBe(included)
+      await hooks.get('close')?.()
+    })
+  }
+})

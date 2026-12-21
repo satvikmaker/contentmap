@@ -140,6 +140,7 @@ export async function resolveConfig(options: BuilderOptions = {}): Promise<Resol
   return {
     dryRun: options.dryRun ?? false,
     frozen: options.frozen ?? false,
+    drafts: draftsOption(options.drafts, configPath),
     root: base,
     configPath,
     configDeps: loaded.deps,
@@ -314,6 +315,22 @@ function countOption(name: string, value: unknown, configPath: string): number {
   )
 }
 
+/**
+ * Whether drafts are included, refusing anything but a boolean.
+ *
+ * `drafts: process.env.PREVIEW` is the string "false" when the variable is set
+ * to false, which is truthy: it would publish every draft.
+ */
+function draftsOption(value: unknown, configPath: string): boolean {
+  if (value === undefined) return false
+  if (typeof value === 'boolean') return value
+  throw new ConfigError(
+    `\`drafts\` must be true or false, got ${JSON.stringify(value) ?? typeof value}`,
+    "An environment variable is always a string. Compare it: `drafts: process.env.PREVIEW === 'true'`.",
+    configPath
+  )
+}
+
 /** One hook or several, as a list; anything else is a mistake worth naming now. */
 function afterBuildHooks(
   value: UserConfig['afterBuild'],
@@ -408,6 +425,13 @@ function validateCollections(
       if (!def.include) {
         throw new ConfigError(`Collection "${name}" is missing \`include\``)
       }
+    }
+    const draft: unknown = def.draft
+    if (draft !== undefined && typeof draft !== 'function') {
+      throw new ConfigError(
+        `Collection "${name}" has a \`draft\` that is not a function`,
+        'It says whether one document is a draft. For a boolean field named `draft`: `draft: doc => doc.draft`.'
+      )
     }
     // arktype's Type is CALLABLE, so a `typeof === "object"` check rejects a
     // perfectly valid Standard Schema implementation. Test for the interface,

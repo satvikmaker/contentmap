@@ -102,7 +102,7 @@ fails, and shows where:
                     4 | ---
                     5 | body
 
-✖ Build failed — 2 errors. Run with --on-validation-error=warn to build anyway.
+✖ Build failed — 2 errors. Run with --on-validation-error=skip to build without the invalid documents.
 ```
 
 It exits 1, and a production build through any integration, such as `next build` or `vite build`, fails the same way. When you need a green build while you fix content, `onValidationError: 'warn'` keeps each invalid document and reports it, which is what a [migrated Velite config](/contentmap/docs/migrate/from-velite/#onvalidationerror-warn-and-why) starts with. See [diagnostics and CI](/contentmap/docs/guides/diagnostics-and-ci/).

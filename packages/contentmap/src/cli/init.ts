@@ -176,6 +176,8 @@ const posts = defineCollection({
     date: z.coerce.date(),
     draft: z.boolean().default(false)
   }),
+  // In \`contentmap dev\`, left out of \`contentmap build\`.
+  draft: doc => doc.draft,
   transform: (doc, ctx) => ({
     ...doc,
     slug: ctx.meta.slug

@@ -10,7 +10,7 @@ import { collectionNameOf, resolveConfig } from './config/resolve.ts'
 import { runAfterBuild } from './hooks.ts'
 import { collectFiles, metaFor, type PreviousState, type SourceFile } from './collect/read.ts'
 import { resolveParser } from './parsers/index.ts'
-import { declaredFields, validate } from './validate/standard.ts'
+import { declaredFields, validate, type ValidationResult } from './validate/standard.ts'
 import { createTransformContext, isSkipSignal } from './render/index.ts'
 import {
   AssetNameCollisionError,
@@ -52,6 +52,7 @@ interface ParsedDocument {
   meta: DocumentMeta
   validated: Record<string, unknown>
   body: string
+  draft: boolean
 }
 
 interface CollectionResult {
@@ -151,6 +152,15 @@ export class Builder {
    * same object build after build.
    */
   #cleanRecords = new WeakMap<object, string>()
+  /**
+   * The drafts this build leaves out: ids, by source file, by collection.
+   *
+   * Kept between builds because a reused source is not read again: a data
+   * file holding a draft beside published records would lose its draft from
+   * the count on the second build. `#dropGoneDrafts` removes sources that no
+   * longer exist.
+   */
+  #leftOut = new Map<string, Map<string, readonly string[]>>()
   /** Per-build memo of every validated document in a collection, for siblings(). */
   #validated = new Map<string, Promise<AnyDocument[]>>()
   #remote!: RemoteStore
@@ -274,6 +284,7 @@ export class Builder {
 
     let documents = 0
     let cacheHits = 0
+    let drafts = 0
     this.#emitStats ??= createEmitStats(config.dryRun)
     const stats: EmitStats = this.#emitStats
 
@@ -292,6 +303,9 @@ export class Builder {
       if (!result) continue
       documents += result.entries.length
       cacheHits += result.cacheHits
+      drafts += config.drafts
+        ? result.entries.filter(e => e.draft).length
+        : this.#draftIds(name).length
       await this.#time('emit', () =>
         emitCollection({ collection, entries: result.entries, config, stats, diagnostics })
       )
@@ -346,6 +360,7 @@ export class Builder {
       scanned: Math.max(this.#scanned, documents),
       errors: diagnostics.errors,
       warnings: diagnostics.warnings,
+      drafts: { found: drafts, included: config.drafts },
       durationMs: performance.now() - started,
       cacheHits,
       diagnostics: diagnostics.items,
@@ -545,6 +560,7 @@ export class Builder {
     this.#cache.clear()
     this.#previous.clear()
     this.#sourceDiagnostics.clear()
+    this.#leftOut.clear()
     this.#cleanRecords = new WeakMap()
     this.#emitStats = undefined
     this.#transformCache = undefined
@@ -649,6 +665,11 @@ export class Builder {
       this.#processFile(file, collection, config, diagnostics, stack)
     )
 
+    this.#dropGoneDrafts(collection.name, [
+      ...collected.files.map(f => f.relativePath),
+      ...collected.unchanged
+    ])
+
     const fresh = parsedGroups.flat()
     this.#replayDiagnostics(
       collection.name,
@@ -713,7 +734,9 @@ export class Builder {
         collection: collection.name,
         hint:
           unique.length === 0
-            ? `No file matched ${String(collection.include)} in ${String(collection.directory)}.`
+            ? this.#draftIds(collection.name).length > 0
+              ? `Its document is a draft, ${DRAFTS_LEFT_OUT}`
+              : `No file matched ${String(collection.include)} in ${String(collection.directory)}.`
             : `Matched: ${unique.map(e => e.meta.filePath).join(', ')}`
       })
     }
@@ -1079,6 +1102,7 @@ export class Builder {
       return await this.#processRecord(record, collection, config, diagnostics, stack)
     })
     this.#replayDiagnostics(collection.name, diagnostics, processed, reusedSources)
+    this.#dropGoneDrafts(collection.name, [...processed, ...reusedSources])
 
     for (const entry of results) if (entry) entries.push(entry)
     entries.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
@@ -1089,7 +1113,10 @@ export class Builder {
         code: 'CM_SINGLETON',
         severity: 'error',
         message: `Collection "${collection.name}" is \`single\` but the loader produced ${entries.length} records`,
-        collection: collection.name
+        collection: collection.name,
+        ...(entries.length === 0 && this.#draftIds(collection.name).length > 0
+          ? { hint: `Its document is a draft, ${DRAFTS_LEFT_OUT}` }
+          : {})
       })
     }
 
@@ -1213,6 +1240,14 @@ export class Builder {
 
     const policy = config.onValidationError
     const result = await this.#time('validate', () => validate(collection.schema, raw))
+    const draft = this.#isDraft(collection, result, raw, meta, diagnostics)
+    const leaveOut = draft === true && !config.drafts
+    this.#recordDrafts(collection.name, source, leaveOut ? [record.id] : [])
+    if (draft === undefined) return undefined
+    if (leaveOut) {
+      await this.#transformCache?.retain(collection.name, record.id)
+      return undefined
+    }
     if (!result.ok) {
       if (policy !== 'ignore') {
         for (const issue of result.issues) {
@@ -1284,6 +1319,7 @@ export class Builder {
       data,
       meta,
       mtimeMs: 0,
+      ...(draft ? { draft } : {}),
       // Loader-backed: no file on disk, so the mtime/size prefilter never
       // applies. Freshness comes from the loader's own digest.
       size: 0,
@@ -1324,10 +1360,15 @@ export class Builder {
           if (record.body !== undefined && !(BODY_FIELD in raw)) raw[BODY_FIELD] = record.body
           const result = await this.#time('validate', () => validate(collection.schema, raw))
           if (!result.ok) return undefined
-          return withoutDigest({
-            ...result.value,
-            _meta: metaForRecord(record, collection)
-          } as AnyDocument)
+          const meta = metaForRecord(record, collection)
+          // Not reported here: the record itself is processed too, and is.
+          const draft = this.#isDraft(collection, result, raw, meta)
+          if (draft === undefined) return undefined
+          if (draft && !config.drafts) {
+            this.#recordDrafts(collection.name, meta.filePath, [record.id])
+            return undefined
+          }
+          return withoutDigest({ ...result.value, _meta: meta } as AnyDocument)
         })
         return docs
           .filter((d): d is AnyDocument => d !== undefined)
@@ -1390,7 +1431,8 @@ export class Builder {
           throw new MissingReferenceError(
             collection.name,
             id,
-            all.map(d => d._meta.id)
+            all.map(d => d._meta.id),
+            this.#draftIds(collection.name)
           )
         }
         refs.push({
@@ -1409,7 +1451,8 @@ export class Builder {
         throw new MissingReferenceError(
           name,
           id,
-          result.entries.map(e => e.id)
+          result.entries.map(e => e.id),
+          this.#draftIds(name)
         )
       }
       refs.push({ collection: name, id, digest: mode === 'embed' ? found.emitKey : 'exists' })
@@ -1460,7 +1503,12 @@ export class Builder {
             .map((r, i) => (r.status === 'rejected' ? ids[i] : undefined))
             .filter((v): v is string => v !== undefined)
           const err = rejected[0]!.reason as MissingReferenceError
-          throw new MissingReferenceError(err.collection, missing.join('", "'), err.known)
+          throw new MissingReferenceError(
+            err.collection,
+            missing.join('", "'),
+            err.known,
+            this.#draftIds(err.collection)
+          )
         }
         return settled.map(r => (r as PromiseFulfilledResult<AnyDocument>).value)
       },
@@ -1672,6 +1720,7 @@ export class Builder {
       // `.message`. Left alone it lands inside our tree with foreign
       // indentation and makes --json messages multi-line.
       if (count) this.#scanned += 1
+      this.#recordDrafts(collection.name, file.relativePath, [])
       const { message, position } = normalizeParserError(error)
       diagnostics.add({
         code: 'CM_PARSE',
@@ -1695,6 +1744,7 @@ export class Builder {
     if (count) this.#scanned += records.length
     const meta = metaFor(file, collection.directory ?? '')
     const out: ParsedDocument[] = []
+    const leftOut: string[] = []
 
     for (const [index, record] of records.entries()) {
       const many = records.length > 1
@@ -1710,6 +1760,19 @@ export class Builder {
 
       const policy = config.onValidationError
       const result = await this.#time('validate', () => validate(collection.schema, raw))
+
+      // Before anything about the document is reported. A draft left out is
+      // allowed to be half written: failing a production build over it would
+      // mean finishing the post before it could be committed.
+      const own = many ? { ...meta, id } : meta
+      const draft = this.#isDraft(collection, result, raw, own, diagnostics)
+      if (draft === undefined) continue
+      if (draft && !config.drafts) {
+        leftOut.push(id)
+        // Its cached work is still good the next time drafts are included.
+        if (count) await this.#transformCache?.retain(collection.name, id)
+        continue
+      }
 
       if (!result.ok) {
         if (policy !== 'ignore') {
@@ -1753,12 +1816,92 @@ export class Builder {
 
       out.push({
         id,
-        meta: many ? { ...meta, id } : meta,
+        meta: own,
         validated: result.ok ? result.value : raw,
-        body: record.body ?? ''
+        body: record.body ?? '',
+        draft
       })
     }
+    this.#recordDrafts(collection.name, file.relativePath, leftOut)
     return out
+  }
+
+  /**
+   * What the collection's `draft` says about one document.
+   *
+   * Undefined when it could not say, which is reported and drops the document:
+   * publishing it would be a guess, and so would leaving it out quietly.
+   *
+   * A document that does not match the schema is asked as it was written, and
+   * only a plain `true` counts. `draft` was typed for the validated form, so
+   * one that throws or returns something else there has said nothing, and the
+   * validation error is what the reader needs.
+   */
+  #isDraft(
+    collection: ResolvedCollection,
+    result: ValidationResult,
+    raw: Record<string, unknown>,
+    meta: DocumentMeta,
+    diagnostics?: DiagnosticBag
+  ): boolean | undefined {
+    if (!collection.draft) return false
+    const ask = (data: Record<string, unknown>): unknown =>
+      collection.draft!(withoutDigest({ ...data, _meta: meta } as AnyDocument))
+    if (!result.ok) {
+      try {
+        return ask(raw) === true
+      } catch {
+        return false
+      }
+    }
+    try {
+      const answer = ask(result.value)
+      if (typeof answer === 'boolean') return answer
+      if (answer === undefined || answer === null) return false
+      // A promise is truthy, so an async `draft` would hide every document.
+      const got = answer instanceof Promise ? 'a promise' : describeValue(answer)
+      throw new TypeError(`\`draft\` must return true or false, got ${got}`)
+    } catch (error) {
+      diagnostics?.add({
+        code: 'CM_DRAFT',
+        severity: 'error',
+        message: (error as Error)?.message ?? String(error),
+        file: meta.filePath,
+        collection: collection.name,
+        documentId: meta.id,
+        hint: "Thrown by the collection's `draft` option, so this document is in no build until it is fixed."
+      })
+      return undefined
+    }
+  }
+
+  /** Remember which drafts one source held, or that it holds none. */
+  #recordDrafts(collection: string, source: string, ids: readonly string[]): void {
+    const known = this.#leftOut.get(collection)
+    if (ids.length === 0) {
+      known?.delete(source)
+      return
+    }
+    // Said once, not on every rebuild and again for `siblings()`.
+    const before = known?.get(source) ?? []
+    for (const id of ids) {
+      if (!before.includes(id)) this.#logger.debug(`draft left out of "${collection}": ${id}`)
+    }
+    if (known) known.set(source, ids)
+    else this.#leftOut.set(collection, new Map([[source, ids]]))
+  }
+
+  /** Forget the drafts of sources that are no longer there. */
+  #dropGoneDrafts(collection: string, present: readonly string[]): void {
+    const known = this.#leftOut.get(collection)
+    if (!known || known.size === 0) return
+    const kept = new Set(present)
+    for (const source of known.keys()) if (!kept.has(source)) known.delete(source)
+  }
+
+  /** The ids of a collection's drafts that this build leaves out. */
+  #draftIds(collection: string): string[] {
+    return [...(this.#leftOut.get(collection)?.values() ?? [])].flat()
   }
 
   /** Parse, validate, then transform. Produces the entries that get emitted. */
@@ -1818,6 +1961,7 @@ export class Builder {
         meta: pending.meta,
         mtimeMs: file.mtimeMs,
         size: file.size,
+        ...(pending.draft ? { draft: true as const } : {}),
         ...(assetDeps === undefined ? {} : { assets: owned, assetDeps }),
         ...(refDeps === undefined ? {} : { refDeps }),
         ...(watchDeps === undefined ? {} : { watchDeps })
@@ -1923,16 +2067,34 @@ export class MissingReferenceError extends Error {
   readonly collection: string
   readonly known: readonly string[]
   readonly hint: string
-  constructor(collection: string, id: string, known: readonly string[]) {
+  constructor(
+    collection: string,
+    id: string,
+    known: readonly string[],
+    /** Drafts this build left out, which a reference may well name. */
+    drafts: readonly string[] = []
+  ) {
     super(`"${id}" not found in collection "${collection}"`)
     this.collection = collection
     this.known = known
-    const guess = suggest(id.split('", "')[0] ?? id, known)
+    const ids = id.split('", "')
+    // Works in dev, fails in the build: without this the reader is told that a
+    // file they can see does not exist, or offered another document's id.
+    const drafted = ids.filter(one => drafts.includes(one))
+    if (drafted.length > 0) {
+      const what = drafted.map(one => `"${one}"`).join(', ')
+      this.hint = `${what} ${drafted.length === 1 ? 'is a draft' : 'are drafts'}, ${DRAFTS_LEFT_OUT}`
+      return
+    }
+    const guess = suggest(ids[0] ?? id, known)
     this.hint = guess
       ? `Did you mean "${guess}"?`
       : `${known.length} document(s) in that collection.`
   }
 }
+
+const DRAFTS_LEFT_OUT =
+  'and this build leaves drafts out. Publish it, or include drafts with `--drafts` (the `drafts` option in an integration).'
 
 const refKey = (collection: string, id: string): string => `${collection}\u0000${id}`
 

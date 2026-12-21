@@ -5,7 +5,7 @@
 // actually sees comes from the shipped binary, so that is what this checks:
 // exit codes, the wording of failures, and the promise that `check` writes
 // nothing.
-import { mkdtemp, mkdir, rm, writeFile, readdir } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, rm, writeFile, readdir } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
 
@@ -132,6 +132,42 @@ const at = (root, args) =>
       !j.stdout.includes('│'),
       j.stdout.slice(0, 200)
     )
+  } finally {
+    await rm(root, { recursive: true, force: true, maxRetries: 5 })
+  }
+}
+
+// Drafts: the default and both flags, from the binary people run.
+{
+  const root = await project({
+    'contentmap.config.ts': CONFIG.replace(
+      /schema: z\.object\(\{ title: z\.string\(\) \}\)/,
+      'schema: z.object({ title: z.string(), draft: z.boolean().default(false) }), draft: doc => doc.draft'
+    ),
+    'content/live.md': '---\ntitle: Live\n---\nbody\n',
+    'content/wip.md': '---\ntitle: Wip\ndraft: true\n---\nbody\n'
+  })
+  const hasDraft = async () =>
+    (await readFile(join(root, '.contentmap/posts/index.js'), 'utf8')).includes('Wip')
+  try {
+    const left = at(root, ['build'])
+    check('drafts: build succeeds', left.status === 0, left.stdout + left.stderr)
+    check('drafts: build leaves them out', !(await hasDraft()))
+    check('drafts: and says so', left.stdout.includes('1 draft left out'), left.stdout)
+
+    const kept = at(root, ['build', '--drafts'])
+    check('drafts: --drafts includes them', await hasDraft(), kept.stdout + kept.stderr)
+
+    const report = JSON.parse(at(root, ['build', '--json']).stdout)
+    check('drafts: a later build takes them out again', !(await hasDraft()))
+    check(
+      'drafts: --json counts them',
+      report.drafts?.found === 1 && report.drafts.included === false,
+      JSON.stringify(report.drafts)
+    )
+
+    const both = at(root, ['build', '--drafts', '--no-drafts'])
+    check('drafts: both flags is an error', both.status === 1, both.stdout + both.stderr)
   } finally {
     await rm(root, { recursive: true, force: true, maxRetries: 5 })
   }
