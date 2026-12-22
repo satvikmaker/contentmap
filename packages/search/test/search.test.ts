@@ -275,6 +275,52 @@ describe('orama', () => {
     ])
   })
 
+  fixtureTest('searches a dotted field', async ({ fixture }) => {
+    // Orama reads `author.name` as a path into the document. The hook hands
+    // it a flat record with a key of that name, so it found nothing there and
+    // indexed nothing, without a word: no error, and no hits either.
+    await fixture.write(
+      'contentmap.config.ts',
+      `import { defineConfig, defineCollection } from ${JSON.stringify(CORE)}
+import { orama } from ${JSON.stringify(SEARCH)}
+import { z } from 'zod'
+const posts = defineCollection({
+  directory: 'content', include: '**/*.md',
+  schema: z.object({ title: z.string(), author: z.object({ name: z.string(), born: z.number() }), content: z.string() })
+})
+export default defineConfig({
+  collections: { posts },
+  afterBuild: orama({ collections: [posts], fields: ['title', 'author.name', 'author.born', '_meta.path'], store: ['title', '_meta.path'], out: 'public/orama.json' })
+})
+`
+    )
+    await fixture.write(
+      'content/birds/a.md',
+      `---\ntitle: Estuary\nauthor: { name: Rachel, born: 1907 }\n---\n${PROSE}`
+    )
+    const result = await createBuilder({ root: fixture.dir }).build()
+    expect(result.diagnostics.filter(d => d.severity === 'error')).toEqual([])
+
+    const { restore } = await import('@orama/plugin-data-persistence')
+    const { search } = await import('@orama/orama')
+    const db = await restore('json', await fixture.read('public/orama.json'))
+    const found = async (query: object) =>
+      (await search(db, query as never)).hits.map(hit => hit.document)
+    const hit = {
+      id: 'posts/birds/a',
+      collection: 'posts',
+      title: 'Estuary',
+      '_meta.path': 'birds/a'
+    }
+
+    expect(await found({ term: 'rachel' })).toEqual([hit])
+    expect(await found({ term: 'birds', properties: ['_meta.path'] })).toEqual([hit])
+    expect(await found({ term: '', where: { 'author.born': { lt: 1950 } } })).toEqual([hit])
+    expect(await found({ term: '', sortBy: { property: '_meta.path', order: 'ASC' } })).toEqual([
+      hit
+    ])
+  })
+
   fixtureTest('types fields from their values, not all as strings', async ({ fixture }) => {
     // Every field was declared `'string'`, and Orama refuses a document whose
     // value does not match: a date, a tag list or a number failed the build.

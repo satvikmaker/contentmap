@@ -24,7 +24,13 @@ interface OramaModule {
   create(options: {
     schema: Record<string, unknown>
     sort: { unsortableProperties: string[] }
-    components: { documentsStore: DocumentsStore }
+    components: {
+      documentsStore: DocumentsStore
+      getDocumentProperties(
+        document: Record<string, unknown>,
+        paths: readonly string[]
+      ): Record<string, unknown>
+    }
   }): unknown
   insertMultiple(db: unknown, documents: readonly Record<string, unknown>[]): unknown
   components: { documentsStore: { createDocumentsStore(): DocumentsStore } }
@@ -98,7 +104,16 @@ export function orama(options: OramaOptions): AfterBuildHook {
     const db = await create({
       schema: declared,
       sort: { unsortableProperties: Object.keys(declared).filter(field => !kept.has(field)) },
-      components: { documentsStore }
+      components: {
+        documentsStore,
+        // Orama splits `_meta.path` at the dot and looks for a `_meta` object.
+        // A record is flat, with `_meta.path` as a key, so every dotted field
+        // was missing and went unindexed. Read by name instead.
+        getDocumentProperties: (document, paths) =>
+          Object.fromEntries(
+            paths.filter(path => document[path] !== undefined).map(path => [path, document[path]])
+          )
+      }
     })
     await insertMultiple(db, records)
 
