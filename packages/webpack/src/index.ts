@@ -13,13 +13,18 @@ interface CompilerLike {
   watchMode?: boolean
   options?: {
     mode?: string
-    resolve?: { alias?: Record<string, string | false | string[]> }
+    resolve?: { alias?: AliasLike }
   }
   hooks: {
     beforeCompile: { tapPromise(name: string, fn: () => Promise<void>): void }
     shutdown?: { tapPromise(name: string, fn: () => Promise<void>): void }
   }
 }
+
+/** Both forms webpack takes: a map, or a list of `{ name, alias }`. */
+type AliasLike =
+  | Record<string, string | false | string[]>
+  | { name: string; alias: string | false | string[]; onlyModule?: boolean }[]
 
 export interface WebpackPluginOptions extends BuilderOptions {
   /** Watch while webpack watches. Default true. */
@@ -123,7 +128,11 @@ export class ContentmapWebpackPlugin {
       if (compiler.options && session.generated !== undefined) {
         const resolve = (compiler.options.resolve ??= {})
         const alias = (resolve.alias ??= {})
-        alias['contentmap/generated'] ??= session.generated
+        // Set as a property on a list, it was not there for webpack.
+        if (!Array.isArray(alias)) alias['contentmap/generated'] ??= session.generated
+        else if (!alias.some(entry => entry.name === 'contentmap/generated')) {
+          alias.push({ name: 'contentmap/generated', alias: session.generated })
+        }
       }
     })
 

@@ -25,12 +25,15 @@ export default defineConfig({ collections: { posts }${skip ? ", onValidationErro
 }
 
 /** A compiler as webpack hands it to a plugin: `watchMode` is set by `compiler.watch()`. */
-function compiler(dir: string, { mode, watchMode }: { mode: string; watchMode: boolean }) {
+function compiler(
+  dir: string,
+  { mode, watchMode, resolve = {} }: { mode: string; watchMode: boolean; resolve?: object }
+) {
   const before: (() => Promise<void>)[] = []
   const shutdown: (() => Promise<void>)[] = []
   new ContentmapWebpackPlugin({ root: dir }).apply({
     watchMode,
-    options: { mode, resolve: {} },
+    options: { mode, resolve },
     hooks: {
       beforeCompile: { tapPromise: (_name: string, fn: () => Promise<void>) => before.push(fn) },
       shutdown: { tapPromise: (_name: string, fn: () => Promise<void>) => shutdown.push(fn) }
@@ -90,19 +93,25 @@ describe('watching is whether webpack watches, not the mode', () => {
     }
   })
 
-  fixtureTest('a production build in watch mode rebuilds on change', async ({ fixture }) => {
-    await seed(fixture)
-    const run = compiler(fixture.dir, { mode: 'production', watchMode: true })
-    try {
-      await run.compile()
-      const write = () => fixture.write('content/b.md', '---\ntitle: B\n---\nbody')
-      await write()
-      const index = join(fixture.dir, '.contentmap/posts/index.js')
-      expect(await until(async () => (await readFile(index, 'utf8')).includes('"b"'), write)).toBe(true)
-    } finally {
-      await run.close()
-    }
-  }, 30_000)
+  fixtureTest(
+    'a production build in watch mode rebuilds on change',
+    async ({ fixture }) => {
+      await seed(fixture)
+      const run = compiler(fixture.dir, { mode: 'production', watchMode: true })
+      try {
+        await run.compile()
+        const write = () => fixture.write('content/b.md', '---\ntitle: B\n---\nbody')
+        await write()
+        const index = join(fixture.dir, '.contentmap/posts/index.js')
+        expect(
+          await until(async () => (await readFile(index, 'utf8')).includes('"b"'), write)
+        ).toBe(true)
+      } finally {
+        await run.close()
+      }
+    },
+    30_000
+  )
 
   fixtureTest('watch mode reports an invalid document and carries on', async ({ fixture }) => {
     await seed(fixture)
@@ -126,7 +135,10 @@ describe('README', () => {
     // `const ContentmapWebpackPlugin = require('@contentmap/webpack')` gets the
     // module namespace — require() of an ES module returns it — and
     // `new` on that threw "is not a constructor".
-    const readme = readFileSync(join(import.meta.dirname, '../README.md'), 'utf8').replace(/\r\n/g, '\n')
+    const readme = readFileSync(join(import.meta.dirname, '../README.md'), 'utf8').replace(
+      /\r\n/g,
+      '\n'
+    )
     const code = readme.match(/```js\n(\/\/ webpack\.config\.js\n[\s\S]*?)```/)?.[1]
     expect(code).toBeDefined()
     const namespace = await import('../src/index.ts')
@@ -173,20 +185,24 @@ describe('warnings', () => {
     expect(err.output.join('')).toContain(HINT)
   })
 
-  fixtureTest('watch mode prints them on a rebuild', async ({ fixture }) => {
-    await seed(fixture, { skip: true })
-    const run = compiler(fixture.dir, { mode: 'development', watchMode: true })
-    const err = stderr()
-    try {
-      await run.compile()
-      const write = () => fixture.write('content/typo.md', TYPO)
-      await write()
-      expect(await until(async () => err.output.join('').includes(HINT), write)).toBe(true)
-    } finally {
-      err.restore()
-      await run.close()
-    }
-  }, 30_000)
+  fixtureTest(
+    'watch mode prints them on a rebuild',
+    async ({ fixture }) => {
+      await seed(fixture, { skip: true })
+      const run = compiler(fixture.dir, { mode: 'development', watchMode: true })
+      const err = stderr()
+      try {
+        await run.compile()
+        const write = () => fixture.write('content/typo.md', TYPO)
+        await write()
+        expect(await until(async () => err.output.join('').includes(HINT), write)).toBe(true)
+      } finally {
+        err.restore()
+        await run.close()
+      }
+    },
+    30_000
+  )
 })
 
 /** `seed` with a draft in it, and the collection told which one it is. */
@@ -220,6 +236,39 @@ describe('drafts', () => {
       await webpack.compile()
       expect(await hasDraft(fixture)).toBe(included)
       await webpack.close()
+    })
+  }
+})
+
+describe('the contentmap/generated alias', () => {
+  for (const [what, alias, expected] of [
+    [
+      'is added to a map',
+      { '@': '/src' },
+      (dir: string) => ({ '@': '/src', 'contentmap/generated': dir })
+    ],
+    [
+      'is added to a list, the other form webpack takes',
+      [{ name: '@', alias: '/src' }],
+      (dir: string) => [
+        { name: '@', alias: '/src' },
+        { name: 'contentmap/generated', alias: dir }
+      ]
+    ]
+  ] as const) {
+    fixtureTest(what, async ({ fixture }) => {
+      await seed(fixture)
+      const resolve = { alias }
+      const run = compiler(fixture.dir, { mode: 'production', watchMode: false, resolve })
+      try {
+        // Twice, as a second compile of the same compiler does.
+        await run.compile()
+        await run.compile()
+      } finally {
+        await run.close()
+      }
+      expect(resolve.alias).toEqual(expected(join(fixture.dir, '.contentmap')))
+      expect(Object.keys(resolve.alias)).toHaveLength(2)
     })
   }
 })
