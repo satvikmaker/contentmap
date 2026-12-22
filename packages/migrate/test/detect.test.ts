@@ -25,16 +25,18 @@ describe('detect', () => {
   fixtureTest('finds each tool by its config filename', async ({ fixture }) => {
     for (const [file, source, tool] of [
       ['velite.config.ts', VELITE, 'velite'],
+      ['velite.config.mts', VELITE, 'velite'],
+      ['velite.config.cjs', VELITE, 'velite'],
       ['contentlayer.config.ts', CONTENTLAYER, 'contentlayer2'],
       ['content-collections.ts', CONTENT_COLLECTIONS, 'content-collections']
     ] as const) {
-      const dir = join(fixture.dir, tool)
+      const dir = join(fixture.dir, file)
       await mkdir(dir, { recursive: true })
       await writeFile(join(dir, file), source)
 
       const found = await detect(dir)
       expect(found?.tool, file).toBe(tool)
-      expect(found?.path).toContain(file)
+      expect(found?.path).toBe(join(dir, file))
     }
   })
 

@@ -30,7 +30,7 @@ const CANDIDATES: { tool: SourceTool; files: string[] }[] = [
   },
   {
     tool: 'velite',
-    files: ['velite.config.ts', 'velite.config.js', 'velite.config.mjs']
+    files: ['ts', 'js', 'mjs', 'mts', 'cjs', 'cts'].map(extension => `velite.config.${extension}`)
   },
   {
     tool: 'content-collections',
