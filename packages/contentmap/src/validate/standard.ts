@@ -46,32 +46,50 @@ function messageOf(error: unknown): string {
   return error instanceof Error && error.message !== '' ? error.message : String(error)
 }
 
-const declared = new WeakMap<object, readonly string[]>()
+const described = new WeakMap<object, Record<string, unknown> | null>()
 
 /**
- * The top-level fields a schema declares, optional ones included, when the
- * validator can describe itself as JSON Schema (Standard JSON Schema; zod 4
- * and others do). Empty when it cannot: the caller then knows only the fields
- * the validated output happens to hold.
+ * What a schema accepts, as JSON Schema, when its validator can say so
+ * (Standard JSON Schema; zod 4 and arktype do). Undefined when it cannot.
  */
-export function declaredFields(schema: StandardSchemaV1): readonly string[] {
-  const known = declared.get(schema)
-  if (known) return known
-  let fields: string[] = []
+export function inputJsonSchema(schema: StandardSchemaV1): Record<string, unknown> | undefined {
+  const known = described.get(schema)
+  if (known !== undefined) return known ?? undefined
+  let json: Record<string, unknown> | null = null
   try {
     const converter = (
       schema['~standard'] as {
-        jsonSchema?: { input?: (options: { target: string }) => Record<string, unknown> }
+        jsonSchema?: { input?: (options: object) => Record<string, unknown> }
       }
     ).jsonSchema
-    const json = converter?.input?.({ target: 'draft-2020-12' })
-    const properties = json?.['properties']
-    if (properties && typeof properties === 'object') fields = Object.keys(properties)
+    json =
+      converter?.input?.({
+        // The newest draft that editors' language servers fully support.
+        target: 'draft-07',
+        // JSON has no dates, and by default a validator refuses the whole
+        // schema over one: `z.coerce.date()`, which most posts have, left
+        // nothing known of the other fields either. These accept anything in
+        // that field instead, the first for zod and the second for arktype.
+        libraryOptions: {
+          unrepresentable: 'any',
+          fallback: (part: { base: unknown }) => part.base
+        }
+      }) ?? null
   } catch {
-    // A validator may refuse a target or a construct; a hint is not worth failing for.
+    // A construct it still refuses. Nothing here is worth failing a build for.
   }
-  declared.set(schema, fields)
-  return fields
+  described.set(schema, json)
+  return json ?? undefined
+}
+
+/**
+ * The top-level fields a schema declares, optional ones included. Empty when
+ * the validator cannot describe itself: the caller then knows only the fields
+ * the validated output happens to hold.
+ */
+export function declaredFields(schema: StandardSchemaV1): readonly string[] {
+  const properties = inputJsonSchema(schema)?.['properties']
+  return properties && typeof properties === 'object' ? Object.keys(properties) : []
 }
 
 function toIssue(issue: StandardSchemaV1.Issue): ValidationIssue {

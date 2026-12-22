@@ -850,6 +850,20 @@ export default defineConfig({ collections: { posts } })`
     expect(d?.hint).toBe('Did you mean "category"?')
   })
 
+  fixtureTest('survive a date, which JSON Schema cannot describe', async ({ fixture }) => {
+    // The validator refused to describe the whole schema over it, so a
+    // collection with a `z.coerce.date()` got no suggestion for any field.
+    await fixture.write(
+      'contentmap.config.ts',
+      config(SCHEMA.replace('category:', 'date: z.coerce.date(), category:'))
+    )
+    await fixture.write('content/a.md', '---\ntitle: A\ndate: 2026-01-01\ncatgeory: x\n---\nbody')
+    const result = await createBuilder({ root: fixture.dir }).build()
+    expect(result.diagnostics.find(x => x.code === 'CM_UNKNOWN_FIELD')?.hint).toBe(
+      'Did you mean "category"?'
+    )
+  })
+
   fixtureTest('name the schema field, not the typo, for a missing one', async ({ fixture }) => {
     // A required `title` missing beside a `tilte` in the file asked "Did you
     // mean "tilte"?", recommending the typo over the field the schema wants.
