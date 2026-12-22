@@ -270,4 +270,29 @@ export default defineConfig({
     const lax = await migrateAndBuild(fixture, 'velite', config('false'), files)
     expect(lax.errors, lax.report).toBe(0)
   })
+
+  fixtureTest('leaves out the files velite never read', async ({ fixture }) => {
+    // velite skips a file whose name starts with an underscore and has no way
+    // to turn that off, so it is how its users keep a draft off the site.
+    // Nothing said so, and the first contentmap build published them. A
+    // directory called `_later` it does read, checked against 0.4.0.
+    const built = await migrateAndBuild(
+      fixture,
+      'velite',
+      `import { defineConfig, s } from 'velite'
+export default defineConfig({
+  collections: {
+    posts: { name: 'Post', pattern: '**/*.md', schema: s.object({ title: s.string() }) }
+  }
+})
+`,
+      {
+        'content/a.md': '---\ntitle: A\n---\n',
+        'content/_draft.md': '---\ntitle: Draft\n---\n',
+        'content/_later/b.md': '---\ntitle: Later\n---\n'
+      }
+    )
+    expect(built.errors, built.report).toBe(0)
+    expect(built.documents('posts').map(doc => doc['title'])).toEqual(['Later', 'A'])
+  })
 })

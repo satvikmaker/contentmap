@@ -140,6 +140,15 @@ const HELPERS: Record<string, Helper> = {
   }
 }
 
+/**
+ * What velite never reads, whatever the pattern says: a file whose name starts
+ * with an underscore, which is where drafts are kept.
+ *
+ * Its own glob is `**\/_*`, which leaves the files in a `_drafts` directory
+ * alone. Here that would leave them out too, so the dot is asked for.
+ */
+const UNDERSCORED = '**/_*.*'
+
 interface Context {
   notes: Note[]
   carry: ts.Node[]
@@ -197,6 +206,7 @@ export function migrateVelite(file: ts.SourceFile): EmitPlan {
       name: key,
       // velite globs from `root`; contentmap globs from `directory`.
       directory: root,
+      exclude: UNDERSCORED,
       fields: []
     }
     const typeName = stringOf(prop(object, 'name'))
@@ -227,6 +237,15 @@ export function migrateVelite(file: ts.SourceFile): EmitPlan {
         hint: 'Not carried over. See the contentmap README for the equivalent.'
       })
     }
+  }
+
+  if (collections.length > 0) {
+    notes.push({
+      kind: 'review',
+      subject: 'exclude',
+      message: `every collection has \`exclude: '${UNDERSCORED}'\`, because velite never read a file whose name starts with \`_\``,
+      hint: 'Remove it from a collection that should read them.'
+    })
   }
 
   const configProps: ConfigProp[] = []
