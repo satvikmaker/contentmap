@@ -63,6 +63,8 @@ Every language is a grammar that has to be parsed and held in memory, so this is
 
 **A fence in a language you did not load renders as plain text**, whatever `defaultLanguage` is. It does not fail the build — ` ```mermaid ` in a corpus of a thousand documents is content, not a configuration error.
 
+A language is read whatever its case, so ` ```JSON ` is ` ```json `. An ` ```ansi ` fence, for coloured terminal output, needs nothing loaded.
+
 ## Options
 
 |                   |                                                                                                                             |
