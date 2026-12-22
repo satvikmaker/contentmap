@@ -1,11 +1,14 @@
 import { describe, expect, it, vi } from 'vitest'
 import { readFile, rm, writeFile } from 'node:fs/promises'
-import { join, resolve } from 'node:path'
+import { EventEmitter } from 'node:events'
+import { basename, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import type { FSWatcher } from 'chokidar'
 import { createBuilder } from '../src/builder.ts'
 import { resolveConfig } from '../src/config/resolve.ts'
-import { coveredByCollections } from '../src/watch/index.ts'
-import { fixtureTest } from './helpers.ts'
+import type { BuildResult } from '../src/types.ts'
+import { coveredByCollections, startWatch } from '../src/watch/index.ts'
+import { fixtureTest, type Fixture } from './helpers.ts'
 
 const SRC = pathToFileURL(resolve(import.meta.dirname, '../src/index.ts')).href
 
@@ -844,6 +847,72 @@ export default defineConfig({ collections: { posts } })
     } finally {
       await builder.close()
     }
+  })
+})
+
+describe('changes that arrive with a failure', () => {
+  /** startWatch on a watcher the test drives, recording what it is asked to do. */
+  const driven = async (
+    fixture: Fixture,
+    hooks: { rebuild?: () => Promise<unknown>; reload?: () => Promise<unknown> }
+  ) => {
+    await fixture.write('contentmap.config.ts', CONFIG)
+    const config = await resolveConfig({ root: fixture.dir })
+    const watcher = Object.assign(new EventEmitter(), { add: () => {}, unwatch: () => {} })
+    const rebuilt: string[][] = []
+    const warnings: string[] = []
+    const done = {} as BuildResult
+    const handle = await startWatch(
+      config,
+      {
+        logger: { info: () => {}, debug: () => {}, warn: message => void warnings.push(message) },
+        rebuild: async changed => {
+          rebuilt.push([...changed].map(path => basename(path)).sort())
+          await hooks.rebuild?.()
+          return done
+        },
+        reload: async () => (await hooks.reload?.()) as BuildResult | undefined
+      },
+      { watcher: watcher as unknown as FSWatcher, debounce: 1 }
+    )
+    const change = (...files: string[]): void => {
+      for (const file of files) watcher.emit('all', 'change', join(fixture.dir, file))
+    }
+    return { handle, rebuilt, warnings, change }
+  }
+
+  fixtureTest('are built with the next one when a rebuild throws', async ({ fixture }) => {
+    let fail = true
+    const { handle, rebuilt, warnings, change } = await driven(fixture, {
+      rebuild: async () => {
+        if (fail) throw new Error('Reference cycle')
+      }
+    })
+    change('content/a.md')
+    await until(() => expect(warnings).toEqual(['rebuild failed: Reference cycle']))
+    fail = false
+    change('content/b.md')
+    // `a.md` too: it changed, and no build has read it since.
+    await until(() => expect(rebuilt).toEqual([['a.md'], ['a.md', 'b.md']]))
+    change('content/c.md')
+    await until(() => expect(rebuilt.at(-1)).toEqual(['c.md']))
+    await handle.close()
+  })
+
+  fixtureTest('are built when the config beside them cannot be loaded', async ({ fixture }) => {
+    const { handle, rebuilt, change } = await driven(fixture, { reload: async () => undefined })
+    change('contentmap.config.ts', 'content/a.md')
+    await until(() => expect(rebuilt).toEqual([['a.md']]))
+    await handle.close()
+  })
+
+  fixtureTest('are left to the reload when it succeeds', async ({ fixture }) => {
+    const { handle, rebuilt, change } = await driven(fixture, { reload: async () => ({}) })
+    change('contentmap.config.ts', 'content/a.md')
+    await new Promise(r => setTimeout(r, 100))
+    change('content/b.md')
+    await until(() => expect(rebuilt).toEqual([['b.md']]))
+    await handle.close()
   })
 })
 

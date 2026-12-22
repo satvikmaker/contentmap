@@ -144,16 +144,24 @@ export async function startWatch(
         pendingConfig = undefined
 
         try {
+          // A reload builds everything, the changed files included. One that
+          // was refused built nothing: they still need the config in place.
+          let reloaded = false
           if (configPath) {
             hooks.logger.info('config changed, reloading')
-            await hooks.reload(configPath)
-          } else if (changed.size > 0) {
+            reloaded = (await hooks.reload(configPath)) !== undefined
+          }
+          if (!reloaded && changed.size > 0) {
             await hooks.rebuild(changed, describe(changed))
           }
         } catch (error) {
           // A failed rebuild must not stop the watcher; the next save is
           // usually the fix.
           hooks.logger.warn(`rebuild failed: ${(error as Error).message}`)
+          // With the files this one was for. A rebuild reads only what it is
+          // told has changed, so without them it kept their old version until
+          // someone saved each of them again.
+          for (const path of changed) pendingPaths.add(path)
         }
       } while (queued && !closed)
     })()
