@@ -635,6 +635,40 @@ export default defineConfig({ collections: { rows, summary } })`)
   )
 })
 
+describe('a schema that does not produce an object', () => {
+  const TITLES = (transform: string) => `
+const titles = defineCollection({
+  directory: 'content', include: '**/*.md',
+  schema: z.object({ title: z.string() }).transform(d => d.title)${transform}
+})
+export default defineConfig({ collections: { titles } })`
+
+  fixtureTest('is an error, not a document of characters', async ({ fixture }) => {
+    await fixture.write('contentmap.config.ts', config(TITLES('')))
+    await fixture.write('content/a.md', '---\ntitle: abc\n---\n')
+    const result = await createBuilder({ root: fixture.dir }).build()
+    expect(result.documents).toBe(0)
+    expect(result.diagnostics).toMatchObject([
+      {
+        code: 'CM_VALIDATION',
+        file: 'a.md',
+        message: 'the schema must produce an object, got string'
+      }
+    ])
+  })
+
+  fixtureTest('is fine when the transform makes one', async ({ fixture }) => {
+    await fixture.write(
+      'contentmap.config.ts',
+      config(TITLES(', transform: title => ({ title, length: title.length })'))
+    )
+    await fixture.write('content/a.md', '---\ntitle: abc\n---\n')
+    const builder = createBuilder({ root: fixture.dir })
+    expect((await builder.build()).errors).toBe(0)
+    expect(builder.documentsOf('titles')).toMatchObject([{ title: 'abc', length: 3 }])
+  })
+})
+
 describe('parsers', () => {
   fixtureTest('reads a data file saved with a byte-order mark', async ({ fixture }) => {
     await fixture.write(

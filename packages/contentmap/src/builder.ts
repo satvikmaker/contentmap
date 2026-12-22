@@ -1378,6 +1378,9 @@ export class Builder {
         return undefined
       }
       data = transformed
+    } else if (!isRecord(data)) {
+      diagnostics.add(notADocument(data, meta, collection))
+      return undefined
     }
 
     const ownerId = refKey(collection.name, record.id)
@@ -2019,6 +2022,9 @@ export class Builder {
           continue
         }
         data = transformed
+      } else if (!isRecord(data)) {
+        diagnostics.add(notADocument(data, pending.meta, collection))
+        continue
       }
 
       const ownerId = refKey(collection.name, pending.id)
@@ -2340,6 +2346,30 @@ function directoryOf(
   return collection.directory === undefined
     ? config.root
     : dirname(resolve(collection.directory, meta.filePath))
+}
+
+const isRecord = (value: unknown): boolean =>
+  value !== null && typeof value === 'object' && !Array.isArray(value)
+
+/**
+ * A schema that ends in `.transform(d => d.title)` produces a string. With a
+ * `transform` to make a document of it, that is fine. Without one it was
+ * spread into the output, one numbered field per character.
+ */
+function notADocument(
+  value: unknown,
+  meta: DocumentMeta,
+  collection: ResolvedCollection
+): Diagnostic {
+  return {
+    code: 'CM_VALIDATION',
+    severity: 'error',
+    message: `the schema must produce an object, got ${describeValue(value)}`,
+    file: meta.filePath,
+    collection: collection.name,
+    documentId: meta.id,
+    hint: 'A document is an object. Return one from the schema, or make one in a `transform`.'
+  }
 }
 
 function describeValue(value: unknown): string {
