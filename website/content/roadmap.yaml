@@ -26,13 +26,6 @@
   summary: Generate llms.txt and llms-full.txt from your collections, so AI assistants read your docs the way you structured them.
   detail: An afterBuild helper that respects select() projections, so you choose exactly which fields reach a model.
 
-- key: json-schema
-  title: Frontmatter autocomplete
-  status: now
-  area: Types and editors
-  summary: Emit JSON Schema for every collection so VS Code and any YAML language server complete and validate frontmatter as you type it.
-  detail: Derived from the Standard Schema validator you already wrote, written beside the generated modules, and wired up by contentmap init.
-
 - key: embeddings
   title: Build-time embeddings
   status: next
@@ -111,6 +104,13 @@
   status: later
   area: Content
   summary: contentmap check catches a link to a document that does not exist, or a reference to one that was renamed, before a reader does.
+
+- key: frontmatter-completion
+  title: Completion inside Markdown frontmatter
+  status: exploring
+  area: Types and editors
+  summary: The completion and checking that YAML and JSON data files have since 1.6, in the frontmatter of a Markdown file.
+  detail: The JSON Schema for it is already written. What is missing is an editor that applies one there. VS Code's YAML extension does not look inside Markdown (redhat-developer/vscode-yaml#207), so this needs that support upstream, or an extension of our own.
 
 - key: static-queries
   title: Static query extraction

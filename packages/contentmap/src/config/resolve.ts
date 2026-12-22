@@ -109,6 +109,7 @@ export async function resolveConfig(options: BuilderOptions = {}): Promise<Resol
       out.types === false
         ? false
         : oneOf('output.types', out.types ?? 'trampoline', TYPES, configPath),
+    jsonSchema: out.jsonSchema ?? true,
     clean: options.clean ?? out.clean ?? false
   }
 

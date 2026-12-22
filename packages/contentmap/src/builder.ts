@@ -9,7 +9,7 @@ import {
 import { collectionNameOf, resolveConfig } from './config/resolve.ts'
 import { runAfterBuild } from './hooks.ts'
 import { collectFiles, metaFor, type PreviousState, type SourceFile } from './collect/read.ts'
-import { resolveParser } from './parsers/index.ts'
+import { BODY_FIELD, resolveParser } from './parsers/index.ts'
 import { declaredFields, validate, type ValidationResult } from './validate/standard.ts'
 import { createTransformContext, isSkipSignal } from './render/index.ts'
 import {
@@ -26,6 +26,7 @@ import {
   cleanOutput,
   createEmitStats,
   emitBarrel,
+  emitJsonSchemas,
   emitCollection,
   emitTypes,
   type EmitStats
@@ -46,8 +47,6 @@ import {
   type WatchHandle,
   type WatchOptions
 } from './watch/index.ts'
-/** Field the frontmatter parsers write the document body into. */
-const BODY_FIELD = 'content'
 
 interface ParsedDocument {
   id: string
@@ -359,6 +358,7 @@ export class Builder {
 
     await emitBarrel(config, stats)
     await emitTypes(config, stats)
+    await emitJsonSchemas(config, stats)
 
     // Hooks see a finished build: every module written, every asset copied.
     // Not after a failed one — a search index over whichever documents

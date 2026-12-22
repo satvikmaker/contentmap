@@ -170,6 +170,7 @@ The default type name is the name made singular: `posts` gives `Post`, `categori
 | `assetsName` | `string` | `'[name]-[hash:8].[ext]'` | File name template for copied assets. `[hash:N]` takes the first N characters of the content hash. |
 | `format` | `'modules' \| 'bundle'` | `'modules'` | How each collection is written. `'both'` is deprecated. |
 | `types` | `'trampoline' \| false` | `'trampoline'` | Emit `index.d.ts`, which imports your config's types rather than restating them. `false` emits none. `'explicit'` is reserved and raises a config error. |
+| `jsonSchema` | `boolean` | `true` | Write `<dir>/json-schema/<collection>.json` for every collection read from files, for [completion in your editor](/contentmap/docs/guides/collections/#completion-in-your-editor). Needs zod 4.2 or arktype 2.1.28, or later. |
 | `clean` | `boolean` | `false` | Remove the output, keeping the cache, at the start of every build. |
 
 | `format` | Index | Per-document modules | `load(id)` |

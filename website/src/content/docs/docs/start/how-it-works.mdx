@@ -159,6 +159,8 @@ When a build finishes without errors, `afterBuild` hooks run with every document
     - v1.js
   - site/
     - index.js a `single` collection: the document itself, not a query
+  - json-schema/
+    - posts.json what a file of the collection may hold, for your editor
   - index.js re-exports every collection
   - index.d.ts types, inferred from your config
   - package.json `{ "type": "module" }`, so Node never guesses CommonJS

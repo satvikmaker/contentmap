@@ -50,7 +50,8 @@ const described = new WeakMap<object, Record<string, unknown> | null>()
 
 /**
  * What a schema accepts, as JSON Schema, when its validator can say so
- * (Standard JSON Schema; zod 4 and arktype do). Undefined when it cannot.
+ * (Standard JSON Schema: zod from 4.2, arktype from 2.1.28). Undefined when it
+ * cannot.
  */
 export function inputJsonSchema(schema: StandardSchemaV1): Record<string, unknown> | undefined {
   const known = described.get(schema)

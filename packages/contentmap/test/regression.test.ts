@@ -375,6 +375,7 @@ export default defineConfig({ collections: { ${name} } })`)
       'files',
       'index.d.ts',
       'index.js',
+      'json-schema',
       'mine',
       'package.json'
     ])
@@ -825,6 +826,72 @@ export default defineConfig({ collections: { posts } })`)
     await fixture.write('contentmap.config.ts', config(POSTS()))
     await fixture.write('content/a.md', '---\ntitle: A\n---\nx')
     expect((await broken.build()).documents).toBe(1)
+  })
+})
+
+describe('JSON Schema for editors', () => {
+  const schemas = async (fixture: { dir: string }) => {
+    const dir = join(fixture.dir, '.contentmap/json-schema')
+    const names = await readdir(dir).catch(() => [])
+    const read = async (name: string) =>
+      [name, JSON.parse(await readFile(join(dir, name), 'utf8'))] as const
+    return Object.fromEntries(await Promise.all(names.map(read))) as Record<
+      string,
+      Record<string, any>
+    >
+  }
+  const CONFIG = (output = '') =>
+    config(`
+const team = defineCollection({
+  directory: 'team', include: '*.{yaml,json}',
+  schema: z.object({ name: z.string().describe('Full name'), joined: z.coerce.date(), lead: z.boolean().default(false) })
+})
+const posts = defineCollection({
+  directory: 'content', include: ['**/*.md', '**/*.{md,mdx}'],
+  schema: z.object({ title: z.string(), content: z.string() })
+})
+const news = defineCollection({
+  loader: { name: 'none', load: () => ({ records: [], fromCache: false }) }, schema: z.object({ a: z.string() })
+})
+export default defineConfig({ ${output} collections: { team, posts, news } })`)
+
+  fixtureTest('describes what a file of each collection may hold', async ({ fixture }) => {
+    await fixture.write('contentmap.config.ts', CONFIG())
+    await createBuilder({ root: fixture.dir }).build()
+    const found = await schemas(fixture)
+    // Not `news`: its records come from a loader, and nobody types them.
+    expect(Object.keys(found).sort()).toEqual(['posts.json', 'team.json'])
+
+    // The body is written below the frontmatter, not in it.
+    expect(found['posts.json']).toMatchObject({ type: 'object', required: ['title'] })
+
+    // A data file holds one item or a list of them.
+    const team = found['team.json']!
+    expect(team).toMatchObject({ if: { type: 'array' }, then: { items: team['else'] } })
+    expect(team['definitions']['Team']).toEqual({
+      type: 'object',
+      properties: {
+        name: { type: 'string', description: 'Full name' },
+        joined: {},
+        lead: { type: 'boolean', default: false }
+      },
+      required: ['name', 'joined']
+    })
+  })
+
+  fixtureTest('can be turned off, and leaves no stale file', async ({ fixture }) => {
+    await fixture.write('contentmap.config.ts', CONFIG())
+    await createBuilder({ root: fixture.dir, dryRun: true }).build()
+    expect(await schemas(fixture)).toEqual({})
+    await createBuilder({ root: fixture.dir }).build()
+
+    await fixture.write('contentmap.config.ts', CONFIG().replace('team, posts', 'posts'))
+    await createBuilder({ root: fixture.dir }).build()
+    expect(Object.keys(await schemas(fixture))).toEqual(['posts.json'])
+
+    await fixture.write('contentmap.config.ts', CONFIG('output: { jsonSchema: false },'))
+    await createBuilder({ root: fixture.dir }).build()
+    expect(await readdir(join(fixture.dir, '.contentmap'))).not.toContain('json-schema')
   })
 })
 

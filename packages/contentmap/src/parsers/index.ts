@@ -124,6 +124,9 @@ function dotted(extension: string): string {
   return lower === '' || lower.startsWith('.') ? lower : `.${lower}`
 }
 
+/** The field a document's body is given to its schema in. */
+export const BODY_FIELD = 'content'
+
 /** Every name `parser` accepts, for checking a config before anything is read. */
 export function parserNames(userParsers: readonly Parser[]): string[] {
   return [...new Set([...userParsers.map(p => p.name), ...BY_NAME.keys()])]

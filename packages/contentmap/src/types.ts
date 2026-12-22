@@ -492,6 +492,12 @@ export interface OutputOptions {
   assetsName?: string
   format?: EmitFormat
   types?: 'trampoline' | 'explicit' | false
+  /**
+   * Write a JSON Schema for each collection to `<dir>/json-schema/<name>.json`,
+   * for editors to complete and check data files with. Default true. Needs a
+   * validator that can describe itself: zod 4.2 and arktype 2.1.28 can.
+   */
+  jsonSchema?: boolean
   clean?: boolean
 }
 
@@ -603,6 +609,7 @@ export interface ResolvedOutput {
   assetsName: string
   format: EmitFormat
   types: 'trampoline' | 'explicit' | false
+  jsonSchema: boolean
   clean: boolean
 }
 
