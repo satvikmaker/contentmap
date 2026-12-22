@@ -515,3 +515,26 @@ export default defineConfig({ content: [site, computed] })
     expect(out).toBe('My Site')
   })
 })
+
+describe('content-collections options that stay behind', () => {
+  it('says so of a custom parser and a computed type name', () => {
+    // Both were dropped without a word. The build then had no parser for the
+    // files, or a wrong one, and a report that said there was nothing to do.
+    const result = migrate(
+      `import { defineCollection, defineConfig, defineParser } from '@content-collections/core'
+import { z } from 'zod'
+const kv = defineParser((content: string) => JSON.parse(content))
+const TYPE = 'Entry'
+const entries = defineCollection({
+  name: 'entries', typeName: TYPE, directory: 'content', include: '*.kv', parser: kv,
+  schema: z.object({ a: z.string() })
+})
+export default defineConfig({ content: [entries] })
+`,
+      'content-collections'
+    )
+    expect(note(result, 'entries.parser')).toMatchObject({ kind: 'manual' })
+    expect(note(result, 'entries.parser')?.message).toContain('`kv`')
+    expect(note(result, 'entries.typeName')?.message).toContain('`TYPE`')
+  })
+})

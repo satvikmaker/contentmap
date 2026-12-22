@@ -89,10 +89,33 @@ export function migrateContentCollections(file: ts.SourceFile): EmitPlan {
       Object.assign(plan, { [option]: literal ?? { code: text(expr) } })
       carry.push(expr)
     }
-    const parser = stringOf(prop(object, 'parser'))
+    const parserExpr = prop(object, 'parser')
+    const parser = stringOf(parserExpr)
     if (parser !== undefined) plan.parser = parser
-    const typeName = stringOf(prop(object, 'typeName'))
+    else if (parserExpr) {
+      notes.push({
+        kind: 'manual',
+        collection: key,
+        subject: 'parser',
+        message: `\`${short(parserExpr)}\` was not carried over, so its files are read by their extension`,
+        hint:
+          'Write it with `defineParser` from contentmap: `{ name, extensions, hasBody, parse }`, where ' +
+          '`parse({ content, path })` returns `{ data, body }`. content-collections passed it the text alone ' +
+          'and took the data, with the body in `data.content`.'
+      })
+    }
+    const typeNameExpr = prop(object, 'typeName')
+    const typeName = stringOf(typeNameExpr)
     if (typeName !== undefined) plan.typeName = typeName
+    else if (typeNameExpr) {
+      notes.push({
+        kind: 'review',
+        collection: key,
+        subject: 'typeName',
+        message: `is computed (\`${short(typeNameExpr)}\`), so the type is named after the collection instead`,
+        hint: 'Set `typeName` to the string it evaluates to if your code imports the type.'
+      })
+    }
     if (single) singleton(plan, object, notes, carry)
 
     const schema = prop(object, 'schema')
