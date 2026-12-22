@@ -13,3 +13,28 @@ export function setOwn(target: Record<string, unknown>, key: string, value: unkn
     target[key] = value
   }
 }
+
+/**
+ * A copy of the arrays and plain objects in `value`; anything else is shared.
+ *
+ * For data that is kept while a transform is handed it. `structuredClone`
+ * would refuse a function and flatten a class instance, and a loader may
+ * return either.
+ */
+export function copyPlain<T>(value: T, seen: Map<object, unknown> = new Map()): T {
+  if (value === null || typeof value !== 'object') return value
+  const known = seen.get(value)
+  if (known !== undefined) return known as T
+  if (Array.isArray(value)) {
+    const list: unknown[] = []
+    seen.set(value, list)
+    for (const item of value) list.push(copyPlain(item, seen))
+    return list as T
+  }
+  const proto: unknown = Object.getPrototypeOf(value)
+  if (proto !== Object.prototype && proto !== null) return value
+  const out: Record<string, unknown> = {}
+  seen.set(value, out)
+  for (const [key, item] of Object.entries(value)) setOwn(out, key, copyPlain(item, seen))
+  return out as T
+}

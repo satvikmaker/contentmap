@@ -822,6 +822,37 @@ describe("remote collections share the file path's invariants", () => {
 })
 
 describe('cache hygiene', () => {
+  fixtureTest('a transform cannot change what the loader stored', async ({ fixture }) => {
+    await fixture.write(
+      'contentmap.config.ts',
+      `import { defineConfig, defineCollection, http } from ${JSON.stringify(SRC)}
+import { z } from 'zod'
+const posts = defineCollection({
+  loader: http({
+    url: 'https://example.invalid/x', id: r => r.id, revalidate: { seconds: 3600 },
+    fetch: async () => new Response(JSON.stringify([{ id: 'a', tags: ['one'], seo: { keys: [] } }]))
+  }),
+  schema: z.looseObject({}),
+  transform: doc => {
+    doc.tags.push('added')
+    doc.seo.keys.push('added')
+    return doc
+  }
+})
+export default defineConfig({ collections: { posts } })
+`
+    )
+    for (let i = 0; i < 3; i++) {
+      const builder = createBuilder({ root: fixture.dir })
+      expect((await builder.build()).errors).toBe(0)
+      // One more `added` each build, read back from the snapshot.
+      expect(builder.documentsOf('posts')[0]).toMatchObject({
+        tags: ['one', 'added'],
+        seo: { keys: ['added'] }
+      })
+    }
+  })
+
   fixtureTest('removes caches for collections that leave the config', async ({ fixture }) => {
     const two =
       `import { defineConfig, defineCollection, http } from ${JSON.stringify(SRC)}\n` +

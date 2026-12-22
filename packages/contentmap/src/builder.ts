@@ -37,6 +37,7 @@ import { RemoteStore } from './loaders/meta.ts'
 import type { StandardSchemaV1 } from '@standard-schema/spec'
 import type { LoadedRecord, LoaderContext } from './loaders/types.ts'
 import { redactSecrets, screener } from './security/secrets.ts'
+import { copyPlain } from './utils/own.ts'
 import { isWithin, suggest, toPosix } from './utils/paths.ts'
 import {
   coveredByCollections,
@@ -1315,7 +1316,11 @@ export class Builder {
     const meta = metaForRecord(record, collection)
     const source = meta.filePath
 
-    const raw: Record<string, unknown> = { ...record.data }
+    // A copy, all the way down. A validator that passes data through, such as
+    // `z.looseObject()`, hands the transform the loader's own arrays, and one
+    // pushed to there was saved in the remote cache: the next build read it
+    // back and pushed again.
+    const raw: Record<string, unknown> = copyPlain({ ...record.data })
     let injectedBody: string | undefined
     if (record.body !== undefined && !(BODY_FIELD in raw)) {
       raw[BODY_FIELD] = record.body
@@ -1443,7 +1448,7 @@ export class Builder {
         // records the loader already produced instead.
         const records = this.#loaded.get(collection.name) ?? []
         const docs = await mapLimit(records, config.concurrency, async record => {
-          const raw: Record<string, unknown> = { ...record.data }
+          const raw: Record<string, unknown> = copyPlain({ ...record.data })
           if (record.body !== undefined && !(BODY_FIELD in raw)) raw[BODY_FIELD] = record.body
           const result = await this.#time('validate', () => validate(collection.schema, raw))
           if (!result.ok) return undefined
