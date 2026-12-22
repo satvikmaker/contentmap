@@ -52,7 +52,7 @@ The URL follows the core `output.assetsBase` (default `/_content/`) and `output.
 
 ## Placeholders
 
-Dimensions come from [image-size](https://github.com/image-size/image-size), which reads headers only — it does not decode the image.
+Dimensions come from [image-size](https://github.com/image-size/image-size), which reads headers only — it does not decode the image. A photo stored on its side, as phones store portrait ones, is measured and blurred the way a browser shows it.
 
 Placeholders need pixels, so they use [sharp](https://sharp.pixelplumbing.com), which is an **optional dependency** of this package: npm, pnpm and yarn install it along with `@contentmap/image`. It is missing only when you install with `--omit=optional` (or `--no-optional`) or sharp has no prebuilt binary for the platform. Then you still get `src`, `size`, `width`, `height`, `format` and `aspectRatio`, and `placeholder` and `color` are absent; the build does not fail. To go without placeholders on purpose, pass `image({ placeholder: false })`.
 
