@@ -353,6 +353,26 @@ describe('orama', () => {
     expect(facets?.['collection']?.values).toEqual({ posts: 3 })
   })
 
+  fixtureTest('searches content that is not in English', async ({ fixture }) => {
+    // Orama splits words by language. As English, a Russian page has no
+    // words at all, so nothing in it could be found.
+    const build = async (options: string) => {
+      await seed(
+        fixture,
+        `orama({ collections: [posts], fields: ['title', 'content'], store: ['title'], ${options} out: 'public/orama.json' })`
+      )
+      await fixture.write('content/ru.md', '---\ntitle: Привет\n---\nБыстрая лиса прыгает')
+      const result = await createBuilder({ root: fixture.dir }).build()
+      expect(result.diagnostics.filter(d => d.severity === 'error')).toEqual([])
+      const { restore } = await import('@orama/plugin-data-persistence')
+      const { search } = await import('@orama/orama')
+      const db = await restore('json', await fixture.read('public/orama.json'))
+      return (await search(db, { term: 'лиса' } as never)).hits.map(hit => hit.id)
+    }
+    expect(await build('')).toEqual([])
+    expect(await build("language: 'russian',")).toEqual(['posts/ru'])
+  })
+
   fixtureTest('searches a dotted field', async ({ fixture }) => {
     // Orama reads `author.name` as a path into the document. The hook hands
     // it a flat record with a key of that name, so it found nothing there and

@@ -19,11 +19,18 @@ export interface OramaOptions extends IndexOptions {
    * them. A date is indexed as its ISO string.
    */
   schema?: Record<string, string>
+  /**
+   * The language of the content, such as `'russian'` or `'german'`, by
+   * Orama's name for it. Default `'english'`, which takes any letter English
+   * does not have for the end of a word. The client gets it from the file.
+   */
+  language?: string
 }
 
 interface OramaModule {
   create(options: {
     schema: Record<string, unknown>
+    language?: string
     sort: { unsortableProperties: string[] }
     components: {
       documentsStore: DocumentsStore
@@ -126,6 +133,7 @@ export function orama(options: OramaOptions): AfterBuildHook {
     // awaiting covers both without pinning a major.
     const db = await create({
       schema: declared,
+      ...(options.language === undefined ? {} : { language: options.language }),
       sort: { unsortableProperties: Object.keys(declared).filter(field => !kept.has(field)) },
       components: {
         documentsStore,

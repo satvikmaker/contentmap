@@ -89,7 +89,7 @@ import { restore } from '@orama/plugin-data-persistence'
 const db = await restore('json', await fetch('/search.json').then(r => r.text()))
 ```
 
-Orama keeps every document it indexes, returns one with every hit, and keeps a sort copy of every string besides, so left to itself it would ship whatever it indexes. The hook gives it a documents store that keeps only `store` and the ids, and tells it not to sort by anything else, so a field that is only in `fields` is indexed as terms and goes no further. A field's Orama type is read from its values (string, number, boolean, or a list of one; a date becomes its ISO string); pass `schema: { field: 'enum' }` and so on for the rest. `id` and `collection` are there to filter on, `where: { collection: 'posts' }`, and are not searched.
+Orama keeps every document it indexes, returns one with every hit, and keeps a sort copy of every string besides, so left to itself it would ship whatever it indexes. The hook gives it a documents store that keeps only `store` and the ids, and tells it not to sort by anything else, so a field that is only in `fields` is indexed as terms and goes no further. A field's Orama type is read from its values (string, number, boolean, or a list of one; a date becomes its ISO string); pass `schema: { field: 'enum' }` and so on for the rest. Content that is not in English needs `language: 'german'`, by Orama's name for it, or its words are split at every letter English does not have. `id` and `collection` are there to filter on, `where: { collection: 'posts' }`, and are not searched.
 
 ### `pagefind`
 

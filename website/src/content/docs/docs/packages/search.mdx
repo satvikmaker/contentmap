@@ -132,6 +132,7 @@ Extra option:
 | Option | What it is |
 | --- | --- |
 | `schema` | Orama types for your fields, such as `{ tags: 'enum[]' }`. A field not named here is typed from its values: `string`, `number`, `boolean`, or a list of one of those. |
+| `language` | The language of the content, by [Orama's name for it](https://docs.orama.com/docs/orama-js/supported-languages), such as `'russian'` or `'german'`. Default `'english'`, which reads any other letter as the end of a word: a page in Russian or Greek has no words to find. The client gets it from the file. For Chinese and Japanese use `pagefind`. |
 
 Orama has no date type, so a `Date` is stored as its ISO string, and a `null` is left out of the document. Before 1.3.0 every field was declared `'string'`, and a date, number, boolean or tag list failed the build with `Cannot insert document due schema validation failure`.
 
