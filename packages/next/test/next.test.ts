@@ -300,6 +300,38 @@ describe('the dev process', () => {
       watch.mockRestore()
     }
   })
+
+  // The parent's id is 1 both for a child whose parent has exited and for one
+  // whose parent is process 1. Only the first is the orphan Next leaves
+  // behind; the second is `next dev` in a container, where content was never
+  // built and every import of contentmap/generated failed.
+  for (const [what, send, connected, builds] of [
+    ['builds when `next dev` is process 1 of a container', () => true, true, true],
+    ['builds when an init started a custom server', undefined, undefined, true],
+    ['does not build in an orphan', () => true, false, false]
+  ] as const) {
+    fixtureTest(what, async ({ fixture }) => {
+      await seed(fixture)
+      const stubs = { ppid: 1, send, connected }
+      const saved = Object.getOwnPropertyDescriptors(process) as Record<string, PropertyDescriptor>
+      let config: unknown
+      try {
+        for (const [key, value] of Object.entries(stubs)) {
+          Object.defineProperty(process, key, { value, configurable: true, writable: true })
+        }
+        config = withContentmap({}, { root: fixture.dir, watch: false, logging: false })
+      } finally {
+        // Before anything is awaited: Vitest talks to this process over the
+        // same channel, and whether to build is decided by now.
+        for (const key of Object.keys(stubs)) {
+          if (saved[key]) Object.defineProperty(process, key, saved[key])
+          else delete (process as unknown as Record<string, unknown>)[key]
+        }
+      }
+      await config
+      expect(await built(fixture.dir)).toBe(builds)
+    })
+  }
 })
 
 describe('drafts', () => {

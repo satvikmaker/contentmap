@@ -178,12 +178,19 @@ function projectDirectory(): string {
  * `next start` serves an existing build and must not rebuild. A child whose
  * parent has already exited (ppid 1) is the orphan Next leaves behind, and
  * would otherwise build a second time.
+ *
+ * The parent id alone does not make an orphan. In a container `next dev` can
+ * be process 1 itself, and so can an init or a supervisor that started a
+ * custom server: their children have ppid 1 from the start, and content was
+ * never built. Next forks its dev server with an IPC channel, which closes
+ * when the parent exits, so an orphan is a child whose channel is gone.
  */
 function shouldRun(key: string): boolean {
   const command = process.argv.slice(2).find(arg => !arg.startsWith('-'))
   if (command === 'start') return false
   const isDev = process.env['NODE_ENV'] === 'development'
-  if (isDev && process.ppid === 1) return false
+  const orphan = process.ppid === 1 && process.send !== undefined && !process.connected
+  if (isDev && orphan) return false
   // A worker of a process that built this project already: a child process
   // of it, or a thread in it. Only the direct parent counts, since a marker
   // left by anything further up is not this build's.
