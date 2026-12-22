@@ -403,6 +403,18 @@ export default defineConfig({ collections: { ${name}: a } })`)({ fixture })
     }
   })
 
+  fixtureTest('rejects an unknown parser, naming the collection', async ({ fixture }) => {
+    await expect(
+      bad(`
+const a = defineCollection({ directory: 'content', include: '*.md', parser: 'frontmater', schema: z.object({ t: z.string() }) })
+export default defineConfig({ collections: { a } })`)({ fixture })
+    ).rejects.toMatchObject({
+      name: 'ConfigError',
+      message: 'Collection "a" uses an unknown parser "frontmater"',
+      hint: 'Did you mean "frontmatter"?'
+    })
+  })
+
   fixtureTest('rejects a field listed in both index and heavy', async ({ fixture }) => {
     await expect(
       bad(`
@@ -621,6 +633,51 @@ export default defineConfig({ collections: { rows, summary } })`)
     },
     120_000
   )
+})
+
+describe('parsers', () => {
+  fixtureTest('reads a data file saved with a byte-order mark', async ({ fixture }) => {
+    await fixture.write(
+      'contentmap.config.ts',
+      config(`
+const data = defineCollection({
+  directory: 'content', include: '*.*', schema: z.object({ title: z.string() })
+})
+const raw = defineCollection({
+  directory: 'content', include: '*.toml', parser: 'raw', schema: z.object({ content: z.string() })
+})
+export default defineConfig({ collections: { data, raw } })`)
+    )
+    await fixture.write('content/a.toml', '\ufefftitle = "toml"\n')
+    await fixture.write('content/b.yaml', '\ufefftitle: yaml\n')
+    await fixture.write('content/c.json', '\ufeff{ "title": "json" }')
+    await fixture.write('content/d.md', '\ufeff---\ntitle: md\n---\n')
+    const builder = createBuilder({ root: fixture.dir })
+    expect((await builder.build()).errors).toBe(0)
+    expect(builder.documentsOf('data').map(d => d['title'])).toEqual(['toml', 'yaml', 'json', 'md'])
+    expect(builder.documentsOf('raw')[0]?.['content']).toBe('title = "toml"\n')
+  })
+
+  fixtureTest('matches an extension written without its dot, or in capitals', async ({
+    fixture
+  }) => {
+    await fixture.write(
+      'contentmap.config.ts',
+      config(`
+const parser = (name, extension) => ({
+  name, extensions: [extension], hasBody: false, parse: ({ content }) => ({ data: { title: content } })
+})
+const notes = defineCollection({
+  directory: 'content', include: '*.*', schema: z.object({ title: z.string() })
+})
+export default defineConfig({ parsers: [parser('one', 'foo'), parser('two', '.BAR')], collections: { notes } })`)
+    )
+    await fixture.write('content/a.foo', 'A')
+    await fixture.write('content/b.bar', 'B')
+    const builder = createBuilder({ root: fixture.dir })
+    expect((await builder.build()).diagnostics).toEqual([])
+    expect(builder.documentsOf('notes').map(d => d['title'])).toEqual(['A', 'B'])
+  })
 })
 
 describe('builds that overlap', () => {

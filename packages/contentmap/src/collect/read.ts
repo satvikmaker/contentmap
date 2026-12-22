@@ -138,7 +138,11 @@ export async function collectFiles(
       if (!named && prior && prior.mtimeMs === info.mtimeMs && prior.size === info.size) {
         return { kind: 'unchanged' as const, relativePath }
       }
-      const content = await withFdRetry(() => readFile(absolutePath, 'utf8'))
+      const text = await withFdRetry(() => readFile(absolutePath, 'utf8'))
+      // Windows editors save a byte-order mark. The frontmatter parser dropped
+      // it, but the TOML one read it as part of the first key, and `raw` put it
+      // in the body. No parser wants it, so none is given it.
+      const content = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text
       return {
         kind: 'file' as const,
         file: {
