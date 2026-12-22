@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { basename, dirname } from 'node:path'
 import { compile } from '@mdx-js/mdx'
-import type { MdxCompiler, RenderInput } from 'contentmap'
+import type { MdxCompiler, MdxHost, RenderInput } from 'contentmap'
 
 export interface MdxOptions {
   /** remark plugins, applied before the MDX AST is turned into JSX. */
@@ -77,7 +77,7 @@ const MACHINE_INDEPENDENT_BASE = 'file:///'
 export function mdx(options: MdxOptions = {}): MdxCompiler {
   return {
     name: 'mdx',
-    async compile(input: RenderInput, callOptions?: unknown): Promise<string> {
+    async compile(input: RenderInput, callOptions?: unknown, host?: MdxHost): Promise<string> {
       const merged = { ...options, ...(callOptions as MdxOptions | undefined) }
       const imports: Import[] = []
       const awaits: (number | undefined)[] = []
@@ -116,7 +116,7 @@ export function mdx(options: MdxOptions = {}): MdxCompiler {
         // instead, with the specifiers as written for esbuild to resolve from
         // the file's own directory.
         const program = String(await compile(source, settings('program')))
-        return await bundled(program, input.path, merged.minify ?? false, imports)
+        return await bundled(program, input.path, merged.minify ?? false, imports, host)
       }
       // A package or a URL resolves the same wherever the page renders. A
       // file next to the document only exists where it was built.
@@ -332,7 +332,8 @@ async function bundled(
   program: string,
   path: string,
   minify: boolean,
-  imports: readonly Import[]
+  imports: readonly Import[],
+  host: MdxHost | undefined
 ): Promise<string> {
   const esbuild = await loadEsbuild(
     "compat: 'mdx-bundler' bundles what an MDX file imports, as mdx-bundler did, and that " +
@@ -367,9 +368,18 @@ async function bundled(
           ): void
           onLoad(
             options: { filter: RegExp; namespace: string },
-            callback: (args: { path: string }) => { contents: string; loader: 'js' }
+            callback: (args: {
+              path: string
+            }) => { contents: string; loader: 'js' } | undefined
           ): void
         }) {
+          // What is bundled is part of this document. As each file is read,
+          // not from the finished bundle, so that one with a syntax error is
+          // watched too, and fixing it is seen.
+          build.onLoad({ filter: /.*/, namespace: 'file' }, args => {
+            if (!/[\\/]node_modules[\\/]/.test(args.path)) host?.addWatchFile(args.path)
+            return undefined
+          })
           build.onResolve({ filter: /^(react|react-dom|react\/jsx-(dev-)?runtime)$/ }, args => ({
             path: args.path,
             namespace: 'contentmap-global'

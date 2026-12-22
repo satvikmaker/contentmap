@@ -114,7 +114,13 @@ export interface ImagePlaceholder {
 export interface MdxCompiler {
   name: string
   /** JavaScript function body, per @mdx-js/mdx `outputFormat: 'function-body'`. */
-  compile(input: RenderInput, options?: unknown): Promisable<string>
+  compile(input: RenderInput, options?: unknown, host?: MdxHost): Promisable<string>
+}
+
+/** What a build does for a document while its MDX is compiled. */
+export interface MdxHost {
+  /** Compile the document again when this file changes: a component it bundles. */
+  addWatchFile(path: string): void
 }
 
 export interface ImageProcessor {

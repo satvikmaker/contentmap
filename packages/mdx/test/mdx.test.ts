@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { realpathSync } from 'node:fs'
 import { sep } from 'node:path'
 import { run } from '@mdx-js/mdx'
 import { mdx } from '../src/index.ts'
@@ -304,6 +305,33 @@ describe("compat: 'mdx-bundler' with imports", () => {
     if (typeof type === 'function') return expand(type(props))
     return { type, props: { ...props, children: expand(props.children) } }
   }
+
+  fixtureTest('watches what it bundles, broken or not', async ({ fixture }) => {
+    // The component is part of the page, and nothing knew it: editing it under
+    // `contentmap dev` left the page as it was until the page was saved too.
+    const source = "import { Note } from './note.jsx'\nimport pkg from 'pkg'\n\n<Note>{pkg}</Note>\n"
+    const path = await fixture.write('content/post.mdx', source)
+    const note = await fixture.write('content/note.jsx', `import './deep.js'\n${NOTE}`)
+    const deep = await fixture.write('content/deep.js', 'export const x = 1\n')
+    await fixture.write('node_modules/pkg/index.js', "module.exports = 'p'\n")
+    const compile = async () => {
+      const watched: string[] = []
+      const host = { addWatchFile: (file: string) => void watched.push(file) }
+      const failed = await Promise.resolve(
+        mdx({ compat: 'mdx-bundler' }).compile({ ...input(source), path }, undefined, host)
+      ).then(
+        () => false,
+        () => true
+      )
+      return { failed, watched: watched.map(file => realpathSync(file)).sort() }
+    }
+    // Not the package: the lockfile says when that one changed.
+    const both = [note, deep].map(file => realpathSync(file)).sort()
+
+    expect(await compile()).toEqual({ failed: false, watched: both })
+    await fixture.write('content/deep.js', 'export const x = {\n')
+    expect(await compile()).toEqual({ failed: true, watched: both })
+  })
 
   for (const minify of [false, true]) {
     fixtureTest(

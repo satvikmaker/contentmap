@@ -891,7 +891,8 @@ export class Builder {
     // project root. `dirname("cms:home")` is ".", which meant the process's
     // cwd, so the image was found only when the build ran from the project.
     const base = file.virtual ? this.#config!.root : dirname(file.absolutePath)
-    const assets = this.#assetContext(collection, documentMeta, base)
+    const services = this.#services(collection, documentMeta, diagnostics, stack)
+    const assets = this.#assetContext(collection, documentMeta, base, services)
     const ctx = createTransformContext({
       meta: documentMeta,
       // The parser's body, NOT validated[BODY_FIELD]: a schema that does not
@@ -905,7 +906,7 @@ export class Builder {
       renderer: this.#config?.renderer,
       logger: this.#logger,
       ...assets,
-      services: this.#services(collection, documentMeta, diagnostics, stack)
+      services
     })
 
     try {
@@ -1703,7 +1704,8 @@ export class Builder {
     collection: ResolvedCollection,
     documentMeta: DocumentMeta,
     /** The directory a relative URL resolves against. */
-    base: string
+    base: string,
+    services: ContextServices
   ): {
     resolveAsset: (
       url: string
@@ -1799,7 +1801,7 @@ export class Builder {
         ? {}
         : {
             compileMdx: (input: RenderInput, options?: unknown) =>
-              mdxCompiler.compile(input, options)
+              mdxCompiler.compile(input, options, { addWatchFile: services.addWatchFile })
           }),
       rewrite: async html => {
         const result = await rewriteHtml(html, {
