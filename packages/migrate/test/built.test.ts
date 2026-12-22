@@ -173,3 +173,54 @@ export default defineConfig({
     expect(note(built.result, 'tags.schema')?.hint).toContain('onUnknownField')
   })
 })
+
+describe('computed options', () => {
+  fixtureTest('keeps a velite pattern and root that are not literals', async ({ fixture }) => {
+    const built = await migrateAndBuild(
+      fixture,
+      'velite',
+      `import { defineConfig, s } from 'velite'
+const ROOT = 'docs'
+const PATTERN = ['posts/*.md', 'notes/*.md']
+export default defineConfig({
+  root: \`site/\${ROOT}\`,
+  collections: {
+    posts: { name: 'Post', pattern: PATTERN, schema: s.object({ title: s.string() }) }
+  }
+})
+`,
+      {
+        'site/docs/posts/a.md': '---\ntitle: A\n---\n',
+        'site/docs/notes/b.md': '---\ntitle: B\n---\n'
+      }
+    )
+    expect(built.errors, built.report).toBe(0)
+    expect(built.documents('posts').map(doc => doc['title'])).toEqual(['B', 'A'])
+  })
+
+  fixtureTest('keeps a content-collections directory, include and exclude', async ({ fixture }) => {
+    const built = await migrateAndBuild(
+      fixture,
+      'content-collections',
+      `import { defineCollection, defineConfig } from '@content-collections/core'
+import { z } from 'zod'
+const CONTENT = 'content'
+const DRAFTS = '**/_*.md'
+const posts = defineCollection({
+  name: 'posts',
+  directory: \`\${CONTENT}/posts\`,
+  include: ['*', 'md'].join('.'),
+  exclude: [DRAFTS, 'old/**'],
+  schema: z.object({ title: z.string() })
+})
+export default defineConfig({ content: [posts] })
+`,
+      {
+        'content/posts/a.md': '---\ntitle: A\n---\n',
+        'content/posts/_b.md': '---\ntitle: B\n---\n'
+      }
+    )
+    expect(built.errors, built.report).toBe(0)
+    expect(built.documents('posts').map(doc => doc['title'])).toEqual(['A'])
+  })
+})

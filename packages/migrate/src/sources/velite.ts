@@ -162,7 +162,9 @@ export function migrateVelite(file: ts.SourceFile): EmitPlan {
 
   const configCall = callsTo(file, 'defineConfig')[0]
   const configObject = configCall ? resolveObject(file, configCall.arguments[0]) : undefined
-  const root = stringOf(configObject && prop(configObject, 'root')) ?? 'content'
+  const rootExpr = configObject && prop(configObject, 'root')
+  const root = stringOf(rootExpr) ?? (rootExpr ? { code: text(rootExpr) } : 'content')
+  if (rootExpr) context.carry.push(rootExpr)
 
   const collectionsExpr = configObject && prop(configObject, 'collections')
   const collectionsObject = resolveObject(file, collectionsExpr)
@@ -199,8 +201,12 @@ export function migrateVelite(file: ts.SourceFile): EmitPlan {
     const typeName = stringOf(prop(object, 'name'))
     if (typeName !== undefined) plan.typeName = typeName
     const pattern = prop(object, 'pattern')
-    const include = stringOf(pattern) ?? patternList(pattern)
-    if (include !== undefined) plan.include = include
+    // A pattern built from a const or a template used to be left out, and the
+    // build stopped on a collection with no `include`.
+    if (pattern) {
+      plan.include = stringOf(pattern) ?? patternList(pattern) ?? { code: text(pattern) }
+      context.carry.push(pattern)
+    }
     if (prop(object, 'single')?.kind === ts.SyntaxKind.TrueKeyword) plan.single = true
 
     translateSchema(file, prop(object, 'schema'), key, plan, context)

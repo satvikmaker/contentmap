@@ -2,14 +2,22 @@ import type { Node } from 'typescript'
 import type { Carried } from './carry.ts'
 import type { Field, Note } from './types.ts'
 
+/**
+ * A value the config worked out rather than spelled, `\`${CONTENT}/posts\``,
+ * emitted as written. Whoever makes one also carries what it refers to.
+ */
+export interface Code {
+  code: string
+}
+
 export interface CollectionPlan {
   /** Key in `collections`, and the export name consumers import. */
   key: string
   /** contentmap `name`, which defaults to the key. */
   name: string
-  directory?: string
-  include?: string | string[]
-  exclude?: string | string[]
+  directory?: string | Code
+  include?: string | string[] | Code
+  exclude?: string | string[] | Code
   single?: boolean
   typeName?: string
   parser?: string
@@ -60,8 +68,10 @@ export interface EmitPlan {
 
 const quote = (s: string): string => `'${s.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`
 
-const list = (value: string | string[]): string =>
-  Array.isArray(value) ? `[${value.map(quote).join(', ')}]` : quote(value)
+const list = (value: string | string[] | Code): string => {
+  if (Array.isArray(value)) return `[${value.map(quote).join(', ')}]`
+  return typeof value === 'string' ? quote(value) : reindent(value.code, '  ')
+}
 
 /** A property key, quoted only when it has to be — `og-image` is not an identifier. */
 export function propertyKey(name: string): string {
@@ -238,7 +248,7 @@ export function emitConfig(
     out.push(`const ${collection.key} = defineCollection({`)
     out.push(`  name: ${quote(collection.name)},`)
     if (collection.typeName) out.push(`  typeName: ${quote(collection.typeName)},`)
-    if (collection.directory !== undefined) out.push(`  directory: ${quote(collection.directory)},`)
+    if (collection.directory !== undefined) out.push(`  directory: ${list(collection.directory)},`)
     if (collection.include !== undefined) out.push(`  include: ${list(collection.include)},`)
     if (collection.exclude !== undefined) out.push(`  exclude: ${list(collection.exclude)},`)
     if (collection.parser) out.push(`  parser: ${quote(collection.parser)},`)

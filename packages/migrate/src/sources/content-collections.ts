@@ -77,12 +77,16 @@ export function migrateContentCollections(file: ts.SourceFile): EmitPlan {
     const single = isSingleton(file, element)
 
     const plan: CollectionPlan = { key, name, fields: [] }
-    const directory = stringOf(prop(object, 'directory'))
-    if (directory !== undefined) plan.directory = directory
-    const include = literalOrList(prop(object, 'include'))
-    if (include !== undefined) plan.include = include
-    const exclude = literalOrList(prop(object, 'exclude'))
-    if (exclude !== undefined) plan.exclude = exclude
+    // `directory: `${CONTENT}/posts`` is as usual as a plain string, and was
+    // left out without a word: the build stopped on a collection with no
+    // directory, or built the files `exclude` was there to keep out.
+    for (const option of ['directory', 'include', 'exclude'] as const) {
+      const expr = prop(object, option)
+      if (!expr) continue
+      const literal = option === 'directory' ? stringOf(expr) : literalOrList(expr)
+      Object.assign(plan, { [option]: literal ?? { code: text(expr) } })
+      carry.push(expr)
+    }
     const parser = stringOf(prop(object, 'parser'))
     if (parser !== undefined) plan.parser = parser
     const typeName = stringOf(prop(object, 'typeName'))
