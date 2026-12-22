@@ -1,4 +1,5 @@
 import { describe, expect } from 'vitest'
+import { mkdir, symlink } from 'node:fs/promises'
 import { basename, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { lockfileDigest } from '../src/config/load.ts'
@@ -92,6 +93,69 @@ export default defineConfig({ collections: { posts } })
     await fixture.write('schema.ts', "export const label = 'second'\n")
     const after = await resolveConfig({ root: fixture.dir })
     expect(after.collections['posts']?.typeName).toBe('second')
+  })
+
+  fixtureTest('follows an alias, a subpath import and a workspace package', async ({ fixture }) => {
+    // None starts with a dot, so none was followed: a schema imported as
+    // `@/lib/schema` was never watched, and editing it kept `ctx.cache()`.
+    await fixture.write(
+      'tsconfig.json',
+      `{ // as a framework writes it
+  "extends": "./tsconfig.base.json", "compilerOptions": { "strict": true, }
+}`
+    )
+    await fixture.write(
+      'tsconfig.base.json',
+      '{ "compilerOptions": { "paths": { "@/*": ["./src/*"] } } }'
+    )
+    await fixture.write(
+      'package.json',
+      '{ "type": "module", "imports": { "#lib/*": "./src/lib/*.ts" } }'
+    )
+    await fixture.write('src/aliased.ts', "export * from './nested'\nexport const a = 1\n")
+    await fixture.write('src/nested.ts', 'export const nested = 1\n')
+    await fixture.write('src/lib/subpath.ts', 'export const b = 2\n')
+    await fixture.write(
+      'packages/shared/package.json',
+      '{ "name": "@acme/shared", "type": "module", "exports": { "import": "./shared.ts" } }'
+    )
+    await fixture.write('packages/shared/shared.ts', 'export const c = 3\n')
+    await fixture.write(
+      'node_modules/installed/package.json',
+      '{ "name": "installed", "type": "module", "exports": "./installed.js" }'
+    )
+    await fixture.write('node_modules/installed/installed.js', 'export const d = 4\n')
+    await mkdir(join(fixture.dir, 'node_modules/@acme'), { recursive: true })
+    await symlink(
+      join(fixture.dir, 'packages/shared'),
+      join(fixture.dir, 'node_modules/@acme/shared'),
+      'junction'
+    )
+    await fixture.write(
+      'contentmap.config.ts',
+      `import { readFileSync } from 'node:fs'
+import { defineConfig, defineCollection } from ${JSON.stringify(SRC)}
+import { a } from '@/aliased'
+import { b } from '#lib/subpath'
+import { c } from '@acme/shared'
+import { d } from 'installed'
+const posts = defineCollection({ name: 'posts', typeName: 'T' + a + b + c + d, directory: 'c', include: '*.md', schema: ${SCHEMA} })
+export default defineConfig({ collections: { posts } })
+`
+    )
+    const before = await resolveConfig({ root: fixture.dir })
+    expect(before.collections['posts']?.typeName).toBe('T1234')
+    expect(before.configDeps.map(d => basename(d)).sort()).toEqual([
+      'aliased.ts',
+      'nested.ts',
+      'shared.ts',
+      'subpath.ts'
+    ])
+
+    await fixture.write('src/aliased.ts', "export * from './nested'\nexport const a = 9\n")
+    const after = await resolveConfig({ root: fixture.dir })
+    expect(after.collections['posts']?.typeName).toBe('T9234')
+    expect(after.configDigest).not.toBe(before.configDigest)
   })
 
   fixtureTest('survives an import cycle', async ({ fixture }) => {

@@ -1,6 +1,7 @@
-import { readFile, stat } from 'node:fs/promises'
+import { readFile, realpath, stat } from 'node:fs/promises'
+import { isBuiltin } from 'node:module'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { cacheKey, digest as digestOf } from '../utils/digest.ts'
 
 /**
@@ -263,14 +264,14 @@ async function readOrEmpty(p: string): Promise<string> {
   }
 }
 
-const IMPORT_RE = /(?:^|[\s;])(?:import|export)\b[^'"]*?from\s*['"](\.[^'"]+)['"]/g
-const BARE_IMPORT_RE = /(?:^|[\s;])import\s*['"](\.[^'"]+)['"]/g
-const REQUIRE_RE = /\brequire\s*\(\s*['"](\.[^'"]+)['"]\s*\)/g
+const IMPORT_RE = /(?:^|[\s;])(?:import|export)\b[^'"]*?from\s*['"]([^'"]+)['"]/g
+const BARE_IMPORT_RE = /(?:^|[\s;])import\s*['"]([^'"]+)['"]/g
+const REQUIRE_RE = /\brequire\s*\(\s*['"]([^'"]+)['"]\s*\)/g
 // `const { S } = await import('./schema.ts')` is an ordinary way to split a
 // config up, and it was invisible to the scan: the file was never watched, so
 // editing it in dev changed nothing and the config quietly served the old
 // schema. Shaped like REQUIRE_RE because the syntax is the same.
-const DYNAMIC_IMPORT_RE = /\bimport\s*\(\s*['"](\.[^'"]+)['"]\s*\)/g
+const DYNAMIC_IMPORT_RE = /\bimport\s*\(\s*['"]([^'"]+)['"]\s*\)/g
 
 const EXTENSIONS = ['', '.ts', '.mts', '.js', '.mjs', '/index.ts', '/index.js']
 
@@ -278,7 +279,7 @@ const EXTENSIONS = ['', '.ts', '.mts', '.js', '.mjs', '/index.ts', '/index.js']
 const SCRIPT_RE = /\.(?:[cm]?[jt]s|[jt]sx)$/
 
 /**
- * Collect local (relative) imports, transitively, so the watcher knows which
+ * Collect local imports, transitively, so the watcher knows which
  * files should trigger a config reload. Regex rather than a real parser: this
  * is exactly what Tailwind v4 does, and it avoids an esbuild dependency whose
  * only purpose would be `metafile.inputs`.
@@ -302,7 +303,7 @@ async function scanDeps(entry: string, source: string): Promise<string[]> {
   return [...seen].sort()
 }
 
-/** The relative imports of one file, resolved to paths that exist. */
+/** The local imports of one file, resolved to paths that exist. */
 async function directDeps(file: string, source: string): Promise<string[]> {
   const found = new Set<string>()
   const base = dirname(file)
@@ -316,6 +317,11 @@ async function directDeps(file: string, source: string): Promise<string[]> {
   }
   const resolved: string[] = []
   for (const spec of found) {
+    if (!/^\.\.?(?:\/|$)/.test(spec)) {
+      const path = await resolveNamed(spec, file)
+      if (path !== undefined) resolved.push(path)
+      continue
+    }
     const withoutExt = spec.replace(/\.(ts|mts|js|mjs)$/, '')
     for (const ext of EXTENSIONS) {
       const candidate = resolve(base, withoutExt + ext)
@@ -331,4 +337,56 @@ async function directDeps(file: string, source: string): Promise<string[]> {
     }
   }
   return resolved
+}
+
+/**
+ * The file behind an import that is not a relative path, when it is part of
+ * the project: a tsconfig `paths` alias, a `#name` from package.json's
+ * `imports`, or a package of the same workspace.
+ *
+ * Only `./` and `../` were followed, so a schema imported as `@/lib/schema`
+ * was never watched, and its edits left every `ctx.cache()` result in place.
+ *
+ * An installed package gives undefined without loading a resolver: the
+ * lockfile digest already covers it.
+ */
+async function resolveNamed(spec: string, from: string): Promise<string | undefined> {
+  // `node:fs`, `npm:zod`, `https://...`, and a Windows or POSIX absolute path.
+  if (/^(?:[a-z][\w+.-]*:|\/)/i.test(spec) || isBuiltin(spec)) return undefined
+  const name = /^(?:@[^/]+\/)?[^/]+/.exec(spec)?.[0]
+  // contentmap itself, linked: its own version is not the config's code.
+  if (name === undefined || name === 'contentmap' || name.startsWith('@contentmap/')) {
+    return undefined
+  }
+  if (!spec.startsWith('#') && (await isInstalled(name, dirname(from)))) return undefined
+
+  const { createJiti } = await import('jiti')
+  try {
+    const url = createJiti(from, { tsconfigPaths: true }).esmResolve(spec, {
+      parentURL: pathToFileURL(from).href,
+      try: true
+    })
+    if (url === undefined || !url.startsWith('file:')) return undefined
+    const path = fileURLToPath(url)
+    return INSTALLED_RE.test(path) || !(await stat(path)).isFile() ? undefined : path
+  } catch {
+    // Not something this can follow. If it is a mistake in the config, loading
+    // the config says so, and better.
+    return undefined
+  }
+}
+
+const INSTALLED_RE = /[\\/]node_modules[\\/]/
+
+/** `name` is in a `node_modules` at or above `dir`, and not a link out of it. */
+async function isInstalled(name: string, dir: string): Promise<boolean> {
+  for (;;) {
+    try {
+      return INSTALLED_RE.test(await realpath(join(dir, 'node_modules', name)))
+    } catch {
+      const parent = dirname(dir)
+      if (parent === dir) return false
+      dir = parent
+    }
+  }
 }
