@@ -2,7 +2,7 @@ import { constants } from 'node:fs'
 import { access, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { basename, dirname, join, relative, sep } from 'node:path'
 import type {
-  CollectionDefinition,
+  Diagnostic,
   ResolvedConfig,
   StoreEntry,
   ResolvedCollection
@@ -169,7 +169,14 @@ export async function emitCollection({
   // queryable index would both be ceremony around a single object.
   if (collection.single) {
     const doc = entries[0]
-    const body = doc === undefined ? 'undefined' : serialize(splitFields(doc, collection).full)
+    let body = 'undefined'
+    if (doc !== undefined) {
+      try {
+        body = serialize(splitFields(doc, collection).full)
+      } catch (error) {
+        diagnostics.add(unserializable(error, doc, collection))
+      }
+    }
     const source =
       `${BANNER}export const ${collection.name} = ${body}\n` + `export default ${collection.name}\n`
     await emit(join(dir, 'index.js'), source, stats)
@@ -177,8 +184,6 @@ export async function emitCollection({
     return
   }
 
-  const indexRows: string[] = []
-  const loaders: string[] = []
   const expected = new Set<string>(['index.js'])
   const names = caseSafeModuleNames(entries.map(entry => entry.id))
 
@@ -226,30 +231,12 @@ export async function emitCollection({
         // document beats an unattributed crash — velite's `s.isodate()` throws
         // a bare RangeError with no filename, which on a large corpus is
         // unsearchable.
-        diagnostics.add({
-          code: 'CM_SERIALIZE',
-          severity: 'error',
-          message: error instanceof SerializeError ? error.message : String(error),
-          file: entry.meta.filePath,
-          collection: collection.name,
-          documentId: entry.id,
-          ...(error instanceof SerializeError && error.path !== '$'
-            ? { field: error.path.replace(/^\$\.?/, '') }
-            : {}),
-          hint: 'Documents are written to disk as JavaScript. Return plain data from `transform`.'
-        })
+        diagnostics.add(unserializable(error, entry, collection))
         return undefined
       }
       stats.rows.set(path, row)
     }
-    indexRows.push(row)
-    if (!emitModules) return undefined
-    expected.add(file)
-    // A `__proto__` key in an object literal, quoted or not, sets the
-    // prototype instead of adding the document. A computed key defines it.
-    const key = entry.id === '__proto__' ? '["__proto__"]' : JSON.stringify(entry.id)
-    loaders.push(`  ${key}: () => import('./${file}')`)
-    return { entry, full, path }
+    return { entry, full, path, file, row, emitted: true }
   })
 
   if (emitModules) {
@@ -265,9 +252,34 @@ export async function emitCollection({
         return
       }
       const full = item.full ?? splitFields(item.entry, collection).full
-      await emit(item.path, `${BANNER}export default ${serialize(full)}\n`, stats, present)
+      let source: string
+      try {
+        source = serialize(full)
+      } catch (error) {
+        // A heavy field is not in the row, so this is the first time it is
+        // written out. The document goes from the index as well: listed there
+        // without a module, it would fail in the application instead.
+        diagnostics.add(unserializable(error, item.entry, collection))
+        item.emitted = false
+        return
+      }
+      await emit(item.path, `${BANNER}export default ${source}\n`, stats, present)
       stats.sources.set(item.path, item.entry.emitKey)
     })
+  }
+
+  const indexRows: string[] = []
+  const loaders: string[] = []
+  for (const item of work) {
+    if (!item?.emitted) continue
+    indexRows.push(item.row)
+    if (!emitModules) continue
+    expected.add(item.file)
+    // A `__proto__` key in an object literal, quoted or not, sets the
+    // prototype instead of adding the document. A computed key defines it.
+    const id = item.entry.id
+    const key = id === '__proto__' ? '["__proto__"]' : JSON.stringify(id)
+    loaders.push(`  ${key}: () => import('./${item.file}')`)
   }
 
   // `bundle` inlines whole documents instead of lazily importing them, but it
@@ -284,6 +296,26 @@ export async function emitCollection({
   ]
   await emit(join(dir, 'index.js'), parts.join(''), stats)
   await removeOrphans(dir, present, expected, stats)
+}
+
+/** The diagnostic for a document that cannot be written as JavaScript. */
+function unserializable(
+  error: unknown,
+  entry: StoreEntry,
+  collection: ResolvedCollection
+): Diagnostic {
+  return {
+    code: 'CM_SERIALIZE',
+    severity: 'error',
+    message: error instanceof SerializeError ? error.message : String(error),
+    file: entry.meta.filePath,
+    collection: collection.name,
+    documentId: entry.id,
+    ...(error instanceof SerializeError && error.path !== '$'
+      ? { field: error.path.replace(/^\$\.?/, '') }
+      : {}),
+    hint: 'Documents are written to disk as JavaScript. Return plain data from `transform`.'
+  }
 }
 
 /**

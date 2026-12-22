@@ -4,7 +4,7 @@ import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { createBuilder } from '../src/builder.ts'
 import { moduleNameFor } from '../src/write/serialize.ts'
-import { fixtureTest } from './helpers.ts'
+import { fixtureTest, importGenerated } from './helpers.ts'
 
 const SRC = pathToFileURL(resolve(import.meta.dirname, '../src/index.ts')).href
 const MARKDOWN_SRC = pathToFileURL(resolve(import.meta.dirname, '../../markdown/src/index.ts')).href
@@ -122,6 +122,48 @@ export default defineConfig({ collections: { links } })`
     await fixture.write('content/bad.md', '---\ntitle: Bad\nurl: nope\n---\n')
     const result = await createBuilder({ root: fixture.dir, onValidationError: 'skip' }).build()
     expect([result.errors, result.warnings, result.documents]).toEqual([0, 1, 0])
+  })
+})
+
+describe('a document that cannot be written as JavaScript', () => {
+  const NOTES = (options: string, body: string) => `
+const notes = defineCollection({
+  directory: 'content', include: '**/*.md', ${options}
+  schema: z.object({ title: z.string() }),
+  transform: doc => ({ title: doc.title, body: ${body} })
+})
+export default defineConfig({ collections: { notes } })`
+
+  fixtureTest('is reported when only a heavy field is at fault', async ({ fixture }) => {
+    // `body` is heavy, so it is not in the index row, whose serialization was
+    // the only one that was checked: the build died naming no document.
+    await fixture.write(
+      'contentmap.config.ts',
+      config(NOTES('', "doc.title === 'Bad' ? { render: () => 1 } : 'text'"))
+    )
+    await fixture.write('content/good.md', '---\ntitle: Good\n---\n')
+    await fixture.write('content/bad.md', '---\ntitle: Fine\n---\n')
+    const builder = createBuilder({ root: fixture.dir })
+    expect((await builder.build()).errors).toBe(0)
+
+    await fixture.write('content/bad.md', '---\ntitle: Bad\n---\n')
+    // Twice: the second build reuses the document, and has to say so again.
+    for (let i = 0; i < 2; i++) {
+      const result = await builder.build()
+      expect(result.diagnostics).toMatchObject([
+        { code: 'CM_SERIALIZE', file: 'bad.md', documentId: 'bad', field: 'body.render' }
+      ])
+      // Gone from the index too, not listed there without a module.
+      expect(await readdir(join(fixture.dir, '.contentmap/notes'))).toEqual(['good.js', 'index.js'])
+      expect((await importGenerated(fixture))['notes'].ids()).toEqual(['good'])
+    }
+  })
+
+  fixtureTest('is reported when it is a `single` collection', async ({ fixture }) => {
+    await fixture.write('contentmap.config.ts', config(NOTES('single: true,', '() => 1')))
+    await fixture.write('content/site.md', '---\ntitle: Site\n---\n')
+    const result = await createBuilder({ root: fixture.dir }).build()
+    expect(result.diagnostics).toMatchObject([{ code: 'CM_SERIALIZE', file: 'site.md' }])
   })
 })
 
