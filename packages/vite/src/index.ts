@@ -61,6 +61,8 @@ interface LoggerLike {
 interface ResolvedViteConfig {
   root: string
   command: 'build' | 'serve'
+  /** `watch` is set under `vite build --watch`, and null otherwise. */
+  build?: { watch?: unknown }
   server?: { fs?: { allow?: string[] } }
   logger?: LoggerLike
 }
@@ -116,6 +118,7 @@ export interface VitePluginLike {
   configResolved?: (config: ResolvedViteConfig) => void | Promise<void>
   configureServer?: (server: ViteServerLike) => void | Promise<void>
   buildEnd?: () => void | Promise<void>
+  closeWatcher?: () => void | Promise<void>
 }
 
 /**
@@ -154,6 +157,8 @@ export function contentmap(options: ContentmapPluginOptions = {}): VitePluginLik
   let sessionKey: string | undefined
   let enabled = true
   let held = false
+  /** Under `vite build --watch`, where one bundle ending is not the end. */
+  let bundling = false
   /** Dev servers this instance is serving. Two while one of them restarts. */
   const servers: { environments: readonly unknown[]; stop: () => void }[] = []
 
@@ -246,7 +251,12 @@ export function contentmap(options: ContentmapPluginOptions = {}): VitePluginLik
       // `vite build` fails on exactly what makes `contentmap build` exit 1.
       // Without this an invalid document simply vanished from the site, and
       // the build reported success.
-      if (result.errors > 0 && config.command === 'build') throw new BuildFailedError(result)
+      // Watching, it is reported below and the next save can fix it, as under
+      // `contentmap dev`.
+      bundling = config.command === 'build' && Boolean(config.build?.watch)
+      if (result.errors > 0 && config.command === 'build' && !bundling) {
+        throw new BuildFailedError(result)
+      }
       // Warnings as well as errors, as `contentmap build` prints them: a
       // misspelt key warned under the CLI and was silent under `vite build`.
       // Every environment awaits the same build; one report is enough.
@@ -254,6 +264,7 @@ export function contentmap(options: ContentmapPluginOptions = {}): VitePluginLik
         session.reported = true
         report(config.logger, result)
       }
+      if (bundling) await watchContent(session, config.logger)
     },
 
     async configureServer(server: ViteServerLike) {
@@ -313,21 +324,54 @@ export function contentmap(options: ContentmapPluginOptions = {}): VitePluginLik
       // A restart starts the next server before it closes the last one. When
       // the plugin was passed inline, both are served by this one instance.
       if (servers.length > 0) return
+      // `vite build --watch` says so after every bundle, and `closeWatcher`
+      // when it is done.
+      if (bundling) return
+      await release()
+    },
 
-      // Reference-counted, because Vite 6+ runs a build per environment and so
-      // calls this more than once. Tearing the builder down on the first would
-      // abort work the remaining environments are still doing.
-      if (!held || !sessionKey) return
-      held = false
-      const session = sessions.get(sessionKey)
-      if (!session) return
-      session.refs -= 1
-      if (session.refs > 0) return
-      sessions.delete(sessionKey)
-      await session.builder.close()
+    async closeWatcher() {
+      bundling = false
+      await release()
     }
   }
   return plugin
+
+  async function release(): Promise<void> {
+    // Reference-counted, because Vite 6+ runs a build per environment and so
+    // calls this more than once. Tearing the builder down on the first would
+    // abort work the remaining environments are still doing.
+    if (!held || !sessionKey) return
+    held = false
+    const session = sessions.get(sessionKey)
+    if (!session) return
+    session.refs -= 1
+    if (session.refs > 0) return
+    sessions.delete(sessionKey)
+    await session.builder.close()
+  }
+}
+
+/**
+ * Rebuild content while `vite build --watch` runs.
+ *
+ * Vite watches the modules in the bundle, and the generated ones are among
+ * them, so writing those is what starts the next bundle. Nothing rewrote
+ * them: the first bundle closed the builder, and an edited post stayed as it
+ * was until the command was run again.
+ */
+async function watchContent(session: Session, logger: LoggerLike | undefined): Promise<void> {
+  session.watching ??= (async () => {
+    // A late subscriber is replayed the first build, reported already.
+    let live = false
+    session.builder.on(event => {
+      if (live && event.type === 'build:end') report(logger, event.result)
+    })
+    live = true
+    await session.builder.watch()
+    return undefined
+  })()
+  await session.watching
 }
 
 /** The part of Vite's watcher the builder uses. */

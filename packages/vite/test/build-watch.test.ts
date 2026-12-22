@@ -1,0 +1,75 @@
+import { readdir, readFile, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { build } from 'vite'
+import { describe, expect, vi } from 'vitest'
+import { fixtureTest, type Fixture } from '../../contentmap/test/helpers.ts'
+
+const src = (path: string): string =>
+  JSON.stringify(pathToFileURL(join(import.meta.dirname, '../..', path)).href)
+
+async function seed(fixture: Fixture): Promise<void> {
+  await fixture.write(
+    'contentmap.config.ts',
+    `import { appendFileSync } from 'node:fs'
+import { defineConfig, defineCollection } from ${src('contentmap/src/index.ts')}
+import { z } from 'zod'
+const posts = defineCollection({
+  directory: 'content', include: '**/*.md',
+  schema: z.object({ title: z.string() })
+})
+export default defineConfig({
+  collections: { posts },
+  afterBuild: ctx => appendFileSync(ctx.root + '/builds.log', 'built\\n')
+})
+`
+  )
+  await fixture.write('content/a.md', '---\ntitle: FirstTitle\n---\nbody')
+  await fixture.write('index.html', '<script type="module" src="/main.js"></script>')
+  await fixture.write(
+    'main.js',
+    "import { posts } from 'contentmap/generated'\nconsole.log(posts.all().map(p => p.title))\n"
+  )
+}
+
+const bundle = async (fixture: Fixture): Promise<string> => {
+  const assets = join(fixture.dir, 'dist/assets')
+  const files = await readdir(assets)
+  return (await Promise.all(files.map(file => readFile(join(assets, file), 'utf8')))).join('')
+}
+
+describe('vite build --watch', { timeout: 60_000 }, () => {
+  fixtureTest('bundles content again when it changes', async ({ fixture }) => {
+    // The first bundle closed the builder, so nothing rewrote the generated
+    // modules and an edited post stayed as it was until the next command.
+    await seed(fixture)
+    const { contentmap } = await import('../src/index.ts')
+    const watcher = (await build({
+      root: fixture.dir,
+      logLevel: 'silent',
+      configFile: false,
+      plugins: [contentmap({ logging: false }) as never],
+      build: { watch: {} }
+    })) as unknown as { close(): Promise<void> }
+    try {
+      await vi.waitFor(async () => expect(await bundle(fixture)).toContain('FirstTitle'), {
+        timeout: 20_000,
+        interval: 50
+      })
+      let last = 0
+      await vi.waitFor(
+        async () => {
+          // Again every two seconds: a watcher is not live the instant it starts.
+          if (Date.now() - last > 2_000) {
+            last = Date.now()
+            await writeFile(join(fixture.dir, 'content/a.md'), '---\ntitle: SecondTitle\n---\nbody')
+          }
+          expect(await bundle(fixture)).toContain('SecondTitle')
+        },
+        { timeout: 20_000, interval: 50 }
+      )
+    } finally {
+      await watcher.close()
+    }
+  })
+})
