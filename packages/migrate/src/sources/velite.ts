@@ -18,6 +18,7 @@ import {
 import { isBoundWithin, isReference, topLevelBindings } from '../carry.ts'
 import {
   propertyKey,
+  reindent,
   UNFILLED_DEFAULT,
   type CollectionPlan,
   type ConfigProp,
@@ -145,6 +146,13 @@ const HELPERS: Record<string, Helper> = {
       "throw new Error('FIELD is not unique')`. Reading the collection itself through " +
       '`ctx.documents()` is a cycle.'
   }
+}
+
+/** `s.path()` with a function chained on it, which the transform runs. */
+const PATH_CHAIN: Helper = {
+  kind: 'review',
+  message: 'is filled in transform, by running what was chained on it with `ctx.meta.path`',
+  hint: 'Nothing in the frontmatter holds the path. `ctx.meta.slug` may be all you need.'
 }
 
 /**
@@ -715,8 +723,8 @@ function translateSchema(
   }
 
   let needsBody = false
-  /** Fields the transform fills from the body: velite's `s.raw()`. */
-  const fromBody: string[] = []
+  /** Fields the transform fills in, and with what: velite's `s.raw()`, for one. */
+  const filled: [name: string, code: string][] = []
   const entries = new Map<string, Entry>()
   for (const shape of object.shapes) {
     const found = entriesOf(file, shape, node =>
@@ -732,8 +740,9 @@ function translateSchema(
   }
   for (const { name, value } of entries.values()) {
     const { code, uses } = replaceHelpers(value, context.s)
+    const readsPath = readsItsPath(value, context.s)
     for (const { helper, nested } of uses) {
-      const spec = HELPERS[helper]!
+      const spec = helper === 'path' && !nested && readsPath ? PATH_CHAIN : HELPERS[helper]!
       notes.push({
         kind: spec.kind,
         collection: key,
@@ -749,7 +758,17 @@ function translateSchema(
     const root = uses.find(use => !use.nested)
     if (root) {
       if (root.helper === 'markdown' || root.helper === 'mdx') needsBody = true
-      if (root.helper === 'raw') fromBody.push(name)
+      if (root.helper === 'raw') filled.push([name, 'ctx.body'])
+      // `s.path().transform(p => p.replace('posts/', ''))`. The path is not
+      // in the frontmatter, so as a schema field that function was called
+      // with undefined and threw. Given the path, the chain does its work.
+      if (root.helper === 'path' && readsPath) {
+        const chain = context.toZod(code.replace(HELPERS['path']!.schema!, 'z.string()'))
+        const parsed = /\basync\b/.test(chain) ? ['await ', 'parseAsync'] : ['', 'parse']
+        filled.push([name, `${parsed[0]}${chain}.${parsed[1]}(ctx.meta.path)`])
+        context.carry.push(value)
+        continue
+      }
       if (HELPERS[root.helper]!.schema === undefined) continue
     }
     // Plain zod, with any helpers inside it already replaced:
@@ -765,15 +784,29 @@ function translateSchema(
   if (needsBody && !plan.fields.some(f => f.name === 'content')) {
     plan.fields.unshift({ name: 'content', expression: 'z.string()' })
   }
-  if (fromBody.length > 0) {
-    const last = fromBody.length - 1
+  if (filled.length > 0) {
+    const last = filled.length - 1
+    const isAsync = filled.some(([, code]) => code.startsWith('await '))
     plan.transform = [
-      '(doc, ctx) => ({',
+      `${isAsync ? 'async ' : ''}(doc, ctx) => ({`,
       '    ...doc,',
-      ...fromBody.map((field, i) => `    ${propertyKey(field)}: ctx.body${i === last ? '' : ','}`),
+      ...filled.map(
+        ([name, code], i) =>
+          `    ${propertyKey(name)}: ${reindent(code, '    ')}${i === last ? '' : ','}`
+      ),
       '  })'
     ].join('\n')
   }
+}
+
+/** Whether a field is `s.path()` with a function further along that is handed the path. */
+function readsItsPath(value: ts.Expression, s: string): boolean {
+  let base: ts.Expression = value
+  while (ts.isCallExpression(base) || ts.isPropertyAccessExpression(base)) {
+    if (helperOf(base, s) === 'path') return isReadFurther(base)
+    base = base.expression
+  }
+  return false
 }
 
 interface ObjectSchema {

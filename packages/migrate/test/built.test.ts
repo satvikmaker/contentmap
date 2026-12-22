@@ -209,6 +209,40 @@ export default defineConfig({
     }
   )
 
+  fixtureTest('runs a chain on `s.path()` with the path', async ({ fixture }) => {
+    // Nothing in the frontmatter fills the field, so its function was called
+    // with undefined, and a schema that throws stops the build.
+    const built = await migrateAndBuild(
+      fixture,
+      'velite',
+      `import { defineConfig, s } from 'velite'
+const strip = (path: string) => path.replace(/^posts\\//, '')
+export default defineConfig({
+  collections: {
+    posts: {
+      name: 'Post',
+      pattern: 'posts/*.md',
+      schema: s.object({
+        title: s.string(),
+        slug: s.path().transform(strip),
+        url: s
+          .path()
+          .transform(async path => '/' + path),
+        raw: s.raw()
+      })
+    }
+  }
+})
+`,
+      { 'content/posts/a.md': '---\ntitle: A\n---\nBody\n' }
+    )
+    expect(built.errors, built.report).toBe(0)
+    expect(built.documents('posts')).toMatchObject([
+      { title: 'A', slug: 'a', url: '/posts/a', raw: 'Body' }
+    ])
+    expect(note(built.result, 'posts.slug (s.path)')?.message).toContain('filled in transform')
+  })
+
   it('says when a custom schema reads what only velite passes', () => {
     // The recipe velite's own documentation gives for a last-modified field.
     // zod passes no `meta`, so it stopped the first build, unannounced.
