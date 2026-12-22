@@ -7,16 +7,12 @@
  */
 
 import { decodeEntities } from '../render/derive.ts'
+import { tagsOf } from '../render/html.ts'
 
 /** Attributes that address a resource. */
 const URL_ATTRIBUTES = ['src', 'href', 'poster', 'data-src'] as const
 
-/** A comment, matched so that the tags inside it are not; or a tag. */
-const TAG = /<!--[\s\S]*?-->|<([a-zA-Z][a-zA-Z0-9-]*)((?:[^>"']|"[^"]*"|'[^']*')*?)(\/?)>/g
 const ATTRIBUTE = /([a-zA-Z_:][-a-zA-Z0-9_:.]*)\s*=\s*("([^"]*)"|'([^']*)'|([^\s"'>`]+))/g
-
-/** Elements whose content is text, however much of it looks like tags. */
-const RAW_TEXT = new Set(['script', 'style', 'textarea', 'title'])
 
 export interface RewriteResult {
   html: string
@@ -55,10 +51,9 @@ export async function rewriteHtml(html: string, handlers: RewriteHandlers): Prom
 
   const replacements: { start: number; end: number; text: string }[] = []
 
-  for (const tagMatch of tags) {
-    const tagName = (tagMatch[1] ?? '').toLowerCase()
-    const attrs = tagMatch[2] ?? ''
-    const attrsStart = tagMatch.index + 1 + (tagMatch[1] ?? '').length
+  for (const tag of tags) {
+    if (tag.closing || tag.name === '') continue
+    const { name: tagName, attributes: attrs, attributesStart: attrsStart } = tag
     const edits: { start: number; end: number; text: string }[] = []
     let width: number | undefined
     let height: number | undefined
@@ -139,23 +134,6 @@ export async function rewriteHtml(html: string, handlers: RewriteHandlers): Prom
   }
   out += html.slice(cursor)
   return { html: out, referenced: [...referenced].sort() }
-}
-
-/** The tags of `html`, without those in comments, scripts and the like. */
-function tagsOf(html: string): RegExpExecArray[] {
-  const out: RegExpExecArray[] = []
-  const tag = new RegExp(TAG)
-  for (let match = tag.exec(html); match !== null; match = tag.exec(html)) {
-    if (match[1] === undefined) continue
-    out.push(match)
-    const name = match[1].toLowerCase()
-    if (!RAW_TEXT.has(name)) continue
-    // Continue at its closing tag. Never closed, it runs to the end.
-    const close = new RegExp(`</${name}\\b`, 'gi')
-    close.lastIndex = tag.lastIndex
-    tag.lastIndex = close.exec(html)?.index ?? html.length
-  }
-  return out
 }
 
 /**

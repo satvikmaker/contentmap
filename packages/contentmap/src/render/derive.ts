@@ -1,4 +1,5 @@
 import type { Heading, ReadingTime, ReadingTimeOptions, TocEntry, TocOptions } from '../types.ts'
+import { tagsOf, type Tag } from './html.ts'
 
 /**
  * Derivations computed from rendered HTML.
@@ -8,10 +9,12 @@ import type { Heading, ReadingTime, ReadingTimeOptions, TocEntry, TocOptions } f
  * built on them fall out for free, identically across engines.
  */
 
-const VOID_TEXT = /<(script|style)[^>]*>[\s\S]*?<\/\1>/gi
-const TAG = /<[^>]+>/g
-const HEADING = /<h([1-6])(\s[^>]*)?>([\s\S]*?)<\/h\1>/gi
-const ID_ATTR = /\bid\s*=\s*["']([^"']*)["']/i
+const ID_ATTR = /(?:^|\s)id\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/i
+const HEADING = /^h[1-6]$/
+
+/** Elements that end a run of text, so what follows is not glued to it. */
+const BLOCK =
+  /^(?:p|div|h[1-6]|li|tr|td|th|dt|dd|blockquote|pre|section|article|figure|figcaption)$/
 
 /** Characters 160 to 255, in order, by the names HTML gives them. */
 const LATIN_1 =
@@ -67,28 +70,41 @@ export function decodeEntities(text: string): string {
 
 /** Strip markup, collapse whitespace. Block tags become spaces, not joins. */
 export function htmlToPlain(html: string): string {
-  return decodeEntities(
-    html
-      .replace(VOID_TEXT, ' ')
-      .replace(/<\/(p|div|h[1-6]|li|tr|blockquote|pre|section|article)>/gi, ' ')
-      .replace(/<br\s*\/?>/gi, ' ')
-      .replace(TAG, '')
-  )
-    .replace(/\s+/g, ' ')
-    .trim()
+  let text = ''
+  let from = 0
+  let hidden = false
+  for (const tag of tagsOf(html)) {
+    if (!hidden) text += html.slice(from, tag.start)
+    from = tag.end
+    // What a script or a style holds is not content.
+    hidden = !tag.closing && (tag.name === 'script' || tag.name === 'style')
+    if (hidden || tag.name === 'br' || (tag.closing && BLOCK.test(tag.name))) text += ' '
+  }
+  if (!hidden) text += html.slice(from)
+  return decodeEntities(text).replace(/\s+/g, ' ').trim()
 }
 
 /** Extract headings, preferring an `id` the renderer already emitted. */
 export function htmlToHeadings(html: string): Heading[] {
   const out: Heading[] = []
   const seen = new Map<string, number>()
-  for (const match of html.matchAll(HEADING)) {
-    const depth = Number(match[1])
-    const attrs = match[2] ?? ''
-    const text = htmlToPlain(match[3] ?? '')
-    if (text === '') continue
-    const explicit = ID_ATTR.exec(attrs)?.[1]
-    out.push({ depth, text, id: explicit ?? uniqueSlug(text, seen) })
+  let open: Tag | undefined
+  for (const tag of tagsOf(html)) {
+    if (!HEADING.test(tag.name)) continue
+    // The next heading ends one that was never closed, as in a browser.
+    if (open) {
+      const text = htmlToPlain(html.slice(open.end, tag.start))
+      const id = ID_ATTR.exec(open.attributes)
+      const explicit = id?.[1] ?? id?.[2] ?? id?.[3]
+      if (text !== '') {
+        out.push({
+          depth: Number(open.name[1]),
+          text,
+          id: explicit === undefined ? uniqueSlug(text, seen) : decodeEntities(explicit)
+        })
+      }
+    }
+    open = tag.closing ? undefined : tag
   }
   return out
 }
@@ -111,9 +127,16 @@ export function slugify(text: string): string {
 
 function uniqueSlug(text: string, seen: Map<string, number>): string {
   const base = slugify(text) || 'section'
-  const count = seen.get(base) ?? 0
-  seen.set(base, count + 1)
-  return count === 0 ? base : `${base}-${count}`
+  let slug = base
+  // Until it is free: headings `A`, `A` and `A 1` would otherwise give `a-1`
+  // to the second and the third.
+  while (seen.has(slug)) {
+    const count = (seen.get(base) ?? 0) + 1
+    seen.set(base, count)
+    slug = `${base}-${count}`
+  }
+  seen.set(slug, 0)
+  return slug
 }
 
 /** Nest a flat heading list into a tree, filtered by depth. */
@@ -177,6 +200,9 @@ export function excerptOf(plain: string, options: { length?: number } = {}): str
 
   const window = plain.slice(0, length + 1)
   const lastSpace = window.lastIndexOf(' ')
-  const cut = lastSpace > length * 0.6 ? lastSpace : length
+  let cut = lastSpace > length * 0.6 ? lastSpace : length
+  // Not through the middle of an emoji, which leaves half a character that no
+  // font can show and that breaks strict UTF-8 encoders.
+  if (/[\ud800-\udbff]/.test(plain.charAt(cut - 1))) cut -= 1
   return `${plain.slice(0, cut).replace(/[\s,;:.\u2013\u2014-]+$/, '')}\u2026`
 }

@@ -49,12 +49,66 @@ describe('html derivations', () => {
     expect(htmlToPlain('<li>one</li><li>two</li>')).toBe('one two')
   })
 
+  it('separates table cells and definitions', () => {
+    expect(htmlToPlain('<tr><td>a</td><td>b</td></tr><dl><dt>c</dt><dd>d</dd></dl>')).toBe('a b c d')
+  })
+
+  it('ends a heading that is never closed at the next one', () => {
+    expect(htmlToHeadings('<h2>One<h3>Two</h3><h2>lost').map(h => [h.depth, h.text])).toEqual([
+      [2, 'One'],
+      [3, 'Two']
+    ])
+  })
+
   it('drops script and style content', () => {
     expect(htmlToPlain('<p>a</p><script>evil()</script><style>.x{}</style>')).toBe('a')
   })
 
   it('decodes entities, including numeric ones', () => {
     expect(htmlToPlain('<p>a &amp; b &lt;c&gt; &#65; &#x42;</p>')).toBe('a & b <c> A B')
+  })
+
+  it('decodes the names HTML has for letters and punctuation', () => {
+    expect(htmlToPlain('&copy; Caf&eacute; &Eacute;t&eacute; &rarr; &frac12;')).toBe(
+      '\u00a9 Caf\u00e9 \u00c9t\u00e9 \u2192 \u00bd'
+    )
+    expect(htmlToPlain('&nope; &constructor;')).toBe('&nope; &constructor;')
+  })
+
+  it('survives a number that is no character', () => {
+    // Past the end of Unicode, `String.fromCodePoint` throws.
+    expect(htmlToPlain('a&#99999999;b&#0;c&#xD800;d')).toBe('a\ufffdb\ufffdc\ufffdd')
+  })
+
+  it('leaves out comments, and does not end a tag inside an attribute', () => {
+    expect(htmlToPlain('<p>a<!-- <b>x</b> --> b</p>')).toBe('a b')
+    expect(htmlToPlain('wo<!-- x -->rd')).toBe('word')
+    expect(htmlToPlain('<img alt="a > b">hi<a title=\'x > y\' href="#">there</a>')).toBe('hithere')
+    // A quote that is never closed, and one that is only an apostrophe.
+    expect(htmlToPlain('<p title="x>one</p> <a title=it\'s>two</a>')).toBe('one two')
+  })
+
+  it('takes time in proportion to the input, however it is malformed', () => {
+    const started = performance.now()
+    // Some of these took minutes while each `<` was searched to the end.
+    for (const part of ['b="c" ', '<a b="', '<h2>x', '<script>', '<!--', '<a ', '<p a="x>']) {
+      htmlToPlain(`<a ${part.repeat(50_000)}`)
+      htmlToHeadings(`<h2 ${part.repeat(50_000)}`)
+    }
+    expect(performance.now() - started).toBeLessThan(10_000)
+  })
+
+  it('reads the id of a heading, not an attribute that ends in id', () => {
+    const ids = (html: string) => htmlToHeadings(html).map(h => h.id)
+    expect(ids('<h2 data-id="no" id="yes">T</h2>')).toEqual(['yes'])
+    expect(ids('<h2 data-id="no">Title</h2>')).toEqual(['title'])
+    expect(ids('<h2 id=plain>T</h2><h2 id="a&amp;b">T</h2>')).toEqual(['plain', 'a&b'])
+    expect(ids('<!-- <h2>gone</h2> --><h2 title="a > b">Here</h2>')).toEqual(['here'])
+  })
+
+  it('never gives two headings one derived id', () => {
+    const ids = htmlToHeadings('<h2>A</h2><h2>A</h2><h2>A 1</h2><h2>A</h2>').map(h => h.id)
+    expect(ids).toEqual(['a', 'a-1', 'a-1-1', 'a-2'])
   })
 
   it('extracts headings and prefers an id the renderer emitted', () => {
@@ -143,6 +197,11 @@ describe('excerpt', () => {
     expect(out.endsWith('\u2026')).toBe(true)
     // velite slices at a byte offset and routinely splits a word
     expect(out.slice(0, -1)).toMatch(/[\p{L}\p{N}]$/u)
+  })
+
+  it('never cuts an emoji in half', () => {
+    const out = excerptOf('\u{1F600}'.repeat(20), { length: 11 })
+    expect(out).toBe(`${'\u{1F600}'.repeat(5)}\u2026`)
   })
 
   it('returns short text unchanged', () => {
