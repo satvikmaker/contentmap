@@ -2,7 +2,9 @@ import { posix } from 'node:path'
 import {
   booleanOf,
   callsTo,
+  declarationOf,
   elementsOf,
+  entriesOf,
   parse,
   prop,
   resolveArray,
@@ -10,7 +12,8 @@ import {
   short,
   stringOf,
   text,
-  ts
+  ts,
+  unwrap
 } from '../ts.ts'
 import type { CollectionPlan, ConfigProp, EmitPlan } from '../emit.ts'
 import { afterBuildValue, documentsOf, type HookSource } from '../hook.ts'
@@ -132,6 +135,21 @@ export function migrateContentCollections(file: ts.SourceFile): EmitPlan {
       const lifted = functionSchema(schema, implicitContent)
       plan.schema = lifted?.code ?? text(schema)
       carry.push(schema)
+      // A schema that is one already is lifted as it stands, `content` or
+      // not, and content-collections still adds the body to it, with a
+      // deprecation warning. Every page reading `post.content` goes blank.
+      if (lifted === undefined && implicitContent && leavesOutContent(file, schema)) {
+        notes.push({
+          kind: 'manual',
+          collection: key,
+          subject: 'schema',
+          message:
+            'does not declare `content`, which content-collections put on every document anyway; contentmap does not',
+          hint:
+            'Add `content: z.string()` to it if the transform or your pages read the body from ' +
+            '`content`. In a transform it is also `ctx.body`.'
+        })
+      }
       if (lifted !== undefined) {
         notes.push({
           kind: 'review',
@@ -709,6 +727,37 @@ function functionSchema(
   return implicitContent
     ? { code: `z.object({ content: z.string(), ...${called} })`, addedContent: true }
     : { code: `z.object(${called})`, addedContent: false }
+}
+
+/**
+ * Whether a schema is an object, spelled where it can be read, with no
+ * `content` in it.
+ *
+ * Only `x.object({ … })` and what is chained on it, for the libraries that
+ * drop a field the schema does not name. One that cannot be read all the way
+ * down, or that lets other fields through, may well have it.
+ */
+function leavesOutContent(file: ts.SourceFile, node: ts.Expression | undefined, depth = 0): boolean {
+  const inner = unwrap(node)
+  if (!inner || depth > 20) return false
+  if (ts.isIdentifier(inner)) {
+    return leavesOutContent(file, declarationOf(file, inner.text)?.initializer, depth + 1)
+  }
+  if (!ts.isCallExpression(inner) || !ts.isPropertyAccessExpression(inner.expression)) return false
+  const { expression: target, name } = inner.expression
+  const lacks = (shape: ts.ObjectLiteralExpression | undefined): boolean => {
+    if (!shape) return false
+    let followed = true
+    const entries = entriesOf(file, shape, () => (followed = false))
+    return followed && !entries.some(entry => entry.name === 'content')
+  }
+  if (ts.isIdentifier(target) && declarationOf(file, target.text) === undefined) {
+    return name.text === 'object' && lacks(resolveObject(file, inner.arguments[0]))
+  }
+  if (!leavesOutContent(file, target, depth + 1)) return false
+  if (name.text === 'extend') return lacks(resolveObject(file, inner.arguments[0]))
+  if (name.text === 'merge') return leavesOutContent(file, inner.arguments[0], depth + 1)
+  return ['describe', 'omit', 'partial', 'pick', 'refine', 'strip', 'superRefine'].includes(name.text)
 }
 
 function declaresContent(shape: ts.ObjectLiteralExpression): boolean {

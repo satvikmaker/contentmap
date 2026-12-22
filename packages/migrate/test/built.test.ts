@@ -537,4 +537,32 @@ export default defineConfig({ content: [entries] })
     expect(note(result, 'entries.parser')?.message).toContain('`kv`')
     expect(note(result, 'entries.typeName')?.message).toContain('`TYPE`')
   })
+
+  it('says when the schema relied on `content` being added to it', () => {
+    // content-collections puts the body in `content` whether the schema names
+    // it or not, warning that it is deprecated. contentmap does not, so a
+    // transform reading `doc.content` threw and a page reading it went blank.
+    const collection = (name: string, schema: string, more = '') =>
+      `const ${name} = defineCollection({ name: '${name}', directory: '${name}', include: '*.md', schema: ${schema}${more} })`
+    const result = migrate(
+      `import { defineCollection, defineConfig } from '@content-collections/core'
+import { z } from 'zod'
+import { shared } from './shared.ts'
+const base = z.object({ title: z.string() })
+${collection('posts', 'z.object({ title: z.string() })')}
+${collection('notes', 'base.extend({ tag: z.string() })')}
+${collection('declared', 'base.extend({ content: z.string() })')}
+${collection('open', 'base.passthrough()')}
+${collection('elsewhere', 'shared')}
+${collection('spread', 'z.object({ ...shared, title: z.string() })')}
+${collection('data', 'base', ", parser: 'yaml'")}
+export default defineConfig({
+  content: [posts, notes, declared, open, elsewhere, spread, data]
+})
+`,
+      'content-collections'
+    )
+    const told = result.notes.filter(n => n.message.includes('does not declare `content`'))
+    expect(told.map(n => n.collection)).toEqual(['posts', 'notes'])
+  })
 })
