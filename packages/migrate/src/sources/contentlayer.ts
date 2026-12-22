@@ -4,6 +4,7 @@ import { isBoundWithin, isNameBound, isReference, topLevelBindings } from '../ca
 import {
   propertyKey,
   reindent,
+  UNFILLED_DEFAULT,
   type CollectionPlan,
   type ConfigProp,
   type EmitPlan,
@@ -477,7 +478,11 @@ function translateFields(
     let expression = fieldType(file, def, sink, name)
     const defaultValue = prop(def, 'default')
     if (defaultValue) {
-      const isDate = stringOf(prop(def, 'type')) === 'date'
+      const type = stringOf(prop(def, 'type'))
+      if (type === 'nested' && expression.includes('.default(')) {
+        sink.notes.push({ ...UNFILLED_DEFAULT, collection: sink.key, subject: name })
+      }
+      const isDate = type === 'date'
       const [before, after] = isDate ? dateDefault(defaultValue) : ['', '']
       expression = `${expression}.default(${before}${text(defaultValue)}${after})`
       sink.carry.push(defaultValue)

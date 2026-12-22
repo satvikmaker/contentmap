@@ -386,6 +386,46 @@ export default makeSource({ contentDirPath: 'content', documentTypes: [Post] })
     ])
   })
 
+  it('says when an object’s own default no longer fills its fields', () => {
+    // The old tools give `{ og: 'x' }` for a document without `seo`, zod 4 `{}`.
+    // `.prefault()` is the old meaning, and zod 3 does not have it.
+    const result = migrate(
+      `import { defineConfig, s } from 'velite'
+const seo = s.object({ og: s.string().default('x') }).default({})
+export default defineConfig({
+  collections: {
+    posts: {
+      name: 'Post',
+      pattern: '*.md',
+      schema: s.object({
+        seo,
+        nav: s.object({ order: s.number().default(1) }).optional().default({}),
+        plain: s.object({ a: s.string() }).default({ a: 'b' })
+      })
+    }
+  }
+})
+`,
+      'velite'
+    )
+    const told = result.notes.filter(n => n.hint?.includes('.prefault('))
+    expect(told.map(n => `${n.collection ?? ''}.${n.subject}`)).toEqual(['posts.nav', '.seo'])
+
+    const contentlayer = migrate(
+      `import { defineDocumentType, defineNestedType, makeSource } from 'contentlayer2/source-files'
+const Seo = defineNestedType(() => ({
+  name: 'Seo', fields: { noindex: { type: 'boolean', default: false } }
+}))
+const Post = defineDocumentType(() => ({
+  name: 'Post', filePathPattern: '*.md', fields: { seo: { type: 'nested', of: Seo, default: {} } }
+}))
+export default makeSource({ contentDirPath: 'content', documentTypes: [Post] })
+`,
+      'contentlayer2'
+    )
+    expect(note(contentlayer, 'posts.seo')?.hint).toContain('.prefault(')
+  })
+
   fixtureTest('a record given only its values still builds', async ({ fixture }) => {
     // zod 4 takes the key schema first, and before 4.4 requires it, so the
     // values were read as keys and the build stopped inside zod.

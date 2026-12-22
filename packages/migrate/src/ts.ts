@@ -17,8 +17,8 @@ export function* walk(node: ts.Node): Generator<ts.Node> {
   for (const child of node.getChildren()) yield* walk(child)
 }
 
-/** Calls to a named function anywhere in the file. */
-export function callsTo(file: ts.SourceFile, name: string): ts.CallExpression[] {
+/** Calls to a named function anywhere in the file, or under one node of it. */
+export function callsTo(file: ts.Node, name: string): ts.CallExpression[] {
   const out: ts.CallExpression[] = []
   for (const node of walk(file)) {
     if (!ts.isCallExpression(node)) continue

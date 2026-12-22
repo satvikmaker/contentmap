@@ -16,7 +16,13 @@ import {
   type Entry
 } from '../ts.ts'
 import { isBoundWithin, isReference, topLevelBindings } from '../carry.ts'
-import { propertyKey, type CollectionPlan, type ConfigProp, type EmitPlan } from '../emit.ts'
+import {
+  propertyKey,
+  UNFILLED_DEFAULT,
+  type CollectionPlan,
+  type ConfigProp,
+  type EmitPlan
+} from '../emit.ts'
 import { afterBuildValue, documentsOf, objectLiteral, type HookSource } from '../hook.ts'
 import type { Note } from '../types.ts'
 
@@ -536,10 +542,26 @@ function reportVeliteOnly(
             '`ctx.meta` names the file and `ctx.body` is its text.'
         })
       }
+      if (node.expression.name.text === 'default' && fillsItsFields(node.expression.expression)) {
+        notes.push({ ...UNFILLED_DEFAULT, ...note })
+      }
     }
     ts.forEachChild(node, visit)
   }
   visit(root)
+}
+
+/** Whether a method chain starts at an `.object({ … })` with a default on some field. */
+function fillsItsFields(node: ts.Expression): boolean {
+  let base = node
+  while (ts.isCallExpression(base) && ts.isPropertyAccessExpression(base.expression)) {
+    const { expression: target, name } = base.expression
+    if (name.text === 'object' && ts.isIdentifier(target)) {
+      return callsTo(base, 'default').length > 0
+    }
+    base = target
+  }
+  return false
 }
 
 /** Whether a function takes `meta` from its second parameter, either way of writing it. */

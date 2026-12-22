@@ -66,6 +66,20 @@ export interface EmitPlan {
   vocabulary?: { names: ReadonlySet<string>; rewrite(code: string): string }
 }
 
+/**
+ * For an object with a default of its own whose fields have defaults too.
+ *
+ * The old tools parsed the default like any other value, which filled those
+ * in: `{}` came out `{ noindex: false }`. zod 4 returns it as it stands, and
+ * its word for the old meaning, `.prefault()`, zod 3 does not have.
+ */
+export const UNFILLED_DEFAULT: Pick<Note, 'kind' | 'message' | 'hint'> = {
+  kind: 'manual',
+  message:
+    'has a default for the whole object, whose fields have defaults of their own; zod 4 does not fill those in',
+  hint: 'Under zod 4 write `.prefault(…)` for that outer `.default(…)`. zod 3 still fills them in.'
+}
+
 const quote = (s: string): string => `'${s.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`
 
 const list = (value: string | string[] | Code): string => {
