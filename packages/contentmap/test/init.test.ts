@@ -54,18 +54,22 @@ describe('init', () => {
     ])
   })
 
-  fixtureTest('knows the output directory is ignored however it is written', async ({ fixture }) => {
-    for (const line of ['.contentmap', '.contentmap/', '/.contentmap', '/.contentmap/']) {
-      await fixture.write('.gitignore', `node_modules\n${line}\n`)
-      expect((await init({ root: fixture.dir })).updated).not.toContain('.gitignore')
+  fixtureTest(
+    'knows the output directory is ignored however it is written',
+    async ({ fixture }) => {
+      for (const line of ['.contentmap', '.contentmap/', '/.contentmap', '/.contentmap/']) {
+        await fixture.write('.gitignore', `node_modules\n${line}\n`)
+        expect((await init({ root: fixture.dir })).updated).not.toContain('.gitignore')
+      }
     }
-  })
+  )
 
   fixtureTest('does not replace the paths a tsconfig inherits', async ({ fixture }) => {
     // TypeScript takes `paths` from one file, whole. Added to the tsconfig of
     // a SvelteKit project, ours was the only alias left, and `$lib` was gone.
     await fixture.write('package.json', '{"devDependencies":{"@sveltejs/kit":"^2"}}')
-    const kit = '{\n  "extends": "./.svelte-kit/tsconfig.json",\n  "compilerOptions": { "strict": true }\n}\n'
+    const kit =
+      '{\n  "extends": "./.svelte-kit/tsconfig.json",\n  "compilerOptions": { "strict": true }\n}\n'
     await fixture.write('tsconfig.json', kit)
     const svelte = await init({ root: fixture.dir })
     expect(await readFile(join(fixture.dir, 'tsconfig.json'), 'utf8')).toBe(kit)
@@ -73,8 +77,14 @@ describe('init', () => {
     expect(svelte.notes).toHaveLength(1)
 
     await fixture.write('package.json', '{}')
-    await fixture.write('tsconfig.base.json', '{ "compilerOptions": { "paths": { "@/*": ["./*"] } } }')
-    await fixture.write('tsconfig.json', '{ "extends": ["./tsconfig.base"], "compilerOptions": {} }')
+    await fixture.write(
+      'tsconfig.base.json',
+      '{ "compilerOptions": { "paths": { "@/*": ["./*"] } } }'
+    )
+    await fixture.write(
+      'tsconfig.json',
+      '{ "extends": ["./tsconfig.base"], "compilerOptions": {} }'
+    )
     const plain = await init({ root: fixture.dir })
     expect(plain.updated).not.toContain('tsconfig.json')
     expect(plain.notes.join('\n')).toContain('inherits its "paths"')

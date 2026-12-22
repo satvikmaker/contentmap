@@ -184,7 +184,8 @@ export function http<T = unknown>(options: HttpLoaderOptions<T>): Loader {
 }
 
 /** Header names that carry a credential. */
-const CREDENTIAL_HEADER = /auth|token|secret|key|cookie|session|password|passwd|signature|credential/i
+const CREDENTIAL_HEADER =
+  /auth|token|secret|key|cookie|session|password|passwd|signature|credential/i
 
 /**
  * The credentials a request sends: credential-like headers (and the token

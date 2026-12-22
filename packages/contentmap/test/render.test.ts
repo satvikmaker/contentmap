@@ -50,7 +50,9 @@ describe('html derivations', () => {
   })
 
   it('separates table cells and definitions', () => {
-    expect(htmlToPlain('<tr><td>a</td><td>b</td></tr><dl><dt>c</dt><dd>d</dd></dl>')).toBe('a b c d')
+    expect(htmlToPlain('<tr><td>a</td><td>b</td></tr><dl><dt>c</dt><dd>d</dd></dl>')).toBe(
+      'a b c d'
+    )
   })
 
   it('ends a heading that is never closed at the next one', () => {

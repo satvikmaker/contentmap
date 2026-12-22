@@ -132,9 +132,7 @@ export interface MdxHost {
    * Copy the file a relative URL refers to, and return where the page finds
    * it. Undefined for a URL that is not a relative reference to an asset.
    */
-  resolveAsset(
-    url: string
-  ): Promise<{ src: string; width?: number; height?: number } | undefined>
+  resolveAsset(url: string): Promise<{ src: string; width?: number; height?: number } | undefined>
 }
 
 export interface ImageProcessor {

@@ -157,7 +157,9 @@ export function migrateContentCollections(file: ts.SourceFile): EmitPlan {
           subject: 'schema',
           message:
             'was a function returning the shape; contentmap takes the schema itself, so it became a `z.object()`' +
-            (lifted.addedContent ? ', with the `content` field content-collections added to it' : ''),
+            (lifted.addedContent
+              ? ', with the `content` field content-collections added to it'
+              : ''),
           hint:
             'The `z` in it is now the zod this config imports.' +
             (lifted.addedContent
@@ -181,7 +183,7 @@ export function migrateContentCollections(file: ts.SourceFile): EmitPlan {
           collection: key,
           subject: 'transform',
           message,
-          hint: 'contentmap\'s `documents()` returns a promise. Make that function async and await it.'
+          hint: "contentmap's `documents()` returns a promise. Make that function async and await it."
         })
       }
       if (adapted.changes.some(change => change !== 'meta')) {
@@ -193,7 +195,7 @@ export function migrateContentCollections(file: ts.SourceFile): EmitPlan {
             .filter(change => change !== 'meta')
             .map(change => CONTEXT_CHANGES[change])
             .join('; ')}`,
-          hint: 'contentmap\'s `documents()` returns a promise, and its `cache(input, fn)` calls `fn` with no arguments.'
+          hint: "contentmap's `documents()` returns a promise, and its `cache(input, fn)` calls `fn` with no arguments."
         })
       }
       const original = text(node)
@@ -226,7 +228,10 @@ export function migrateContentCollections(file: ts.SourceFile): EmitPlan {
       // `md` there and `.md` here, so the dot comes off where the value is read.
       const rewritten = uses
         ? asValue
-            .replace(new RegExp(`${own.source}\\.extension\\b`, 'g'), `${context.expression}.extension.slice(1)`)
+            .replace(
+              new RegExp(`${own.source}\\.extension\\b`, 'g'),
+              `${context.expression}.extension.slice(1)`
+            )
             .replace(own, context.expression)
         : asValue
       plan.transform = rewritten
@@ -397,7 +402,10 @@ function ownMeta(node: ts.Expression): RegExp | undefined {
     if (rest && ts.isIdentifier(rest.name)) names.push(rest.name.text)
   }
   if (names.length === 0) return undefined
-  return new RegExp(`(?<![\\w$.])(?:${names.map(n => n.replace(/\$/g, '\\$')).join('|')})\\._meta\\b`, 'g')
+  return new RegExp(
+    `(?<![\\w$.])(?:${names.map(n => n.replace(/\$/g, '\\$')).join('|')})\\._meta\\b`,
+    'g'
+  )
 }
 
 /** A transform's source, rewritten, back as a node to read. */
@@ -455,14 +463,16 @@ function adaptContext(node: ts.Expression): Adapted {
   const bound = new Map<string, string>()
   if (second && ts.isObjectBindingPattern(second.name)) {
     for (const element of second.name.elements) {
-      if (ts.isIdentifier(element.name)) bound.set(element.name.text, (element.propertyName ?? element.name).getText())
+      if (ts.isIdentifier(element.name))
+        bound.set(element.name.text, (element.propertyName ?? element.name).getText())
     }
   }
   const memberOf = (call: ts.CallExpression): string | undefined => {
     const callee = call.expression
     if (ts.isIdentifier(callee)) return bound.get(callee.text)
     if (context !== undefined && ts.isPropertyAccessExpression(callee)) {
-      if (ts.isIdentifier(callee.expression) && callee.expression.text === context) return callee.name.text
+      if (ts.isIdentifier(callee.expression) && callee.expression.text === context)
+        return callee.name.text
     }
     return undefined
   }
@@ -471,12 +481,16 @@ function adaptContext(node: ts.Expression): Adapted {
   if (first && ts.isObjectBindingPattern(first.name)) {
     const elements = first.name.elements
     const index = elements.findIndex(
-      element => !element.dotDotDotToken && !element.initializer && (element.propertyName ?? element.name).getText() === '_meta'
+      element =>
+        !element.dotDotDotToken &&
+        !element.initializer &&
+        (element.propertyName ?? element.name).getText() === '_meta'
     )
     const element = elements[index]
     if (element) {
       const local = element.name
-      const binding = ts.isIdentifier(local) && local.text === 'meta' ? 'meta' : `meta: ${local.getText()}`
+      const binding =
+        ts.isIdentifier(local) && local.text === 'meta' ? 'meta' : `meta: ${local.getText()}`
       let placed = true
       if (!second) {
         edits.push({ start: end(first), end: end(first), text: `, { ${binding} }` })
@@ -508,7 +522,9 @@ function adaptContext(node: ts.Expression): Adapted {
         else edits.push({ start: start(first.name), end: end(first.name), text: '{}' })
         changes.add('meta')
       } else {
-        manual.push('`_meta` is destructured from the document, which contentmap does not put it on')
+        manual.push(
+          '`_meta` is destructured from the document, which contentmap does not put it on'
+        )
       }
     }
   }
@@ -523,7 +539,9 @@ function adaptContext(node: ts.Expression): Adapted {
           if (enclosing === fn) needsAsync = true
           changes.add('documents')
         } else {
-          manual.push(`\`${short(child)}\` is inside a function that is not async, and returns a promise in contentmap`)
+          manual.push(
+            `\`${short(child)}\` is inside a function that is not async, and returns a promise in contentmap`
+          )
         }
         // The arguments are a collection; nothing inside needs rewriting.
         return
@@ -533,8 +551,15 @@ function adaptContext(node: ts.Expression): Adapted {
         if (input && compute) {
           const literal = functionLike(compute)
           if (!literal) {
-            const callee = ts.isIdentifier(compute) || ts.isPropertyAccessExpression(compute) ? text(compute) : `(${text(compute)})`
-            edits.push({ start: start(compute), end: end(compute), text: `() => ${callee}(${text(input)})` })
+            const callee =
+              ts.isIdentifier(compute) || ts.isPropertyAccessExpression(compute)
+                ? text(compute)
+                : `(${text(compute)})`
+            edits.push({
+              start: start(compute),
+              end: end(compute),
+              text: `() => ${callee}(${text(input)})`
+            })
             changes.add('cache')
             visit(input)
             return
@@ -594,7 +619,10 @@ function isAwaited(node: ts.Node): boolean {
 }
 
 function isAsync(node: ts.Node): boolean {
-  return ts.canHaveModifiers(node) && (ts.getModifiers(node)?.some(m => m.kind === ts.SyntaxKind.AsyncKeyword) ?? false)
+  return (
+    ts.canHaveModifiers(node) &&
+    (ts.getModifiers(node)?.some(m => m.kind === ts.SyntaxKind.AsyncKeyword) ?? false)
+  )
 }
 
 /** The innermost function `node` is written in, stopping at `outer`. */
@@ -747,7 +775,11 @@ function functionSchema(
  * drop a field the schema does not name. One that cannot be read all the way
  * down, or that lets other fields through, may well have it.
  */
-function leavesOutContent(file: ts.SourceFile, node: ts.Expression | undefined, depth = 0): boolean {
+function leavesOutContent(
+  file: ts.SourceFile,
+  node: ts.Expression | undefined,
+  depth = 0
+): boolean {
   const inner = unwrap(node)
   if (!inner || depth > 20) return false
   if (ts.isIdentifier(inner)) {
@@ -767,7 +799,9 @@ function leavesOutContent(file: ts.SourceFile, node: ts.Expression | undefined, 
   if (!leavesOutContent(file, target, depth + 1)) return false
   if (name.text === 'extend') return lacks(resolveObject(file, inner.arguments[0]))
   if (name.text === 'merge') return leavesOutContent(file, inner.arguments[0], depth + 1)
-  return ['describe', 'omit', 'partial', 'pick', 'refine', 'strip', 'superRefine'].includes(name.text)
+  return ['describe', 'omit', 'partial', 'pick', 'refine', 'strip', 'superRefine'].includes(
+    name.text
+  )
 }
 
 function declaresContent(shape: ts.ObjectLiteralExpression): boolean {

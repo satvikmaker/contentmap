@@ -443,9 +443,7 @@ async function bundled(
           ): void
           onLoad(
             options: { filter: RegExp; namespace: string },
-            callback: (args: {
-              path: string
-            }) => { contents: string; loader: 'js' } | undefined
+            callback: (args: { path: string }) => { contents: string; loader: 'js' } | undefined
           ): void
         }) {
           // What is bundled is part of this document. As each file is read,

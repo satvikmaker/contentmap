@@ -589,7 +589,9 @@ export default defineConfig({ collections: { posts } })`)
       return out
     }
     expect(await warnings(`'card.txt'`, 'doc.title')).toEqual([
-      expect.stringMatching(/ctx\.emitFile\("card\.txt"\) is written by both "[ab]" in posts and "[ab]" in posts/)
+      expect.stringMatching(
+        /ctx\.emitFile\("card\.txt"\) is written by both "[ab]" in posts and "[ab]" in posts/
+      )
     ])
     // The same content twice is one file, and an id in the name makes two.
     expect(await warnings(`'card.txt'`, `'same'`)).toEqual([])
@@ -766,12 +768,12 @@ export default defineConfig({ collections: { data, raw } })`)
     expect(builder.documentsOf('raw')[0]?.['content']).toBe('title = "toml"\n')
   })
 
-  fixtureTest('matches an extension written without its dot, or in capitals', async ({
-    fixture
-  }) => {
-    await fixture.write(
-      'contentmap.config.ts',
-      config(`
+  fixtureTest(
+    'matches an extension written without its dot, or in capitals',
+    async ({ fixture }) => {
+      await fixture.write(
+        'contentmap.config.ts',
+        config(`
 const parser = (name, extension) => ({
   name, extensions: [extension], hasBody: false, parse: ({ content }) => ({ data: { title: content } })
 })
@@ -779,13 +781,14 @@ const notes = defineCollection({
   directory: 'content', include: '*.*', schema: z.object({ title: z.string() })
 })
 export default defineConfig({ parsers: [parser('one', 'foo'), parser('two', '.BAR')], collections: { notes } })`)
-    )
-    await fixture.write('content/a.foo', 'A')
-    await fixture.write('content/b.bar', 'B')
-    const builder = createBuilder({ root: fixture.dir })
-    expect((await builder.build()).diagnostics).toEqual([])
-    expect(builder.documentsOf('notes').map(d => d['title'])).toEqual(['A', 'B'])
-  })
+      )
+      await fixture.write('content/a.foo', 'A')
+      await fixture.write('content/b.bar', 'B')
+      const builder = createBuilder({ root: fixture.dir })
+      expect((await builder.build()).diagnostics).toEqual([])
+      expect(builder.documentsOf('notes').map(d => d['title'])).toEqual(['A', 'B'])
+    }
+  )
 })
 
 describe('builds that overlap', () => {
@@ -1179,7 +1182,10 @@ export default defineConfig({ collections: { pages, cms } })
 
   it('stays under the length a filesystem allows', () => {
     const deep = (page: string) =>
-      [...Array.from({ length: 6 }, (_, i) => `a-descriptively-named-section-of-the-docs-${i}`), page].join('/')
+      [
+        ...Array.from({ length: 6 }, (_, i) => `a-descriptively-named-section-of-the-docs-${i}`),
+        page
+      ].join('/')
     const name = moduleNameFor(deep('one'))
     expect(name.length).toBeLessThan(220)
     expect(name).not.toBe(moduleNameFor(deep('two')))

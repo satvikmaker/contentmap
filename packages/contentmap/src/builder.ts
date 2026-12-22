@@ -1161,7 +1161,8 @@ export class Builder {
     const records: LoadedRecord[] = []
     loaded.records.forEach((record, index) => {
       const id: unknown = (record as LoadedRecord | null | undefined)?.id
-      const valid = typeof id === 'number' ? Number.isFinite(id) : typeof id === 'string' && id !== ''
+      const valid =
+        typeof id === 'number' ? Number.isFinite(id) : typeof id === 'string' && id !== ''
       if (valid) {
         // Without a digest nothing could tell an edited record from the one
         // before it. Its content is what a digest stands for.
@@ -1293,7 +1294,9 @@ export class Builder {
     const hits: { path: string; reason: string }[] = []
     const screen = screener({
       known: sent,
-      ...(policy === 'fail' ? {} : { onPattern: (path, reason) => void hits.push({ path, reason }) })
+      ...(policy === 'fail'
+        ? {}
+        : { onPattern: (path, reason) => void hits.push({ path, reason }) })
     })
     for (const record of records) {
       if (record === null || typeof record !== 'object') continue
@@ -1779,7 +1782,10 @@ export class Builder {
       if (!withPlaceholder || !processor?.placeholder || !size) return { image, sourcePath }
       const placeholder = await processor.placeholder(registered.buffer, sourcePath)
       return placeholder
-        ? { image: { ...image, placeholder: placeholder.dataUri, color: placeholder.color }, sourcePath }
+        ? {
+            image: { ...image, placeholder: placeholder.dataUri, color: placeholder.color },
+            sourcePath
+          }
         : { image, sourcePath }
     }
 
@@ -1800,9 +1806,7 @@ export class Builder {
           }
         }
         const registered = await register(url)
-        return registered
-          ? { src: registered.src, sourcePath: registered.sourcePath }
-          : undefined
+        return registered ? { src: registered.src, sourcePath: registered.sourcePath } : undefined
       } catch (error) {
         if (error instanceof OutsideRootError) {
           this.#logger.warn(

@@ -51,7 +51,7 @@
   title: Codemods for more tools
   status: next
   area: Ecosystem
-  summary: '@contentmap/migrate extended from Contentlayer, Velite and Content Collections to Fumadocs MDX, Nuxt Content and Astro''s content collections, whose configs declare collections and schemas the codemod can convert.'
+  summary: "@contentmap/migrate extended from Contentlayer, Velite and Content Collections to Fumadocs MDX, Nuxt Content and Astro's content collections, whose configs declare collections and schemas the codemod can convert."
   detail: Each converter ships with fixtures migrated and built in CI, and a report that lists whatever still needs a human, as the existing three do.
 
 - key: image-transforms

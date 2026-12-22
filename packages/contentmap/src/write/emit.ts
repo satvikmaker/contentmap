@@ -1,12 +1,7 @@
 import { constants } from 'node:fs'
 import { access, mkdir, readdir, readFile, rename, rm, rmdir, writeFile } from 'node:fs/promises'
 import { basename, dirname, join, relative, sep } from 'node:path'
-import type {
-  Diagnostic,
-  ResolvedConfig,
-  StoreEntry,
-  ResolvedCollection
-} from '../types.ts'
+import type { Diagnostic, ResolvedConfig, StoreEntry, ResolvedCollection } from '../types.ts'
 import { digest } from '../utils/digest.ts'
 import { withFdRetry } from '../utils/fd.ts'
 import { mapLimit } from '../utils/limit.ts'

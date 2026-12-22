@@ -183,7 +183,8 @@ export async function startWatch(
 
   const classify = (path: string): 'config' | 'content' | undefined => {
     const absolute = resolve(path)
-    if (isIgnored(absolute, active, current) || hooks.isOutput?.(absolute) === true) return undefined
+    if (isIgnored(absolute, active, current) || hooks.isOutput?.(absolute) === true)
+      return undefined
     // A host watcher also reports files outside our content and dependencies.
     if (![...current].some(watched => isWithin(watched, absolute))) return undefined
     return isConfigPath(absolute, active) ? 'config' : 'content'
@@ -324,7 +325,9 @@ function isIgnored(path: string, config: ResolvedConfig, watched: ReadonlySet<st
   // directory a transform asked to watch. Hidden folders and dependencies
   // there are not content.
   if (!isWithin(config.root, absolute)) return false
-  return relative(config.root, absolute).split(sep).some(segment => hidden(segment, NONE))
+  return relative(config.root, absolute)
+    .split(sep)
+    .some(segment => hidden(segment, NONE))
 }
 
 interface Scan {

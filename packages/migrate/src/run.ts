@@ -153,12 +153,12 @@ export async function run(argv: readonly string[] = process.argv.slice(2)): Prom
   // Git Bash reads `config\contentmap.config.ts` as `configcontentmap.config.ts`.
   const elsewhere = outPath !== resolve(root, 'contentmap.config.ts')
   const command = relative(root, outPath).split(sep).join('/')
-  process.stdout.write(`  Then:    npx contentmap build${elsewhere ? ` --config ${command}` : ''}\n`)
+  process.stdout.write(
+    `  Then:    npx contentmap build${elsewhere ? ` --config ${command}` : ''}\n`
+  )
   // The original config is deliberately left alone, and a project that
   // type-checks its own files — `next build` does — fails on it until it goes.
-  process.stdout.write(
-    `  Finally: delete ${relative(root, found.path)} once the build passes\n`
-  )
+  process.stdout.write(`  Finally: delete ${relative(root, found.path)} once the build passes\n`)
   return 0
 }
 

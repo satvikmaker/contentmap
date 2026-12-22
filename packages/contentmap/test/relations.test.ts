@@ -310,14 +310,14 @@ const posts = defineCollection({
     expect(doc).toContain('n: 42')
   })
 
-  fixtureTest('gives a warm build what the cold one computed, or computes it again', async ({
-    fixture
-  }) => {
-    // A cached Buffer came back as a plain object, so the second build of a
-    // project that caches generated images failed in `ctx.emitFile()`.
-    await fixture.write(
-      'contentmap.config.ts',
-      `${head}
+  fixtureTest(
+    'gives a warm build what the cold one computed, or computes it again',
+    async ({ fixture }) => {
+      // A cached Buffer came back as a plain object, so the second build of a
+      // project that caches generated images failed in `ctx.emitFile()`.
+      await fixture.write(
+        'contentmap.config.ts',
+        `${head}
 const posts = defineCollection({
   directory: 'content/posts', include: '**/*.md', schema: z.object({ title: z.string() }),
   transform: async (doc, ctx) => {
@@ -328,19 +328,20 @@ const posts = defineCollection({
   }
 })
 export default defineConfig({ collections: { posts } })`
-    )
-    await fixture.write('content/posts/a.md', '---\ntitle: A\n---\nx')
-    for (let i = 0; i < 2; i++) {
-      const builder = createBuilder({ root: fixture.dir })
-      const warnings: string[] = []
-      builder.on(e => void (e.type === 'log' && e.level === 'warn' && warnings.push(e.message)))
-      expect((await builder.build()).diagnostics).toEqual([])
-      expect(await fixture.read('.contentmap/files/a.png')).toBe('image')
-      expect(builder.documentsOf('posts')[0]?.['area']).toBe(6)
-      expect(warnings).toHaveLength(1)
-      expect(warnings[0]).toContain('cannot store a result holding a function at `area`')
+      )
+      await fixture.write('content/posts/a.md', '---\ntitle: A\n---\nx')
+      for (let i = 0; i < 2; i++) {
+        const builder = createBuilder({ root: fixture.dir })
+        const warnings: string[] = []
+        builder.on(e => void (e.type === 'log' && e.level === 'warn' && warnings.push(e.message)))
+        expect((await builder.build()).diagnostics).toEqual([])
+        expect(await fixture.read('.contentmap/files/a.png')).toBe('image')
+        expect(builder.documentsOf('posts')[0]?.['area']).toBe(6)
+        expect(warnings).toHaveLength(1)
+        expect(warnings[0]).toContain('cannot store a result holding a function at `area`')
+      }
     }
-  })
+  )
 
   fixtureTest('keeps two computations over one input apart', async ({ fixture }) => {
     await fixture.write(
@@ -364,10 +365,12 @@ export default defineConfig({ collections: { posts } })`
     }
   })
 
-  fixtureTest('takes a document id that names something on Object.prototype', async ({ fixture }) => {
-    await fixture.write(
-      'contentmap.config.ts',
-      `${head}
+  fixtureTest(
+    'takes a document id that names something on Object.prototype',
+    async ({ fixture }) => {
+      await fixture.write(
+        'contentmap.config.ts',
+        `${head}
 globalThis.computed = []
 const posts = defineCollection({
   directory: 'content/posts', include: '**/*.md', schema: z.object({ title: z.string() }),
@@ -376,19 +379,20 @@ const posts = defineCollection({
   })
 })
 export default defineConfig({ collections: { posts } })`
-    )
-    for (const id of ['constructor', '__proto__', 'plain']) {
-      await fixture.write(`content/posts/${id}.md`, `---\ntitle: ${id}\n---\nx`)
+      )
+      for (const id of ['constructor', '__proto__', 'plain']) {
+        await fixture.write(`content/posts/${id}.md`, `---\ntitle: ${id}\n---\nx`)
+      }
+      const before = Object.keys(Object)
+      const computed = () => (globalThis as { computed?: string[] }).computed
+      await createBuilder({ root: fixture.dir }).build()
+      expect(computed()).toHaveLength(3)
+      expect(Object.keys(Object)).toEqual(before)
+      // Each was stored, so a new process computes none of them again.
+      await createBuilder({ root: fixture.dir }).build()
+      expect(computed()).toHaveLength(3)
     }
-    const before = Object.keys(Object)
-    const computed = () => (globalThis as { computed?: string[] }).computed
-    await createBuilder({ root: fixture.dir }).build()
-    expect(computed()).toHaveLength(3)
-    expect(Object.keys(Object)).toEqual(before)
-    // Each was stored, so a new process computes none of them again.
-    await createBuilder({ root: fixture.dir }).build()
-    expect(computed()).toHaveLength(3)
-  })
+  )
 
   fixtureTest('garbage-collects entries for deleted documents', async ({ fixture }) => {
     await fixture.write(
@@ -523,7 +527,9 @@ describe('cache codec', () => {
     expect(unencodable(new Map([['k', Symbol('s')]]))).toBe('a symbol at `[1]`')
     expect(unencodable(loop)).toBe('a circular reference at `self`')
     const shared = { n: 1 }
-    expect(unencodable([shared, shared, new Date(), /x/, 1n, undefined, Buffer.from('x')])).toBeUndefined()
+    expect(
+      unencodable([shared, shared, new Date(), /x/, 1n, undefined, Buffer.from('x')])
+    ).toBeUndefined()
   })
 
   it('does not mistake a plain object with a $ key for a tag', () => {
@@ -827,16 +833,16 @@ describe('reference() dependency scope', () => {
     expect((await builder.build()).cacheHits).toBe(2)
   })
 
-  fixtureTest('a reference() does not hide a resolve() of the same document', async ({
-    fixture
-  }) => {
-    for (const calls of [
-      'const p = await ctx.resolve(ref, id); await ctx.reference(ref, id)',
-      'await ctx.reference(ref, id); const p = await ctx.resolve(ref, id)'
-    ]) {
-      await fixture.write(
-        'contentmap.config.ts',
-        `${head}${AUTHORS}${POSTS(`async (doc, ctx) => {
+  fixtureTest(
+    'a reference() does not hide a resolve() of the same document',
+    async ({ fixture }) => {
+      for (const calls of [
+        'const p = await ctx.resolve(ref, id); await ctx.reference(ref, id)',
+        'await ctx.reference(ref, id); const p = await ctx.resolve(ref, id)'
+      ]) {
+        await fixture.write(
+          'contentmap.config.ts',
+          `${head}${AUTHORS}${POSTS(`async (doc, ctx) => {
   if (doc.title === 'Parent') return { title: doc.title }
   const embed = async (ref, id, field) => { ${calls}; return p[field] }
   return {
@@ -845,19 +851,20 @@ describe('reference() dependency scope', () => {
     parent: await embed('posts', 'parent', 'title')
   }
 }`)}\nexport default defineConfig({ collections: { authors, posts } })`
-      )
-      await seed(fixture)
-      await fixture.write('content/posts/parent.md', '---\ntitle: Parent\n---\nx')
-      const builder = createBuilder({ root: fixture.dir })
-      expect((await builder.build()).errors).toBe(0)
-      await fixture.write('content/authors/jane.yaml', 'name: Jane Renamed')
-      await builder.build()
-      expect(builder.documentsOf('posts').find(d => d._meta.id === 'a')).toMatchObject({
-        author: 'Jane Renamed',
-        parent: 'Parent'
-      })
+        )
+        await seed(fixture)
+        await fixture.write('content/posts/parent.md', '---\ntitle: Parent\n---\nx')
+        const builder = createBuilder({ root: fixture.dir })
+        expect((await builder.build()).errors).toBe(0)
+        await fixture.write('content/authors/jane.yaml', 'name: Jane Renamed')
+        await builder.build()
+        expect(builder.documentsOf('posts').find(d => d._meta.id === 'a')).toMatchObject({
+          author: 'Jane Renamed',
+          parent: 'Parent'
+        })
+      }
     }
-  })
+  )
 
   fixtureTest('still rebuilds when the referenced document disappears', async ({ fixture }) => {
     await fixture.write(

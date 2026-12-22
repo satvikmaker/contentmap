@@ -249,9 +249,9 @@ describe('remote collections', () => {
     builder.on(e => void (e.type === 'log' && logs.push(e.message)))
     const second = await builder.build()
     expect([second.errors, second.documents]).toEqual([0, 2])
-    expect(logs.some(l => l.includes('socket hang up') && l.includes('last successful fetch'))).toBe(
-      true
-    )
+    expect(
+      logs.some(l => l.includes('socket hang up') && l.includes('last successful fetch'))
+    ).toBe(true)
   })
 
   fixtureTest('forgets an etag the latest response did not send', async ({ fixture }) => {
@@ -264,7 +264,11 @@ describe('remote collections', () => {
     await fixture.write('contentmap.config.ts', config(scriptedLoader(script)))
     const builder = createBuilder({ root: fixture.dir })
     for (let i = 0; i < 3; i++) await builder.build()
-    expect((globalThis as { __cmSent?: unknown[] }).__cmSent).toEqual([undefined, '"one"', undefined])
+    expect((globalThis as { __cmSent?: unknown[] }).__cmSent).toEqual([
+      undefined,
+      '"one"',
+      undefined
+    ])
   })
 
   fixtureTest('onError "fail" stops the build instead', async ({ fixture }) => {
@@ -419,13 +423,15 @@ export default defineConfig({ collections: { items } })
     )
   })
 
-  fixtureTest('reads the environment once per collection, not once per record', async ({ fixture }) => {
-    // Each record was screened by its own screenForSecrets() call, and each
-    // call enumerated process.env twice, which crosses into C++ per variable:
-    // 10,000 records spent about 1.5 s there, against 40 ms for the walk.
-    await fixture.write(
-      'contentmap.config.ts',
-      `import { defineConfig, defineCollection } from ${JSON.stringify(SRC)}
+  fixtureTest(
+    'reads the environment once per collection, not once per record',
+    async ({ fixture }) => {
+      // Each record was screened by its own screenForSecrets() call, and each
+      // call enumerated process.env twice, which crosses into C++ per variable:
+      // 10,000 records spent about 1.5 s there, against 40 ms for the walk.
+      await fixture.write(
+        'contentmap.config.ts',
+        `import { defineConfig, defineCollection } from ${JSON.stringify(SRC)}
 const schema = { '~standard': { version: 1, vendor: 'test', validate: (value) => ({ value }) } }
 const items = defineCollection({
   name: 'items', schema,
@@ -439,26 +445,27 @@ const items = defineCollection({
 })
 export default defineConfig({ collections: { items } })
 `
-    )
-    const original = process.env
-    let enumerations = 0
-    process.env = new Proxy(
-      { ...original },
-      {
-        ownKeys: target => {
-          enumerations++
-          return Reflect.ownKeys(target)
+      )
+      const original = process.env
+      let enumerations = 0
+      process.env = new Proxy(
+        { ...original },
+        {
+          ownKeys: target => {
+            enumerations++
+            return Reflect.ownKeys(target)
+          }
         }
+      )
+      try {
+        const result = await createBuilder({ root: fixture.dir }).build()
+        expect(result.documents).toBe(1000)
+      } finally {
+        process.env = original
       }
-    )
-    try {
-      const result = await createBuilder({ root: fixture.dir }).build()
-      expect(result.documents).toBe(1000)
-    } finally {
-      process.env = original
+      expect(enumerations).toBeLessThan(100)
     }
-    expect(enumerations).toBeLessThan(100)
-  })
+  )
 
   describe('a value that only looks like a credential', () => {
     const DOCS = JSON.stringify({
@@ -468,7 +475,9 @@ export default defineConfig({ collections: { items } })
       ]
     })
     const withPolicy = (policy?: string): string =>
-      config(scriptedLoader(`async () => new Response(${JSON.stringify(DOCS)}, { status: 200 })`)).replace(
+      config(
+        scriptedLoader(`async () => new Response(${JSON.stringify(DOCS)}, { status: 200 })`)
+      ).replace(
         'collections: { releases } }',
         `collections: { releases }${policy === undefined ? '' : `, onSecretPattern: '${policy}'`} }`
       )
@@ -859,7 +868,9 @@ describe('a loader that returns the wrong thing', () => {
   fixtureTest('sees an edit to a record without a digest', async ({ fixture }) => {
     await fixture.write(
       'contentmap.config.ts',
-      mine(`() => ({ records: [{ id: 7, data: { slug: 'x', version: globalThis.__cmVersion, notes: '' } }] })`)
+      mine(
+        `() => ({ records: [{ id: 7, data: { slug: 'x', version: globalThis.__cmVersion, notes: '' } }] })`
+      )
     )
     const builder = createBuilder({ root: fixture.dir })
     const build = async (version: string) => {

@@ -122,7 +122,11 @@ function bytesOf(value: object): Buffer {
  * Such a value changes shape between the build that computes it and the one
  * that reads it: a method disappears, a class instance becomes a plain object.
  */
-export function unencodable(value: unknown, path = '', above: readonly object[] = []): string | undefined {
+export function unencodable(
+  value: unknown,
+  path = '',
+  above: readonly object[] = []
+): string | undefined {
   const at = path === '' ? '' : ` at \`${path.replace(/^\./, '')}\``
   if (typeof value === 'function' || typeof value === 'symbol') return `a ${typeof value}${at}`
   if (value === null || typeof value !== 'object') return undefined
@@ -131,12 +135,13 @@ export function unencodable(value: unknown, path = '', above: readonly object[] 
 
   const type = binaryTypeOf(value)
   if (type !== undefined) {
-    return type in BINARY || type === 'Buffer' || type === 'ArrayBuffer' ? undefined : `a ${type}${at}`
+    return type in BINARY || type === 'Buffer' || type === 'ArrayBuffer'
+      ? undefined
+      : `a ${type}${at}`
   }
 
   const inside = [...above, value]
-  const list =
-    value instanceof Map ? [...value].flat() : value instanceof Set ? [...value] : value
+  const list = value instanceof Map ? [...value].flat() : value instanceof Set ? [...value] : value
   if (Array.isArray(list)) {
     for (const [i, item] of list.entries()) {
       const found = unencodable(item, `${path}[${i}]`, inside)

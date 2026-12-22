@@ -130,7 +130,9 @@ describe('assets', () => {
     addWatchFile() {},
     async resolveAsset(url: string) {
       host.asked.push(url)
-      return url.startsWith('./') ? { src: `/_content/${url.slice(2)}`, width: 4, height: 2 } : undefined
+      return url.startsWith('./')
+        ? { src: `/_content/${url.slice(2)}`, width: 4, height: 2 }
+        : undefined
     }
   }
   const BODY = `![cover](./a.png)
@@ -148,7 +150,14 @@ describe('assets', () => {
     host.asked = []
     const code = await mdx({ assets: true }).compile(input(BODY), undefined, host)
 
-    expect(host.asked.sort()).toEqual(['./a.png', './b.png', './c.png', './d.mp4', './e.pdf', '/about'])
+    expect(host.asked.sort()).toEqual([
+      './a.png',
+      './b.png',
+      './c.png',
+      './d.mp4',
+      './e.pdf',
+      '/about'
+    ])
     expect(code).toMatch(/src: "\/_content\/a\.png",\s+alt: "cover",\s+width: "4",\s+height: "2"/)
     // An image given a size of its own keeps it.
     expect(code).toMatch(/src: "\/_content\/b\.png",\s+width: "10"\s*\}/)
@@ -443,14 +452,16 @@ describe("compat: 'mdx-bundler' with imports", () => {
   fixtureTest('watches what it bundles, broken or not', async ({ fixture }) => {
     // The component is part of the page, and nothing knew it: editing it under
     // `contentmap dev` left the page as it was until the page was saved too.
-    const source = "import { Note } from './note.jsx'\nimport pkg from 'pkg'\n\n<Note>{pkg}</Note>\n"
+    const source =
+      "import { Note } from './note.jsx'\nimport pkg from 'pkg'\n\n<Note>{pkg}</Note>\n"
     const path = await fixture.write('content/post.mdx', source)
     const note = await fixture.write('content/note.jsx', `import './deep.js'\n${NOTE}`)
     const deep = await fixture.write('content/deep.js', 'export const x = 1\n')
     await fixture.write('node_modules/pkg/index.js', "module.exports = 'p'\n")
     const compile = async () => {
       const watched: string[] = []
-      const host = { addWatchFile: (file: string) => void watched.push(file),
+      const host = {
+        addWatchFile: (file: string) => void watched.push(file),
         resolveAsset: async () => undefined
       }
       const failed = await Promise.resolve(
