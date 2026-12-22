@@ -238,10 +238,8 @@ async function run(
   }
 
   if (watch && dev) {
+    // Nothing to close on a signal: the watcher ends with the process.
     await builder.watch()
-    const stop = () => void builder.close()
-    process.once('SIGINT', stop)
-    process.once('SIGTERM', stop)
   } else {
     await builder.close()
   }

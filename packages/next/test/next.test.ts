@@ -3,6 +3,7 @@ import { readFile, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { afterEach, beforeEach, describe, expect, vi } from 'vitest'
+import { Builder } from '../../contentmap/src/index.ts'
 import { fixtureTest, type Fixture } from '../../contentmap/test/helpers.ts'
 import { withContentmap } from '../src/index.ts'
 
@@ -267,6 +268,36 @@ describe('warnings', () => {
       expect(output).toContain('"titel"')
     } finally {
       process.env['NODE_ENV'] = env
+    }
+  })
+})
+
+describe('the dev process', () => {
+  let env: string | undefined
+  beforeEach(() => {
+    env = process.env['NODE_ENV']
+    process.env['NODE_ENV'] = 'development'
+  })
+  afterEach(() => {
+    process.env['NODE_ENV'] = env
+  })
+
+  fixtureTest('leaves Ctrl-C to whoever owns the process', async ({ fixture }) => {
+    // Node exits on SIGINT only while nothing listens for it. `next dev` has
+    // a handler that exits; a custom server (`node server.js`) usually has
+    // none, and ours closed the watcher and left the server running, so it
+    // took a second Ctrl-C to stop it.
+    await seed(fixture)
+    const listening = () => [process.listenerCount('SIGINT'), process.listenerCount('SIGTERM')]
+    const before = listening()
+    // Nothing here could close a real watcher, which is rather the point.
+    const watch = vi.spyOn(Builder.prototype, 'watch').mockResolvedValue({} as never)
+    try {
+      await withContentmap({}, { root: fixture.dir, logging: false })
+      expect(watch).toHaveBeenCalled()
+      expect(listening()).toEqual(before)
+    } finally {
+      watch.mockRestore()
     }
   })
 })
