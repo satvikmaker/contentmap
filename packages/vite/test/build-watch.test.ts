@@ -2,7 +2,7 @@ import { readdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { build } from 'vite'
-import { describe, expect, vi } from 'vitest'
+import { afterEach, describe, expect, vi } from 'vitest'
 import { fixtureTest, type Fixture } from '../../contentmap/test/helpers.ts'
 
 const src = (path: string): string =>
@@ -62,7 +62,10 @@ describe('vite build --watch', { timeout: 60_000 }, () => {
           // Again every two seconds: a watcher is not live the instant it starts.
           if (Date.now() - last > 2_000) {
             last = Date.now()
-            await writeFile(join(fixture.dir, 'content/a.md'), '---\ntitle: SecondTitle\n---\nbody')
+            await writeFile(
+              join(fixture.dir, 'content/a.md'),
+              '---\ntitle: SecondTitle\n---\nbody'
+            )
           }
           expect(await bundle(fixture)).toContain('SecondTitle')
         },
@@ -71,5 +74,49 @@ describe('vite build --watch', { timeout: 60_000 }, () => {
     } finally {
       await watcher.close()
     }
+  })
+})
+
+describe('the worker threads of a build', () => {
+  afterEach(() => {
+    vi.doUnmock('node:worker_threads')
+    vi.resetModules()
+    delete process.env['__CONTENTMAP_VITE_BUILT']
+  })
+
+  /** Load the plugin as a thread would, with nothing in module state, and run it. */
+  async function load(fixture: Fixture, isMainThread: boolean) {
+    vi.resetModules()
+    vi.doMock('node:worker_threads', async original => ({
+      ...(await original<typeof import('node:worker_threads')>()),
+      isMainThread
+    }))
+    const { contentmap } = await import('../src/index.ts')
+    const plugin = contentmap({ logging: false })
+    const config = await plugin.config?.({ root: fixture.dir }, { command: 'build' })
+    await plugin.configResolved?.({ root: fixture.dir, command: 'build' })
+    await plugin.buildEnd?.()
+    return config as { resolve: { alias: Record<string, string> } }
+  }
+
+  fixtureTest('do not build the content again', async ({ fixture }) => {
+    // SvelteKit analyses and prerenders in threads that load the Vite config,
+    // so every hook ran three times for one `vite build`.
+    await seed(fixture)
+    await load(fixture, true)
+    const { resolve } = await load(fixture, false)
+    expect(await fixture.read('builds.log')).toBe('built\n')
+    // It still has to find what the main thread built.
+    expect(resolve.alias['contentmap/generated']).toBe(join(fixture.dir, '.contentmap'))
+
+    // The next build in the same process is a build of its own.
+    await load(fixture, true)
+    expect(await fixture.read('builds.log')).toBe('built\nbuilt\n')
+  })
+
+  fixtureTest('build it when nothing has', async ({ fixture }) => {
+    await seed(fixture)
+    await load(fixture, false)
+    expect(await fixture.read('builds.log')).toBe('built\n')
   })
 })

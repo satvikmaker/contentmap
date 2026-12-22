@@ -1,5 +1,6 @@
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { isMainThread } from 'node:worker_threads'
 import {
   BuildFailedError,
   ConfigError,
@@ -147,6 +148,17 @@ interface Session {
   watching?: Promise<Relay | undefined>
 }
 
+/**
+ * Tells the threads a build starts that its content is built.
+ *
+ * SvelteKit analyses and prerenders in worker threads that load the Vite
+ * config again, and module state does not reach them: one `vite build` built
+ * the content three times, and ran every `afterBuild` hook three times. A
+ * thread gets a copy of the environment as it starts, so this is the process
+ * and the session it built.
+ */
+const MARKER = '__CONTENTMAP_VITE_BUILT'
+
 /** Builders already forwarding their warnings, so none is reported twice. */
 const warned = new WeakSet<Builder>()
 
@@ -228,6 +240,10 @@ export function contentmap(options: ContentmapPluginOptions = {}): VitePluginLik
       }
 
       if (!enabled) return
+      if (!isMainThread && process.env[MARKER] === `${process.pid}:${sessionKey}`) {
+        enabled = false
+        return
+      }
 
       // configResolved, not buildStart: buildStart fires once per environment.
       const key = sessionKey
@@ -257,6 +273,7 @@ export function contentmap(options: ContentmapPluginOptions = {}): VitePluginLik
       if (result.errors > 0 && config.command === 'build' && !bundling) {
         throw new BuildFailedError(result)
       }
+      process.env[MARKER] = `${process.pid}:${key}`
       // Warnings as well as errors, as `contentmap build` prints them: a
       // misspelt key warned under the CLI and was silent under `vite build`.
       // Every environment awaits the same build; one report is enough.
