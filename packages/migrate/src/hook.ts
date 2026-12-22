@@ -23,6 +23,22 @@ export interface HookSource {
 }
 
 /**
+ * A collection's documents, as the old tool handed them to a callback.
+ *
+ * `ctx.documents()` is an array whatever the collection. All three tools gave
+ * a singleton as the document itself, so `data.options.name` read `name` off
+ * an array.
+ */
+export function documentsOf(
+  collection: { key: string; single?: boolean },
+  names: ReadonlyMap<string, string>,
+  ctx: string
+): string {
+  const all = `${ctx}.documents('${names.get(collection.key) ?? collection.key}')`
+  return collection.single ? `${all}[0]` : all
+}
+
+/**
  * The value of `afterBuild`, for one callback or several.
  *
  * Laid out for a property that starts two spaces in, as every property of

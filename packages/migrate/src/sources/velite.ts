@@ -17,7 +17,7 @@ import {
 } from '../ts.ts'
 import { isBoundWithin, isReference, topLevelBindings } from '../carry.ts'
 import { propertyKey, type CollectionPlan, type ConfigProp, type EmitPlan } from '../emit.ts'
-import { afterBuildValue, objectLiteral, type HookSource } from '../hook.ts'
+import { afterBuildValue, documentsOf, objectLiteral, type HookSource } from '../hook.ts'
 import type { Note } from '../types.ts'
 
 /**
@@ -343,14 +343,13 @@ export function migrateVelite(file: ts.SourceFile): EmitPlan {
   const complete = configObject && prop(configObject, 'complete')
   if (complete) {
     context.carry.push(complete)
-    const keys = collections.map(c => c.key)
+    // The keys as they are now: normalising a plan renames them in place.
+    const documents = collections.map(({ key, single = false }) => ({ key, single }))
     const source: HookSource = {
       fn: complete,
       comment: "velite's collections, rebuilt from contentmap's documents",
       argument: (names, ctx) =>
-        objectLiteral(
-          keys.map(key => [propertyKey(key), `${ctx}.documents('${names.get(key) ?? key}')`])
-        )
+        objectLiteral(documents.map(each => [propertyKey(each.key), documentsOf(each, names, ctx)]))
     }
     configProps.push(names => `afterBuild: ${afterBuildValue([source], names)}`)
     notes.push({

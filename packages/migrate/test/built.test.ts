@@ -1,3 +1,4 @@
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { createBuilder, formatDiagnostics } from '../../contentmap/src/index.ts'
 import { fixtureTest, type Fixture } from '../../contentmap/test/helpers.ts'
@@ -410,5 +411,75 @@ export default defineConfig({
     expect(built.documents('site')).toMatchObject([
       { links: { x: 'https://x.com' }, counts: { a: 1 } }
     ])
+  })
+})
+
+describe('singletons', () => {
+  const files = {
+    'content/site.yaml': 'name: My Site\n',
+    'content/posts/a.md': '---\ntitle: A\n---\n'
+  }
+
+  /** What the callback, written for the old tool, wrote once the build was done. */
+  const written = async (fixture: Fixture, tool: SourceTool, source: string): Promise<unknown> => {
+    const out = join(fixture.dir, 'out.json').replaceAll('\\', '/')
+    const built = await migrateAndBuild(fixture, tool, source.replace('OUT', out), files)
+    expect(built.errors, built.report).toBe(0)
+    return JSON.parse(await fixture.read('out.json'))
+  }
+
+  fixtureTest('velite’s complete gets the document itself', async ({ fixture }) => {
+    const out = await written(
+      fixture,
+      'velite',
+      `import { writeFileSync } from 'node:fs'
+import { defineConfig, s } from 'velite'
+export default defineConfig({
+  collections: {
+    site: { name: 'Site', pattern: 'site.yaml', single: true, schema: s.object({ name: s.string() }) },
+    posts: { name: 'Post', pattern: 'posts/*.md', schema: s.object({ title: s.string() }) }
+  },
+  complete: ({ site, posts }) => {
+    writeFileSync('OUT', JSON.stringify([site.name, posts.length]))
+  }
+})
+`
+    )
+    expect(out).toEqual(['My Site', 1])
+  })
+
+  fixtureTest('contentlayer’s importData names it in the singular', async ({ fixture }) => {
+    // `SiteConfig` was exported as `siteConfig`, one document. The rebuilt
+    // importData offered `allSiteConfigs`, an array, so the callback read
+    // `name` of undefined after a build that had otherwise passed.
+    const out = await written(
+      fixture,
+      'contentlayer2',
+      `import { writeFileSync } from 'node:fs'
+import { defineDocumentType, makeSource } from 'contentlayer2/source-files'
+const SiteConfig = defineDocumentType(() => ({
+  name: 'SiteConfig',
+  filePathPattern: 'site.yaml',
+  contentType: 'data',
+  isSingleton: true,
+  fields: { name: { type: 'string', required: true } }
+}))
+const Post = defineDocumentType(() => ({
+  name: 'Post',
+  filePathPattern: 'posts/*.md',
+  contentType: 'data',
+  fields: { title: { type: 'string', required: true } }
+}))
+export default makeSource({
+  contentDirPath: 'content',
+  documentTypes: [SiteConfig, Post],
+  onSuccess: async importData => {
+    const { siteConfig, allPosts, allDocuments } = await importData()
+    writeFileSync('OUT', JSON.stringify([siteConfig.name, allPosts.length, allDocuments.length]))
+  }
+})
+`
+    )
+    expect(out).toEqual(['My Site', 1, 2])
   })
 })

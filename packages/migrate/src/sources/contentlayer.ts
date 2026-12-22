@@ -1,4 +1,4 @@
-import { pluralize } from 'inflection'
+import { pluralize, singularize } from 'inflection'
 import { isBoundWithin, isReference, topLevelBindings } from '../carry.ts'
 import {
   propertyKey,
@@ -11,6 +11,7 @@ import {
 import {
   afterBuildValue,
   callable as callableNode,
+  documentsOf,
   objectLiteral,
   type HookSource
 } from '../hook.ts'
@@ -205,7 +206,7 @@ export function migrateContentlayer(file: ts.SourceFile): EmitPlan {
   const exclude = contentDirExclude(file, options, notes)
   const contentTypes = new Set<ContentType>()
   /** contentlayer's export for each type — `allBlogs` — and the collection replacing it. */
-  const exported: [string, string][] = []
+  const exported: { name: string; key: string; single: boolean }[] = []
 
   for (const entry of documentTypes(file, options, notes)) {
     const object = resolveObject(file, entry)
@@ -222,7 +223,8 @@ export function migrateContentlayer(file: ts.SourceFile): EmitPlan {
     const typeName = stringOf(prop(object, 'name')) ?? 'Document'
     const key = collectionKey(typeName)
     const plan: CollectionPlan = { key, name: key, typeName, directory: contentDir, fields: [] }
-    exported.push([exportName(typeName), key])
+    const single = booleanOf(prop(object, 'isSingleton')) === true
+    exported.push({ name: exportName(typeName, single), key, single })
     const sink: Sink = { key, notes, carry, install, self: object }
 
     const pattern = prop(object, 'filePathPattern')
@@ -239,7 +241,7 @@ export function migrateContentlayer(file: ts.SourceFile): EmitPlan {
       })
     }
     if (exclude) plan.exclude = exclude
-    if (booleanOf(prop(object, 'isSingleton')) === true) plan.single = true
+    if (single) plan.single = true
 
     const declared = stringOf(prop(object, 'contentType'))
     const contentType: ContentType =
@@ -340,13 +342,13 @@ export function migrateContentlayer(file: ts.SourceFile): EmitPlan {
       fn: onSuccess,
       comment: "contentlayer's importData(), rebuilt from contentmap's documents",
       argument: (names, ctx) => {
-        const of = (key: string) => `${ctx}.documents('${names.get(key) ?? key}')`
-        const entries: [string, string][] = exported.map(([all, key]) => [all, of(key)])
+        const entries: [string, string][] = exported.map(each => [
+          each.name,
+          documentsOf(each, names, ctx)
+        ])
         if (everything) {
-          entries.push([
-            'allDocuments',
-            `[${exported.map(([, key]) => `...${of(key)}`).join(', ')}]`
-          ])
+          const all = exported.map(({ key }) => `...${documentsOf({ key }, names, ctx)}`)
+          entries.push(['allDocuments', `[${all.join(', ')}]`])
         }
         return `async () => (${objectLiteral(entries)})`
       }
@@ -380,8 +382,15 @@ function collectionKey(typeName: string): string {
   return plural.charAt(0).toLowerCase() + plural.slice(1)
 }
 
-/** What contentlayer exported a type as: `all` + its plural, first letter raised. */
-function exportName(typeName: string): string {
+/**
+ * What contentlayer exported a type as: `all` + its plural, first letter
+ * raised, or a singleton's own name in the singular, first letter lowered.
+ */
+function exportName(typeName: string, single: boolean): string {
+  if (single) {
+    const singular = singularize(typeName)
+    return singular.charAt(0).toLowerCase() + singular.slice(1)
+  }
   const plural = pluralize(typeName)
   return `all${plural.charAt(0).toUpperCase()}${plural.slice(1)}`
 }

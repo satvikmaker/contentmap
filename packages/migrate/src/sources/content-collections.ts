@@ -11,7 +11,7 @@ import {
   ts
 } from '../ts.ts'
 import type { CollectionPlan, ConfigProp, EmitPlan } from '../emit.ts'
-import { afterBuildValue, type HookSource } from '../hook.ts'
+import { afterBuildValue, documentsOf, type HookSource } from '../hook.ts'
 import type { Note } from '../types.ts'
 
 /**
@@ -239,14 +239,14 @@ export function migrateContentCollections(file: ts.SourceFile): EmitPlan {
       carry.push(onSuccess)
       hooks.push({
         fn: onSuccess,
-        comment: `the ${key} documents content-collections passed to onSuccess`,
-        argument: (names, ctx) => `${ctx}.documents('${names.get(key) ?? key}')`
+        comment: `the ${key} ${single ? 'document' : 'documents'} content-collections passed to onSuccess`,
+        argument: (names, ctx) => documentsOf({ key, single }, names, ctx)
       })
       notes.push({
         kind: 'review',
         collection: key,
         subject: 'onSuccess',
-        message: "became an `afterBuild` hook, called with this collection's documents",
+        message: `became an \`afterBuild\` hook, called with this collection's ${single ? 'document' : 'documents'}`,
         hint: 'It now runs once every collection is written, rather than just this one.'
       })
     }
