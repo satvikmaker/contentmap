@@ -19,26 +19,19 @@
   summary: RSS, Atom, JSON Feed and sitemap.xml generated from collections you already declared, as ready-made afterBuild hooks.
   detail: A @contentmap/feed package. Each format is validated against its spec in CI, and the output is byte-stable so a deploy does not churn.
 
+- key: llms-txt
+  title: llms.txt from your content
+  status: now
+  area: AI
+  summary: Generate llms.txt and llms-full.txt from your collections, so AI assistants read your docs the way you structured them.
+  detail: An afterBuild helper that respects select() projections, so you choose exactly which fields reach a model.
+
 - key: json-schema
   title: Frontmatter autocomplete
   status: now
   area: Types and editors
   summary: Emit JSON Schema for every collection so VS Code and any YAML language server complete and validate frontmatter as you type it.
   detail: Derived from the Standard Schema validator you already wrote, written beside the generated modules, and wired up by contentmap init.
-
-- key: migration-guides
-  title: Migration guides from the ten most-used content tools
-  status: now
-  area: Ecosystem
-  summary: A guide and an honest comparison page for each of the ten most-downloaded alternatives — Fumadocs MDX, next-mdx-remote, mdx-bundler, Nuxt Content, Content Collections, Keystatic, Velite, Contentlayer2, Contentlayer and Astro's content collections.
-  detail: Contentlayer, Velite and Content Collections already have codemod-backed guides, each proven by migrating a real project nobody here wrote. The other seven are written by hand, and every comparison page ends with where the other tool is the better choice.
-
-- key: llms-txt
-  title: llms.txt from your content
-  status: next
-  area: AI
-  summary: Generate llms.txt and llms-full.txt from your collections, so AI assistants read your docs the way you structured them.
-  detail: An afterBuild helper that respects select() projections, so you choose exactly which fields reach a model.
 
 - key: embeddings
   title: Build-time embeddings
