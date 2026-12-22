@@ -234,6 +234,39 @@ describe('remote collections', () => {
     expect(logs.some(l => l.includes('last successful fetch'))).toBe(true)
   })
 
+  fixtureTest('a connection dropped during the body is a failed request', async ({ fixture }) => {
+    const script = `(() => { let n = 0; return async () => {
+      n++
+      if (n === 1) return new Response(${JSON.stringify(RECORDS)}, { status: 200 })
+      return new Response(new ReadableStream({
+        start: c => { c.enqueue(new TextEncoder().encode('{"items":[')); c.error(new Error('socket hang up')) }
+      }))
+    } })()`
+    await fixture.write('contentmap.config.ts', config(scriptedLoader(script)))
+    const builder = createBuilder({ root: fixture.dir })
+    await builder.build()
+    const logs: string[] = []
+    builder.on(e => void (e.type === 'log' && logs.push(e.message)))
+    const second = await builder.build()
+    expect([second.errors, second.documents]).toEqual([0, 2])
+    expect(logs.some(l => l.includes('socket hang up') && l.includes('last successful fetch'))).toBe(
+      true
+    )
+  })
+
+  fixtureTest('forgets an etag the latest response did not send', async ({ fixture }) => {
+    const script = `(() => { let n = 0; return async (_u, init) => {
+      n++
+      ;(globalThis.__cmSent ??= []).push(init.headers['If-None-Match'])
+      const items = [{ slug: 'v1', version: String(n), notes: '' }]
+      return new Response(JSON.stringify({ items }), n === 1 ? { headers: { etag: '"one"' } } : {})
+    } })()`
+    await fixture.write('contentmap.config.ts', config(scriptedLoader(script)))
+    const builder = createBuilder({ root: fixture.dir })
+    for (let i = 0; i < 3; i++) await builder.build()
+    expect((globalThis as { __cmSent?: unknown[] }).__cmSent).toEqual([undefined, '"one"', undefined])
+  })
+
   fixtureTest('onError "fail" stops the build instead', async ({ fixture }) => {
     const script = `async () => { throw new Error('network down') }`
     await fixture.write(
