@@ -261,6 +261,8 @@ Events:
 
 These stop the build before anything is read. Each comes with a hint, and the CLI prints the config file's location.
 
+An option that does not exist is a type error in your editor. A build does not check types, so it prints a `CM_UNKNOWN_OPTION` warning naming the option, and ignores it.
+
 | Message | Cause |
 | --- | --- |
 | `No contentmap config found in <dir>` | No config file in the directory, and no `--config` |

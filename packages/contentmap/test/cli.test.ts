@@ -232,6 +232,39 @@ describe('cli', () => {
     }
   )
 
+  fixtureTest('warns about an option that does not exist', async ({ fixture }) => {
+    // The types refuse it, but a build only strips them, so a misspelt option
+    // did nothing and nothing said so.
+    await fixture.write('content/a.md', '---\ntitle: A\n---\n')
+    await fixture.write(
+      'contentmap.config.ts',
+      config(
+        POSTS.replace(
+          'collections: { posts }',
+          "collections: { posts: { ...posts, heavvy: [] } }, onValidationErrors: 'warn', output: { directory: 'x' }"
+        )
+      )
+    )
+    const warnings: Error[] = []
+    const onWarning = (w: Error) => warnings.push(w)
+    process.on('warning', onWarning)
+    try {
+      expect((await createBuilder({ root: fixture.dir }).build()).errors).toBe(0)
+      await new Promise(r => setImmediate(r))
+    } finally {
+      process.off('warning', onWarning)
+    }
+    expect(
+      warnings
+        .filter(w => (w as { code?: string }).code === 'CM_UNKNOWN_OPTION')
+        .map(w => w.message)
+    ).toEqual([
+      'The config has an option contentmap does not know, "onValidationErrors", which is ignored. Did you mean "onValidationError"?',
+      '`output` has an option contentmap does not know, "directory", which is ignored.',
+      'Collection "posts" has an option contentmap does not know, "heavvy", which is ignored. Did you mean "heavy"?'
+    ])
+  })
+
   fixtureTest('rejects a misspelled policy in the config', async ({ fixture }) => {
     for (const [key, value] of [
       ['onValidationError', "'wran'"],

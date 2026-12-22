@@ -6,6 +6,7 @@ import type {
   BuilderOptions,
   CollectionDefinition,
   EmitFormat,
+  OutputOptions,
   Parser,
   ResolvedConfig,
   ResolvedOutput,
@@ -93,6 +94,8 @@ export async function resolveConfig(options: BuilderOptions = {}): Promise<Resol
 
   const base = user.root ? resolve(dirname(configPath), user.root) : dirname(configPath)
   const out = user.output ?? {}
+  warnUnknown(user, CONFIG_OPTIONS, 'The config')
+  warnUnknown(out, OUTPUT_OPTIONS, '`output`')
   const dir = resolve(base, options.outDir ?? out.dir ?? '.contentmap')
   const output: ResolvedOutput = {
     dir,
@@ -181,6 +184,72 @@ export const SEVERITIES: readonly Severity[] = ['fail', 'warn', 'skip', 'ignore'
 export const FORMATS: readonly EmitFormat[] = ['modules', 'bundle']
 const SECRET_PATTERN_POLICIES: readonly SecretPatternPolicy[] = ['fail', 'warn', 'ignore']
 const TYPES = ['trampoline', 'explicit'] as const
+
+// Typed by the interfaces, so an option added there and not here does not
+// compile.
+const CONFIG_OPTIONS: Record<keyof UserConfig, true> = {
+  collections: true,
+  root: true,
+  output: true,
+  parsers: true,
+  renderer: true,
+  images: true,
+  mdx: true,
+  assetExtensions: true,
+  concurrency: true,
+  readConcurrency: true,
+  onValidationError: true,
+  onUnknownField: true,
+  onSecretPattern: true,
+  afterBuild: true
+}
+const OUTPUT_OPTIONS: Record<keyof OutputOptions, true> = {
+  dir: true,
+  cacheDir: true,
+  assets: true,
+  assetsBase: true,
+  assetsName: true,
+  format: true,
+  types: true,
+  jsonSchema: true,
+  clean: true
+}
+const COLLECTION_OPTIONS: Record<keyof CollectionDefinition, true> = {
+  name: true,
+  loader: true,
+  directory: true,
+  include: true,
+  exclude: true,
+  parser: true,
+  schema: true,
+  single: true,
+  typeName: true,
+  index: true,
+  heavy: true,
+  transform: true,
+  sort: true,
+  draft: true,
+  format: true
+}
+
+/**
+ * Say so when an option does not exist.
+ *
+ * The types refuse one, but nothing checks types in a `.js` config, and
+ * loading a `.ts` one only strips them: `onValidationErrors: 'warn'` had no
+ * effect and no message. A warning, not an error, since a config with a key
+ * of its own has always built.
+ */
+function warnUnknown(given: object, known: Record<string, true>, where: string): void {
+  for (const option of Object.keys(given)) {
+    if (Object.hasOwn(known, option)) continue
+    const guess = suggest(option, Object.keys(known))
+    process.emitWarning(
+      `${where} has an option contentmap does not know, "${option}", which is ignored.${guess ? ` Did you mean "${guess}"?` : ''}`,
+      { type: 'ContentmapWarning', code: 'CM_UNKNOWN_OPTION' }
+    )
+  }
+}
 
 /**
  * Why `value` is not one of `allowed`, or undefined when it is.
@@ -392,6 +461,7 @@ function validateCollections(
       throw new ConfigError(`Collection "${key}" is not a collection definition`)
     }
     const name = def.name ?? key
+    warnUnknown(def, COLLECTION_OPTIONS, `Collection "${name}"`)
     if (!isIdentifier(name)) {
       throw new ConfigError(
         `Collection name "${name}" is not a valid JavaScript identifier`,
