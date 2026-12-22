@@ -175,41 +175,42 @@ describe('afterBuild', () => {
     async ({ fixture }) => {
       // A hook writing something different every time — a timestamp, a build
       // id — into a directory contentmap watches would otherwise start a build
-      // from every build, forever. Its temporary file counts too.
+      // from every build, forever. Its temporary file counts too. The file has
+      // to be one the collection includes: the watcher passes over the rest.
       await seed(
         fixture,
         `async ctx => {
-        await ctx.writeFile('content/posts/stamp.txt', String(Math.random()))
-        await ctx.writeFile('count.txt', String(ctx.documents('posts').length))
+        await ctx.writeFile('content/posts/stamp.md', '---\\ntitle: S' + Math.random() + '\\n---\\n')
+        await ctx.writeFile('titles.txt', ctx.documents('posts').map(d => d.title).join())
       }`
       )
       const builder = createBuilder({ root: fixture.dir, concurrency: 1 })
-      let builds = 0
+      // What each rebuild was for: a path, or "2 files" for several at once.
+      const reasons = new Set<string>()
       builder.on(event => {
-        if (event.type === 'build:end') builds++
+        if (event.type === 'watch:change') reasons.add(event.path)
       })
       try {
         await builder.build()
-        expect(await readFile(join(fixture.dir, 'count.txt'), 'utf8')).toBe('2')
+        expect(await readFile(join(fixture.dir, 'titles.txt'), 'utf8')).toBe('A,B')
         await builder.watch({ debounce: 20 })
 
+        const edited = join(fixture.dir, 'content/posts/c.md')
         // Rewritten on each attempt: `watch()` returns before every OS watch is
         // live, so the guarantee is that a change rebuilds, not that the first
         // write after it wins the race.
         await vi.waitFor(
           async () => {
-            await writeFile(join(fixture.dir, 'content/posts/c.md'), '---\ntitle: C\n---\nbody')
-            expect(await readFile(join(fixture.dir, 'count.txt'), 'utf8')).toBe('3')
+            await writeFile(edited, '---\ntitle: C\n---\nbody')
+            expect(await readFile(join(fixture.dir, 'titles.txt'), 'utf8')).toMatch(/\bC\b/)
           },
           { timeout: 30_000, interval: 100 }
         )
 
-        // Let rebuilds from those writes land, then watch for more. Every build
-        // wrote a fresh stamp into a watched directory, so a loop shows up here.
-        await new Promise(done => setTimeout(done, 300))
-        const settled = builds
+        // Every build wrote a fresh stamp into the watched directory. Counting
+        // builds would depend on how fast the machine is; their cause does not.
         await new Promise(done => setTimeout(done, 500))
-        expect(builds).toBe(settled)
+        expect([...reasons]).toEqual([edited])
       } finally {
         await builder.close()
       }
