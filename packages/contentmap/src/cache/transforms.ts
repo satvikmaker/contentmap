@@ -2,7 +2,7 @@ import { readdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { cacheKey, stableStringify } from '../utils/digest.ts'
 import { readCacheFile, writeFileAtomic } from '../utils/fd.ts'
-import { decode, encode } from './codec.ts'
+import { decode, encode, unencodable } from './codec.ts'
 
 type DocumentCache = Record<string, unknown>
 type CollectionCache = Record<string, DocumentCache>
@@ -25,6 +25,7 @@ export class TransformCache {
   #next = new Map<string, CollectionCache>()
   #dirty = new Set<string>()
   #warn: ((message: string) => void) | undefined
+  #warned = new Set<string>()
 
   constructor(dir: string, configDigest: string, warn?: (message: string) => void) {
     this.#dir = dir
@@ -70,9 +71,24 @@ export class TransformCache {
     }
 
     const produced = await fn()
+    const problem = unencodable(produced)
+    if (problem !== undefined) {
+      // Computed again by every build, which is slow and right. Stored, it
+      // would be right on the build that computed it and wrong on the next.
+      this.#warnOnce(
+        `ctx.cache() in "${collection}" cannot store a result holding ${problem}, so it runs on every build. Return plain data from it.`
+      )
+      return produced
+    }
     doc[key] = encode(produced)
     this.#dirty.add(collection)
     return produced
+  }
+
+  #warnOnce(message: string): void {
+    if (this.#warned.has(message)) return
+    this.#warned.add(message)
+    this.#warn?.(message)
   }
 
   /**

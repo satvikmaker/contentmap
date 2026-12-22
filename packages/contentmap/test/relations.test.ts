@@ -3,7 +3,7 @@ import { readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { createBuilder } from '../src/builder.ts'
-import { decode, encode } from '../src/cache/codec.ts'
+import { decode, encode, unencodable } from '../src/cache/codec.ts'
 import { fixtureTest } from './helpers.ts'
 
 const SRC = pathToFileURL(resolve(import.meta.dirname, '../src/index.ts')).href
@@ -310,6 +310,38 @@ const posts = defineCollection({
     expect(doc).toContain('n: 42')
   })
 
+  fixtureTest('gives a warm build what the cold one computed, or computes it again', async ({
+    fixture
+  }) => {
+    // A cached Buffer came back as a plain object, so the second build of a
+    // project that caches generated images failed in `ctx.emitFile()`.
+    await fixture.write(
+      'contentmap.config.ts',
+      `${head}
+const posts = defineCollection({
+  directory: 'content/posts', include: '**/*.md', schema: z.object({ title: z.string() }),
+  transform: async (doc, ctx) => {
+    const png = await ctx.cache('png', () => Buffer.from('image'))
+    await ctx.emitFile('a.png', png)
+    const shape = await ctx.cache('shape', () => ({ area: () => 6 }))
+    return { title: doc.title, area: shape.area() }
+  }
+})
+export default defineConfig({ collections: { posts } })`
+    )
+    await fixture.write('content/posts/a.md', '---\ntitle: A\n---\nx')
+    for (let i = 0; i < 2; i++) {
+      const builder = createBuilder({ root: fixture.dir })
+      const warnings: string[] = []
+      builder.on(e => void (e.type === 'log' && e.level === 'warn' && warnings.push(e.message)))
+      expect((await builder.build()).diagnostics).toEqual([])
+      expect(await fixture.read('.contentmap/files/a.png')).toBe('image')
+      expect(builder.documentsOf('posts')[0]?.['area']).toBe(6)
+      expect(warnings).toHaveLength(1)
+      expect(warnings[0]).toContain('cannot store a result holding a function at `area`')
+    }
+  })
+
   fixtureTest('garbage-collects entries for deleted documents', async ({ fixture }) => {
     await fixture.write(
       'contentmap.config.ts',
@@ -406,6 +438,44 @@ describe('cache codec', () => {
     expect(out.n).toBeNull()
     expect(out.undef).toBeUndefined()
     expect((out.nested.deep[0] as Date).getTime()).toBe(0)
+  })
+
+  it('round-trips binary data, NaN and an invalid date', () => {
+    const roundTrip = (value: unknown): unknown => decode(JSON.parse(JSON.stringify(encode(value))))
+    const png = roundTrip(Buffer.from([137, 80, 78, 71]))
+    expect(Buffer.isBuffer(png)).toBe(true)
+    expect(png).toEqual(Buffer.from([137, 80, 78, 71]))
+    // A view over part of a larger buffer keeps its own part only.
+    const vector = roundTrip(new Float32Array([0, 1.5, -2]).subarray(1))
+    expect(vector).toEqual(new Float32Array([1.5, -2]))
+    expect(roundTrip(new Uint8Array([1, 2]))).toEqual(new Uint8Array([1, 2]))
+    expect(roundTrip(new Uint8Array([1, 2]).buffer)).toEqual(new Uint8Array([1, 2]).buffer)
+    expect(roundTrip([Number.NaN, Infinity, -Infinity])).toEqual([Number.NaN, Infinity, -Infinity])
+    expect((roundTrip(new Date(Number.NaN)) as Date).getTime()).toBeNaN()
+  })
+
+  it('decodes the fields of an object that looks like a tag, not the object', () => {
+    for (const value of [
+      { $: 'date', v: 'not a date' },
+      { $: 'map', v: 1 },
+      { $: 'object', v: { $: 'set', v: [new Date(0)] } }
+    ]) {
+      expect(decode(JSON.parse(JSON.stringify(encode(value))))).toEqual(value)
+    }
+  })
+
+  it('knows what it cannot bring back', () => {
+    class Point {
+      x = 1
+    }
+    const loop: Record<string, unknown> = {}
+    loop['self'] = loop
+    expect(unencodable({ a: [{ render: () => 1 }] })).toBe('a function at `a[0].render`')
+    expect(unencodable({ at: new Point() })).toBe('an instance of Point at `at`')
+    expect(unencodable(new Map([['k', Symbol('s')]]))).toBe('a symbol at `[1]`')
+    expect(unencodable(loop)).toBe('a circular reference at `self`')
+    const shared = { n: 1 }
+    expect(unencodable([shared, shared, new Date(), /x/, 1n, undefined, Buffer.from('x')])).toBeUndefined()
   })
 
   it('does not mistake a plain object with a $ key for a tag', () => {
