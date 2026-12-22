@@ -76,7 +76,30 @@ export function collect(ctx: AfterBuildContext, options: IndexOptions): Row[] {
       })
     }
   }
+  warnOnMissing(ctx, keep, rows)
   return rows
+}
+
+/**
+ * Say which fields no document has.
+ *
+ * A misspelt name indexes nothing, and an index without it looks like any
+ * other: the first sign was a search that never found anything. Asked of all
+ * the rows together, because one collection may well lack another's field.
+ */
+function warnOnMissing(
+  ctx: AfterBuildContext,
+  fields: readonly string[],
+  rows: readonly Row[]
+): void {
+  if (rows.length === 0) return
+  for (const field of fields) {
+    if (RESERVED.includes(field) || rows.some(row => field in row.data)) continue
+    ctx.logger.warn(
+      `search: no document has a \`${field}\`, so nothing is indexed for it. ` +
+        'Check the spelling, and that your transform returns it.'
+    )
+  }
 }
 
 /**

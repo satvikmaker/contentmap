@@ -67,6 +67,22 @@ describe('minisearch', () => {
     expect(raw).toContain('Estuary')
   })
 
+  fixtureTest('warns about a field no document has', async ({ fixture }) => {
+    await seed(
+      fixture,
+      `miniSearch({ collections: [posts], fields: ['titel', 'content'], store: ['title', 'id'], out: 'public/search.json' })`
+    )
+    const logs: string[] = []
+    const builder = createBuilder({ root: fixture.dir })
+    builder.on(event => {
+      if (event.type === 'log' && event.level === 'warn') logs.push(event.message)
+    })
+    await builder.build()
+    expect(logs.filter(log => log.includes('no document has'))).toEqual([
+      expect.stringContaining('`titel`')
+    ])
+  })
+
   fixtureTest('warns when asked to store the corpus', async ({ fixture }) => {
     await seed(
       fixture,
