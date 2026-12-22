@@ -144,9 +144,9 @@ Returns `{ minutes, words, characters }`, counted from `ctx.plain()`. `wpm` defa
 
 A table of contents is only useful if its links land. Each renderer assigns heading ids, and `ctx.toc()` returns the same ids:
 
-- **`@contentmap/markdown`** gives every heading an id (`headingIds: true`) and reads the TOC from the source with the same slug function, masking code first so a `#` line in a fenced block is not a heading.
+- **`@contentmap/markdown`** gives every heading an id (`headingIds: true`). The TOC is read back out of the rendered HTML, so a heading written as HTML, or one an extension renders, is listed with the id it has on the page.
 - **`@contentmap/unified`** runs `rehype-slug`. The TOC is read back out of the rendered HTML, keeping whatever id each heading ended up with, so a rehype plugin that changes ids changes the TOC to match.
-- **`@contentmap/mdx`** assigns none unless you add `rehype-slug`, and `ctx.toc()` goes through the `renderer`, not the MDX compiler. See the [MDX limits](/contentmap/docs/packages/mdx/#limits-worth-knowing).
+- **`@contentmap/mdx`** assigns none unless you add `rehype-slug`. With it, `ctx.toc()` returns the ids it gave; without it, slugs of the heading text for your own heading component to match. No `renderer` is needed for an `.mdx` document.
 
 Either way, ids are lowercase with punctuation removed and spaces turned into hyphens: `## Getting Started` is `getting-started`, and a repeated heading gets a suffix, `getting-started-1`. The two differ on accented letters: `@contentmap/markdown` strips the accent (`café` becomes `cafe`), while `rehype-slug` keeps the letter as written.
 

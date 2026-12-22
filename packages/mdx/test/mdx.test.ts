@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { realpathSync } from 'node:fs'
 import { sep } from 'node:path'
 import { run } from '@mdx-js/mdx'
+import { createTransformContext } from '../../contentmap/src/render/context.ts'
 import { mdx } from '../src/index.ts'
 import { fixtureTest } from '../../contentmap/test/helpers.ts'
 
@@ -30,6 +31,86 @@ const input = (body: string) => ({
     slug: 'post',
     digest: 'x'
   }
+})
+
+describe('what is derived from a document', () => {
+  /** A rehype-slug in miniature, so a test shows where an id came from. */
+  const slug = () => (tree: any) => {
+    for (const node of tree.children) {
+      if (/^h\d$/.test(node.tagName ?? '')) node.properties = { id: `own-${node.tagName}` }
+    }
+  }
+  const context = (body: string, options = {}, path = '/project/content/post.mdx') => {
+    const compiler = mdx(options)
+    return createTransformContext({
+      ...input(body),
+      path,
+      renderer: { name: 'raw', toHtml: () => '<h2>from the renderer</h2>' },
+      compileMdx: (given, callOptions) => compiler.compile(given, callOptions),
+      mdxToHtml: given => compiler.toHtml!(given),
+      logger: { info() {}, warn() {}, debug() {} }
+    })
+  }
+
+  const PAGE = `import Note from 'note'
+export const v = 2
+
+{/* ## Not a heading */}
+
+The **first** sentence, with 1 &lt; 2 and{' '}<Kbd>K</Kbd>.
+
+## Version {v}
+
+<Note title="a > b">
+  Inside the *note*.
+
+  ### Deep
+</Note>
+
+<Chart data={[1, 2]} />
+
+Last <span id="x" aria-hidden="true">icon</span>words.
+`
+
+  it('reads what the page shows, not the source', async () => {
+    // Read as Markdown, the excerpt of every page with an import began
+    // "import Note from 'note' export const v = 2".
+    const ctx = context(PAGE)
+    expect(await ctx.plain()).toBe(
+      'The first sentence, with 1 < 2 and K. Version Inside the note. Deep Last words.'
+    )
+    expect(await ctx.excerpt({ length: 20 })).toBe('The first sentence…')
+    expect((await ctx.readingTime()).words).toBe(15)
+  })
+
+  it('gives the contents list the ids the page has', async () => {
+    const ctx = context(PAGE, { rehypePlugins: [slug] })
+    const [version] = await ctx.toc()
+    expect(version).toMatchObject({ text: 'Version', id: 'own-h2', children: [{ id: 'deep' }] })
+  })
+
+  it('compiles once for the code and everything derived', async () => {
+    let runs = 0
+    const count = () => () => void runs++
+    const ctx = context('## A\n\ntext', { rehypePlugins: [count] })
+    await Promise.all([ctx.mdx(), ctx.toc(), ctx.excerpt(), ctx.plain()])
+    expect(runs).toBe(1)
+  })
+
+  it('cuts at a marker, and falls back for what does not compile', async () => {
+    const marked = context("import a from 'a'\n\nBefore.\n\n{/* more */}\n\nAfter.")
+    expect(await marked.excerpt({ separator: '{/* more */}' })).toBe('Before.')
+
+    // ctx.mdx() is what reports it. A page nobody compiles still builds.
+    const broken = context('<Unclosed>')
+    expect((await broken.toc())[0]?.text).toBe('from the renderer')
+    await expect(broken.mdx()).rejects.toThrow('Expected a closing tag')
+  })
+
+  it('leaves a Markdown file to the renderer', async () => {
+    const ctx = context('## A', {}, '/project/content/post.md')
+    expect((await ctx.toc())[0]?.text).toBe('from the renderer')
+  })
 })
 
 describe('mdx compiler', () => {

@@ -115,6 +115,13 @@ export interface MdxCompiler {
   name: string
   /** JavaScript function body, per @mdx-js/mdx `outputFormat: 'function-body'`. */
   compile(input: RenderInput, options?: unknown, host?: MdxHost): Promisable<string>
+  /**
+   * What the document shows, as HTML, for `ctx.plain()`, `ctx.excerpt()`,
+   * `ctx.toc()` and `ctx.readingTime()` to read. Without it, or for a document
+   * it returns undefined for, they read what the `renderer` makes of the
+   * source.
+   */
+  toHtml?(input: RenderInput): Promisable<string | undefined>
 }
 
 /** What a build does for a document while its MDX is compiled. */

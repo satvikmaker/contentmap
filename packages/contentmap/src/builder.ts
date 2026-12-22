@@ -1712,6 +1712,7 @@ export class Builder {
     ) => Promise<{ src: string; sourcePath: string; size: number } | undefined>
     resolveImage?: (url: string) => Promise<Image | undefined>
     compileMdx?: (input: RenderInput, options?: unknown) => Promisable<string>
+    mdxToHtml?: (input: RenderInput) => Promisable<string | undefined>
     rewrite: (html: string) => Promise<string>
   } {
     const config = this.#config!
@@ -1801,7 +1802,8 @@ export class Builder {
         ? {}
         : {
             compileMdx: (input: RenderInput, options?: unknown) =>
-              mdxCompiler.compile(input, options, { addWatchFile: services.addWatchFile })
+              mdxCompiler.compile(input, options, { addWatchFile: services.addWatchFile }),
+            mdxToHtml: (input: RenderInput) => mdxCompiler.toHtml?.(input)
           }),
       rewrite: async html => {
         const result = await rewriteHtml(html, {
