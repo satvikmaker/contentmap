@@ -57,8 +57,14 @@ function create(options: MarkdownOptions): Marked {
     breaks: options.breaks ?? false,
     async: false
   })
+  const { renderer, hooks } = headingIdExtension()
+  const headingIds = options.headingIds ?? true
+  // marked asks the renderer added last first, so this one goes in before the
+  // extensions: one that renders headings itself is the one to ask. Its
+  // headings get an id from the hooks, unless it wrote one.
+  if (headingIds) marked.use({ renderer })
   if (options.extensions) marked.use(...options.extensions)
-  if (options.headingIds ?? true) marked.use(headingIdExtension())
+  if (headingIds) marked.use({ hooks })
   return marked
 }
 
@@ -86,7 +92,7 @@ function perCallOptions(value: unknown): MarkdownOptions & object {
   return value as MarkdownOptions
 }
 
-function headingIdExtension(): MarkedExtension {
+function headingIdExtension(): Required<Pick<MarkedExtension, 'renderer' | 'hooks'>> {
   const seen = new Map<string, number>()
   return {
     hooks: {

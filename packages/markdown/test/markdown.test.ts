@@ -201,3 +201,38 @@ describe('an async marked extension', () => {
     expect(pages).toEqual(['<h2 id="intro">Intro</h2>\n', '<h2 id="intro">Intro</h2>\n'])
   })
 })
+
+describe('an extension that renders headings', () => {
+  // The heading id extension was added last, and marked asks the last
+  // renderer first, so with headingIds on, its default, a heading renderer
+  // in `extensions` was never called and nothing said so.
+  const linked = {
+    renderer: {
+      heading({ depth, tokens }: { depth: number; tokens: unknown[] }): string | false {
+        if (depth !== 2) return false
+        const { parser } = this as unknown as { parser: { parseInline(t: unknown[]): string } }
+        return `<h2 class="linked">${parser.parseInline(tokens)}</h2>\n`
+      }
+    }
+  }
+
+  it('is used, and its headings get an id', async () => {
+    const c = createTransformContext({
+      meta,
+      body: '## Get *started*\n\n### Install',
+      path: '/tmp/a.md',
+      renderer: markdown({ extensions: [linked as never] }),
+      logger: { info() {}, warn() {}, debug() {} }
+    })
+    expect(await c.markdown()).toBe(
+      '<h2 id="get-started" class="linked">Get <em>started</em></h2>\n<h3 id="install">Install</h3>\n'
+    )
+    expect(flat(await c.toc()).map(entry => entry.id)).toEqual(['get-started', 'install'])
+  })
+
+  it('keeps an id it writes itself', async () => {
+    const own = { renderer: { heading: () => '<h2 id="mine">Mine</h2>\n' } }
+    const html = await markdown({ extensions: [own] }).toHtml({ body: '## Other', path: 'a', meta })
+    expect(html).toBe('<h2 id="mine">Mine</h2>\n')
+  })
+})

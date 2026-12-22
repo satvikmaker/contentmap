@@ -48,7 +48,7 @@ export default defineConfig({
 | `headingIds` | Give every heading an `id`, the same one `ctx.toc()` reports. Default `true`                     |
 | `extensions` | [marked extensions](https://marked.js.org/using_pro), applied in order, e.g. `@contentmap/shiki` |
 
-Any other marked option is set through an extension, since a marked extension can carry options too.
+Any other marked option is set through an extension, since a marked extension can carry options too. An extension that renders headings itself is used for them, and `headingIds` adds an `id` to any it leaves without one.
 
 The same options can be passed for one call, `ctx.markdown({ renderer: { breaks: true } })`, which renders that call with them over the configured ones, as `ctx.mdx()` does. An option the call gives replaces the configured one, so `extensions` given per call replace the configured list. `ctx.toc()`, `ctx.plain()` and the other helpers keep using the configured render.
 
