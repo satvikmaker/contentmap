@@ -10,6 +10,7 @@ import {
   text,
   ts
 } from '../ts.ts'
+import { isBoundWithin, isReference } from '../carry.ts'
 import { propertyKey, type CollectionPlan, type ConfigProp, type EmitPlan } from '../emit.ts'
 import { afterBuildValue, objectLiteral, type HookSource } from '../hook.ts'
 import type { Note } from '../types.ts'
@@ -148,13 +149,12 @@ export function migrateVelite(file: ts.SourceFile): EmitPlan {
   const notes: Note[] = []
   const collections: CollectionPlan[] = []
   const s = schemaName(file)
-  const pattern = new RegExp(`\\b${s.replace(/\$/g, '\\$')}\\.`, 'g')
   const context: Context = {
     notes,
     carry: [],
     install: new Set(),
     s,
-    toZod: code => code.replace(pattern, 'z.')
+    toZod: code => schemaToZod(code, s)
   }
 
   const configCall = callsTo(file, 'defineConfig')[0]
@@ -391,6 +391,37 @@ function carriedToZod(
   }
   for (const call of calls) report(helperOf(call, context.s)!, declaredName(call) ?? short(call))
   return context.toZod(out)
+}
+
+/**
+ * `code` with velite's `s` spelled `z`.
+ *
+ * On the syntax tree. As text, `s.`, it missed the chains prettier breaks
+ * after the `s`, and the config threw `s is not defined` on load; and it
+ * found the parameter in `.map(s => s.trim())`, and the end of a sentence in
+ * an error message.
+ */
+function schemaToZod(code: string, s: string): string {
+  const file = parse(code)
+  const spots: { at: number; text: string }[] = []
+  const visit = (node: ts.Node): void => {
+    if (
+      ts.isIdentifier(node) &&
+      node.text === s &&
+      isReference(node) &&
+      !isBoundWithin(node, file)
+    ) {
+      const shorthand = ts.isShorthandPropertyAssignment(node.parent)
+      spots.push({ at: node.getStart(), text: shorthand ? `${s}: z` : 'z' })
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(file)
+  let out = code
+  for (const { at, text } of spots.reverse()) {
+    out = out.slice(0, at) + text + out.slice(at + s.length)
+  }
+  return out
 }
 
 /** The top-level name a node is declared under, `gallery` in `const gallery = …`. */
