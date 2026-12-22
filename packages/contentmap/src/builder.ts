@@ -134,6 +134,8 @@ export class Builder {
   #built = new Map<string, CollectionResult>()
   /** Collections currently building, so concurrent demands share one build. */
   #inFlight = new Map<string, Promise<CollectionResult>>()
+  /** Collections in progress, and the collections in progress each waits for. */
+  #waits = new Map<string, Set<string>>()
   #scanned = 0
   /** Absolute path -> collections whose documents asked to watch it. */
   #extraWatched = new Map<string, Set<string>>()
@@ -256,6 +258,7 @@ export class Builder {
     this.#assets.reset()
     this.#built.clear()
     this.#inFlight.clear()
+    this.#waits.clear()
     this.#validated.clear()
     this.#loaded.clear()
     this.#emit({ type: 'build:start' })
@@ -571,8 +574,11 @@ export class Builder {
    * Build a collection, or await the build already in progress.
    *
    * `stack` is the chain of collections that demanded this one. Finding the
-   * name already in that chain is a cycle; finding it merely in flight means a
-   * sibling document asked first, and we simply wait.
+   * name already in that chain is a cycle. Finding it in flight means another
+   * document asked first, and we wait, unless what is in flight is itself
+   * waiting for us. The chain alone cannot show that: with A asking for B and
+   * C at once, and B and C for each other, neither is in the other's chain,
+   * both waited, and the build never ended.
    */
   async #ensureBuilt(
     name: string,
@@ -588,12 +594,19 @@ export class Builder {
       throw new ReferenceCycleError([...stack.slice(position), name])
     }
 
+    const from = stack.at(-1)
     const inFlight = this.#inFlight.get(name)
-    if (inFlight) return await inFlight
+    if (inFlight) {
+      const back = from === undefined ? undefined : this.#pathOfWaits(name, from)
+      if (from !== undefined && back) throw new ReferenceCycleError([from, ...back])
+      this.#waitFor(from, name)
+      return await inFlight
+    }
 
     const collection = config.collections[name]
     if (!collection) throw new UnknownCollectionError(name, Object.keys(config.collections))
 
+    this.#waitFor(from, name)
     const promise = this.#buildCollection(collection, config, diagnostics, [...stack, name])
     this.#inFlight.set(name, promise)
     try {
@@ -602,7 +615,28 @@ export class Builder {
       return result
     } finally {
       this.#inFlight.delete(name)
+      this.#waits.delete(name)
+      for (const targets of this.#waits.values()) targets.delete(name)
     }
+  }
+
+  #waitFor(from: string | undefined, name: string): void {
+    if (from === undefined) return
+    const targets = this.#waits.get(from)
+    if (targets) targets.add(name)
+    else this.#waits.set(from, new Set([name]))
+  }
+
+  /** The chain of waits leading from one collection to another, both included. */
+  #pathOfWaits(from: string, to: string, seen = new Set<string>()): string[] | undefined {
+    if (from === to) return [to]
+    seen.add(from)
+    for (const next of this.#waits.get(from) ?? []) {
+      if (seen.has(next)) continue
+      const rest = this.#pathOfWaits(next, to, seen)
+      if (rest) return [from, ...rest]
+    }
+    return undefined
   }
 
   async #buildCollection(
@@ -958,7 +992,12 @@ export class Builder {
         continue
       }
 
-      if (stack.includes(ref.collection)) continue
+      // It is waiting for this collection, so asking for it now would wait
+      // forever. Processed again instead: the transform asks for it if it
+      // still needs it, and that is what reports a cycle.
+      if (stack.includes(ref.collection) || this.#pathOfWaits(ref.collection, self.name)) {
+        return true
+      }
       const target = await this.#ensureBuilt(ref.collection, config, diagnostics, stack)
       if (ref.id === '*') {
         if (cacheKeyOf(target.entries.map(e => e.emitKey)) !== ref.digest) return true

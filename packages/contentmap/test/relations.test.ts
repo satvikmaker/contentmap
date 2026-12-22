@@ -154,6 +154,68 @@ export default defineConfig({ collections: { a, b } })`
     )
   })
 
+  const LINKED = (name: string, reads: readonly string[]) => `
+const ${name} = defineCollection({
+  directory: 'content/${name}', include: '**/*.md', schema: z.object({ title: z.string() }),
+  transform: async (doc, ctx) => {
+    const read = await Promise.all(${JSON.stringify(reads)}.map(name => ctx.documents(name)))
+    return { title: doc.title, read: read.flat().map(d => d.title) }
+  }
+})`
+
+  fixtureTest('detects a cycle between two collections asked for at once', async ({ fixture }) => {
+    // Neither is in the chain that demanded the other, so each waited for the
+    // other to finish and the build never ended.
+    await fixture.write(
+      'contentmap.config.ts',
+      `${head}${LINKED('a', ['b', 'c'])}${LINKED('b', ['c'])}${LINKED('c', ['b'])}
+export default defineConfig({ collections: { a, b, c } })`
+    )
+    for (const name of ['a', 'b', 'c']) {
+      await fixture.write(`content/${name}/x.md`, `---\ntitle: ${name}\n---\nx`)
+    }
+    await expect(createBuilder({ root: fixture.dir }).build()).rejects.toThrow(
+      /Reference cycle between collections: (b -> c -> b|c -> b -> c)/
+    )
+  })
+
+  fixtureTest('collections asked for at once may share one they both read', async ({ fixture }) => {
+    await fixture.write(
+      'contentmap.config.ts',
+      `${head}${LINKED('a', ['b', 'c'])}${LINKED('b', ['d', 'c'])}${LINKED('c', ['d'])}${LINKED('d', [])}
+export default defineConfig({ collections: { a, b, c, d } })`
+    )
+    for (const name of ['a', 'b', 'c', 'd']) {
+      await fixture.write(`content/${name}/x.md`, `---\ntitle: ${name}\n---\nx`)
+    }
+    const builder = createBuilder({ root: fixture.dir })
+    expect((await builder.build()).errors).toBe(0)
+    expect(builder.documentsOf('a')[0]?.['read']).toEqual(['b', 'c'])
+    expect((await builder.build()).cacheHits).toBe(4)
+  })
+
+  fixtureTest('reports a cycle that an edit introduces', async ({ fixture }) => {
+    const reads = (name: string, target: string) => `
+const ${name} = defineCollection({
+  directory: 'content/${name}', include: '**/*.md', schema: z.object({ title: z.string() }),
+  transform: async (doc, ctx) => ({
+    title: doc.title, n: doc.title === 'reads' ? (await ctx.documents('${target}')).length : 0
+  })
+})`
+    await fixture.write(
+      'contentmap.config.ts',
+      `${head}${reads('a', 'b')}${reads('b', 'a')}
+export default defineConfig({ collections: { a, b } })`
+    )
+    await fixture.write('content/a/x.md', '---\ntitle: plain\n---\nx')
+    await fixture.write('content/b/y.md', '---\ntitle: reads\n---\ny')
+    const builder = createBuilder({ root: fixture.dir })
+    expect((await builder.build()).errors).toBe(0)
+    await fixture.write('content/a/x.md', '---\ntitle: reads\n---\nedited')
+    // `b` is unchanged and was reused as it stood, so only a cold build said so.
+    await expect(builder.build()).rejects.toThrow(/Reference cycle between collections/)
+  })
+
   fixtureTest('an unknown collection name suggests a real one', async ({ fixture }) => {
     await fixture.write(
       'contentmap.config.ts',
