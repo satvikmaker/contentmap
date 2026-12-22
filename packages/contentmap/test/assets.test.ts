@@ -237,6 +237,32 @@ describe('asset pipeline', () => {
     expect(doc).toMatch(/placeholder: "data:image\/png;base64,|aspectRatio/)
   })
 
+  fixtureTest('makes a placeholder only for ctx.image()', async ({ fixture }) => {
+    // An image in a body is given its size and nothing more, yet each one was
+    // decoded for a placeholder that was then thrown away.
+    await fixture.write(
+      'contentmap.config.ts',
+      config(
+        COLLECTION(
+          'async (doc, ctx) => ({ title: doc.title, html: await ctx.markdown(), cover: await ctx.image("other.gif") })'
+        ) +
+          `\nconst counting = { name: 'counting', measure: () => ({ width: 4, height: 2, format: 'x' }), placeholder: (_, path) => { (globalThis.__placeholders ??= []).push(path.split('/').at(-1).split('\\\\').at(-1)); return undefined } }
+export default defineConfig({ collections: { posts }, renderer: markdown(), images: counting })`
+      )
+    )
+    await fixture.writeBytes('content/hero.png', PNG)
+    await fixture.writeBytes('content/other.gif', GIF)
+    await fixture.write('content/a.md', '---\ntitle: A\n---\n![h](hero.png)')
+
+    const global = globalThis as { __placeholders?: string[] }
+    delete global.__placeholders
+    const result = await createBuilder({ root: fixture.dir }).build()
+
+    expect(result.errors).toBe(0)
+    expect(global.__placeholders).toEqual(['other.gif'])
+    expect(await fixture.read('.contentmap/posts/a.js')).toContain('width=\\"4\\" height=\\"2\\"')
+  })
+
   fixtureTest('ctx.image() without an image processor is an error', async ({ fixture }) => {
     // The documented contract is a build error. It returned a 0x0 image, so a
     // site shipped every <img> with width 0 and height 0 and the build passed.

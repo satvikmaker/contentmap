@@ -1735,10 +1735,11 @@ export class Builder {
     }
 
     const measure = async (url: string): Promise<Image | undefined> =>
-      (await measured(url))?.image
+      (await measured(url, true))?.image
 
     const measured = async (
-      url: string
+      url: string,
+      withPlaceholder: boolean
     ): Promise<{ image: Image; sourcePath: string } | undefined> => {
       const registered = await register(url)
       if (!registered) return undefined
@@ -1753,7 +1754,7 @@ export class Builder {
         format: size?.format ?? extname(sourcePath).slice(1),
         aspectRatio: size && size.height > 0 ? size.width / size.height : 0
       }
-      if (!processor?.placeholder || !size) return { image, sourcePath }
+      if (!withPlaceholder || !processor?.placeholder || !size) return { image, sourcePath }
       const placeholder = await processor.placeholder(registered.buffer, sourcePath)
       return placeholder
         ? { image: { ...image, placeholder: placeholder.dataUri, color: placeholder.color }, sourcePath }
@@ -1787,7 +1788,9 @@ export class Builder {
             try {
               const ext = extname(splitUrl(url).path).toLowerCase()
               if (isImageExtension(ext) && config.images) {
-                const found = await measured(url)
+                // An `<img>` in a body gets its size and no more, and making
+                // a placeholder means decoding the whole image.
+                const found = await measured(url, false)
                 if (!found) return undefined
                 const { src, width, height } = found.image
                 return {
