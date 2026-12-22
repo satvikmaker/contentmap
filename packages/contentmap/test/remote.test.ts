@@ -821,6 +821,59 @@ describe("remote collections share the file path's invariants", () => {
   })
 })
 
+describe('a loader that returns the wrong thing', () => {
+  const mine = (load: string) => config(`{ name: 'mine', load: ${load} }`)
+
+  fixtureTest('is an error that names it, not a crash', async ({ fixture }) => {
+    for (const [load, got] of [
+      ['() => [{ id: "x", data: {}, digest: "1" }]', 'an array'],
+      ['() => undefined', 'undefined'],
+      ['() => ({ items: [] })', 'object']
+    ] as const) {
+      await fixture.write('contentmap.config.ts', mine(load))
+      const result = await createBuilder({ root: fixture.dir }).build()
+      expect(result.diagnostics).toMatchObject([
+        {
+          code: 'CM_LOADER',
+          collection: 'releases',
+          message: `Loader "mine" must return an object with \`records\`, got ${got}`
+        }
+      ])
+    }
+  })
+
+  fixtureTest('costs only the records that are wrong', async ({ fixture }) => {
+    await fixture.write(
+      'contentmap.config.ts',
+      mine(
+        '() => ({ records: [null, { id: "x", data: { slug: "x", version: "1", notes: "" }, digest: "1" }] })'
+      )
+    )
+    const result = await createBuilder({ root: fixture.dir }).build()
+    expect(result.documents).toBe(1)
+    expect(result.diagnostics.map(d => d.message)).toEqual([
+      expect.stringContaining('Record 0 from loader "mine" has id undefined')
+    ])
+  })
+
+  fixtureTest('sees an edit to a record without a digest', async ({ fixture }) => {
+    await fixture.write(
+      'contentmap.config.ts',
+      mine(`() => ({ records: [{ id: 7, data: { slug: 'x', version: globalThis.__cmVersion, notes: '' } }] })`)
+    )
+    const builder = createBuilder({ root: fixture.dir })
+    const build = async (version: string) => {
+      ;(globalThis as { __cmVersion?: string }).__cmVersion = version
+      const { cacheHits, diagnostics } = await builder.build()
+      expect(diagnostics).toEqual([])
+      return [cacheHits, builder.documentsOf('releases')[0]?.['version']]
+    }
+    expect(await build('one')).toEqual([0, 'one'])
+    expect(await build('one')).toEqual([1, 'one'])
+    expect(await build('two')).toEqual([0, 'two'])
+  })
+})
+
 describe('what a loader logs', () => {
   fixtureTest('never shows a credential it declared', async ({ fixture }) => {
     // Its errors were redacted and its log lines were not.

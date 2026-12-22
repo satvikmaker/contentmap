@@ -1111,6 +1111,21 @@ export class Builder {
       return { entries: [], cacheHits: 0 }
     }
 
+    // `load: () => [...]` is the easy mistake, and a plain JavaScript config
+    // has no types to catch it: the whole build died on "records is not
+    // iterable", naming no collection.
+    if (!Array.isArray((loaded as { records?: unknown } | undefined)?.records)) {
+      const got: unknown = loaded
+      diagnostics.add({
+        code: 'CM_LOADER',
+        severity: 'error',
+        message: `Loader "${loader.name}" must return an object with \`records\`, got ${describeValue(got)}`,
+        collection: collection.name,
+        hint: 'Return `{ records: [{ id, data, digest }], fromCache: false }`.'
+      })
+      return { entries: [], cacheHits: 0 }
+    }
+
     // Before anything is emitted or persisted, and under `check` as well.
     this.#screenLoaded(collection, loaded.records, sent, config, diagnostics)
 
@@ -1120,11 +1135,23 @@ export class Builder {
     // used as its string; anything else is the loader's error, per record.
     const records: LoadedRecord[] = []
     loaded.records.forEach((record, index) => {
-      const id: unknown = record.id
-      if (typeof id === 'string' && id !== '') records.push(record)
-      else if (typeof id === 'number' && Number.isFinite(id))
-        records.push({ ...record, id: String(id) })
-      else {
+      const id: unknown = (record as LoadedRecord | null | undefined)?.id
+      const valid = typeof id === 'number' ? Number.isFinite(id) : typeof id === 'string' && id !== ''
+      if (valid) {
+        // Without a digest nothing could tell an edited record from the one
+        // before it. Its content is what a digest stands for.
+        const digest: unknown = record.digest
+        const known = typeof digest === 'string' && digest !== ''
+        records.push(
+          known && typeof id === 'string'
+            ? record
+            : {
+                ...record,
+                id: String(id),
+                digest: known ? digest : digestOf(stableStringify([record.data, record.body]))
+              }
+        )
+      } else {
         diagnostics.add({
           code: 'CM_LOADER',
           severity: 'error',
