@@ -734,6 +734,26 @@ export default makeSource({ contentDirPath: 'content', documentTypes: [Post] })
       { slugs: [], chained: null, block: { all: 0 }, first: null }
     ])
   })
+
+  fixtureTest('does not read node_modules from the project root', async ({ fixture }) => {
+    // contentlayer leaves it out unless told otherwise; a plain glob does not.
+    const built = await migrateAndBuild(
+      fixture,
+      'contentlayer2',
+      `import { defineDocumentType, makeSource } from 'contentlayer2/source-files'
+const Post = defineDocumentType(() => ({
+  name: 'Post',
+  filePathPattern: '**/*.md',
+  contentType: 'data',
+  fields: { title: { type: 'string', required: true } }
+}))
+export default makeSource({ contentDirPath: './', documentTypes: [Post] })
+`,
+      { 'posts/a.md': '---\ntitle: A\n---\n', 'node_modules/pkg/README.md': '# A package\n' }
+    )
+    expect(built.errors, built.report).toBe(0)
+    expect(built.documents('posts').map(doc => doc['title'])).toEqual(['A'])
+  })
 })
 
 describe('statements that run when the config loads', () => {

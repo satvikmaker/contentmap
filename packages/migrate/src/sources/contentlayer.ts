@@ -1,3 +1,4 @@
+import { posix } from 'node:path'
 import { pluralize, singularize } from 'inflection'
 import { isBoundWithin, isNameBound, isReference, topLevelBindings } from '../carry.ts'
 import {
@@ -206,7 +207,7 @@ export function migrateContentlayer(file: ts.SourceFile): EmitPlan {
   const bodyField = stringOf(fieldOptions && prop(fieldOptions, 'bodyFieldName')) ?? 'body'
   const typeField = stringOf(fieldOptions && prop(fieldOptions, 'typeFieldName')) ?? 'type'
   const locals = localsFor(file)
-  const exclude = contentDirExclude(file, options, notes)
+  const exclude = contentDirExclude(file, options, contentDir, notes)
   const contentTypes = new Set<ContentType>()
   /** contentlayer's export for each type — `allBlogs` — and the collection replacing it. */
   const exported: { name: string; key: string; single: boolean }[] = []
@@ -1251,10 +1252,17 @@ function otherOptions(
 function contentDirExclude(
   file: ts.SourceFile,
   options: ts.ObjectLiteralExpression | undefined,
+  contentDir: string,
   notes: Note[]
 ): string[] | undefined {
   const expr = options && prop(options, 'contentDirExclude')
-  if (!expr) return undefined
+  if (!expr) {
+    // contentlayer's default list. The rest of it is dot directories, which
+    // contentmap's globs never enter, but `contentDirPath: '.'` with `**` in a
+    // pattern read the README of every installed package as a post.
+    const isRoot = posix.normalize(`${contentDir}/`) === './'
+    return isRoot ? ['node_modules/**'] : undefined
+  }
   const paths = resolveArray(file, expr)?.elements.map(element => stringOf(element))
   if (!paths || paths.some(path => path === undefined)) {
     notes.push({
