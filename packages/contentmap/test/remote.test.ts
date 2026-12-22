@@ -821,6 +821,25 @@ describe("remote collections share the file path's invariants", () => {
   })
 })
 
+describe('what a loader logs', () => {
+  fixtureTest('never shows a credential it declared', async ({ fixture }) => {
+    // Its errors were redacted and its log lines were not.
+    await fixture.write(
+      'contentmap.config.ts',
+      config(`{ name: 'mine', load: ctx => {
+        ctx.secret('correct-horse-battery')
+        for (const level of ['info', 'warn', 'debug']) ctx.logger[level]('GET /x?key=correct-horse-battery')
+        return { records: [], fromCache: false }
+      } }`)
+    )
+    const builder = createBuilder({ root: fixture.dir })
+    const logs: string[] = []
+    builder.on(e => void (e.type === 'log' && logs.push(e.message)))
+    await builder.build()
+    expect(logs.filter(l => l.startsWith('GET'))).toEqual(Array(3).fill('GET /x?key=[redacted]'))
+  })
+})
+
 describe('cache hygiene', () => {
   fixtureTest('a transform cannot change what the loader stored', async ({ fixture }) => {
     await fixture.write(

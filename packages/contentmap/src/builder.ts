@@ -1079,7 +1079,9 @@ export class Builder {
     const context: LoaderContext = {
       collection: collection.name,
       meta: this.#remote.metaStore(collection.name),
-      logger: this.#logger,
+      // Redacted, as a loader's error is below. A loader that logs the URL it
+      // is about to fetch would print the key in its query into the CI log.
+      logger: redacting(this.#logger, sent),
       config,
       signal: this.#abort.signal,
       frozen: config.frozen,
@@ -2376,6 +2378,15 @@ function notADocument(
     collection: collection.name,
     documentId: meta.id,
     hint: 'A document is an object. Return one from the schema, or make one in a `transform`.'
+  }
+}
+
+/** `logger`, without the credentials a loader has declared by the time it logs. */
+function redacting(logger: Logger, sent: readonly string[]): Logger {
+  return {
+    info: message => logger.info(redactSecrets(message, sent)),
+    warn: message => logger.warn(redactSecrets(message, sent)),
+    debug: message => logger.debug(redactSecrets(message, sent))
   }
 }
 
