@@ -703,6 +703,37 @@ export default makeSource({
       { media: [{ kind: 'Image', src: '/a.png' }], blocks: [{ block: 'Video', url: '/b.mp4' }] }
     ])
   })
+
+  fixtureTest('reads a list that contentlayer wrapped in `_array`', async ({ fixture }) => {
+    // Checked against contentlayer2 0.5.8: in `resolve` a list field has no
+    // `.map()`, only `_array`. Left alone, `?? []` made every list empty.
+    const built = await migrateAndBuild(
+      fixture,
+      'contentlayer2',
+      `import { defineDocumentType, makeSource } from 'contentlayer2/source-files'
+const first = doc => doc.tags._array[0]
+const Post = defineDocumentType(() => ({
+  name: 'Post',
+  filePathPattern: '*.md',
+  contentType: 'data',
+  fields: { tags: { type: 'list', of: { type: 'string' } } },
+  computedFields: {
+    slugs: { type: 'json', resolve: post => (post.tags?._array ?? []).map(tag => tag.toLowerCase()) },
+    chained: { type: 'json', resolve: post => post.tags?._array.map(tag => tag + '!') ?? null },
+    block: { type: 'json', resolve: post => { return { all: post.tags?._array?.length ?? 0 } } },
+    first: { type: 'json', resolve: post => (post.tags ? first(post) : null) }
+  }
+}))
+export default makeSource({ contentDirPath: 'content', documentTypes: [Post] })
+`,
+      { 'content/a.md': '---\ntags: [X, Y]\n---\n', 'content/b.md': '---\n---\n' }
+    )
+    expect(built.errors, built.report).toBe(0)
+    expect(built.documents('posts')).toMatchObject([
+      { slugs: ['x', 'y'], chained: ['X!', 'Y!'], block: { all: 2 }, first: 'X' },
+      { slugs: [], chained: null, block: { all: 0 }, first: null }
+    ])
+  })
 })
 
 describe('statements that run when the config loads', () => {

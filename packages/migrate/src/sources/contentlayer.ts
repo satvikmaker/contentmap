@@ -23,6 +23,7 @@ import {
   elementsOf,
   entriesOf,
   objectOf,
+  parse,
   prop,
   resolveArray,
   resolveObject,
@@ -368,7 +369,16 @@ export function migrateContentlayer(file: ts.SourceFile): EmitPlan {
   }
   otherOptions(file, options, notes)
 
-  return { imports, collections, configProps, notes, carry, install: [...install] }
+  return {
+    imports,
+    collections,
+    configProps,
+    notes,
+    carry,
+    install: [...install],
+    // A resolver declared on its own reads its lists the same way.
+    vocabulary: { names: new Set(), rewrite: withoutListInternals }
+  }
 }
 
 /**
@@ -717,7 +727,18 @@ function buildTransform(
     const moved = moveResolver(resolver, shape)
     legacy ||= moved.legacy
     awaits ||= moved.awaited
-    props.push(`${propertyKey(entry.name)}: ${moved.text}`)
+    // In parentheses, so an object literal is not read as a block.
+    const code = withoutListInternals(`(${moved.text})`).slice(1, -1)
+    if (code !== moved.text) {
+      sink.notes.push({
+        kind: 'review',
+        collection: sink.key,
+        subject,
+        message: 'read a list through `_array`, contentlayer’s own wrapper; that was taken out',
+        hint: 'A list field is a plain array here.'
+      })
+    }
+    props.push(`${propertyKey(entry.name)}: ${code}`)
     sink.notes.push({ kind: 'review', collection: sink.key, subject, ...describe(moved) })
   }
   // A data type with nothing computed still needs a transform when it carries
@@ -902,6 +923,41 @@ function rewriteDocument(
     out = out.slice(0, edit.start) + edit.replacement + out.slice(edit.end)
   }
   return { text: out, applied: [...applied] }
+}
+
+/**
+ * `code` without contentlayer's `._array`.
+ *
+ * Inside `resolve`, contentlayer handed over a list field as a structure of
+ * its own with no `.map()`, so resolvers reach for the array in it:
+ * `doc.tags?._array ?? []`. A list is a plain array here, `_array` is
+ * undefined, and that fallback made it empty in every document. Taking the
+ * access out leaves the array itself.
+ */
+function withoutListInternals(code: string): string {
+  if (!code.includes('_array')) return code
+  const edits: { start: number; end: number; text: string }[] = []
+  const visit = (node: ts.Node): void => {
+    if (ts.isPropertyAccessExpression(node) && node.name.text === '_array') {
+      // `tags?._array.map(…)` skipped the call as well when there were no
+      // tags, so what follows takes over the question mark.
+      const next = node.parent
+      const follows =
+        (ts.isPropertyAccessExpression(next) || ts.isElementAccessExpression(next)) &&
+        next.expression === node &&
+        next.questionDotToken === undefined
+      const optional = node.questionDotToken !== undefined && follows
+      const text = !optional ? '' : ts.isElementAccessExpression(next) ? '?.' : '?'
+      edits.push({ start: node.expression.getEnd(), end: node.getEnd(), text })
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(parse(code))
+  let out = code
+  for (const edit of edits.sort((a, b) => b.start - a.start)) {
+    out = out.slice(0, edit.start) + edit.text + out.slice(edit.end)
+  }
+  return out
 }
 
 /** Whether an expression can evaluate to a call's result, and so to a promise. */
