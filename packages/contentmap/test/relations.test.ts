@@ -342,6 +342,54 @@ export default defineConfig({ collections: { posts } })`
     }
   })
 
+  fixtureTest('keeps two computations over one input apart', async ({ fixture }) => {
+    await fixture.write(
+      'contentmap.config.ts',
+      `${head}
+const posts = defineCollection({
+  directory: 'content/posts', include: '**/*.md', schema: z.object({ title: z.string() }),
+  transform: async (doc, ctx) => ({
+    upper: await ctx.cache(doc.title, () => doc.title.toUpperCase()),
+    length: await ctx.cache(doc.title, () => doc.title.length)
+  })
+})
+export default defineConfig({ collections: { posts } })`
+    )
+    await fixture.write('content/posts/a.md', '---\ntitle: hello\n---\nx')
+    for (let i = 0; i < 2; i++) {
+      const builder = createBuilder({ root: fixture.dir })
+      await builder.build()
+      // The second build read 5 for both.
+      expect(builder.documentsOf('posts')[0]).toMatchObject({ upper: 'HELLO', length: 5 })
+    }
+  })
+
+  fixtureTest('takes a document id that names something on Object.prototype', async ({ fixture }) => {
+    await fixture.write(
+      'contentmap.config.ts',
+      `${head}
+globalThis.computed = []
+const posts = defineCollection({
+  directory: 'content/posts', include: '**/*.md', schema: z.object({ title: z.string() }),
+  transform: async (doc, ctx) => ({
+    title: await ctx.cache(doc.title, () => (globalThis.computed.push(ctx.meta.id), doc.title))
+  })
+})
+export default defineConfig({ collections: { posts } })`
+    )
+    for (const id of ['constructor', '__proto__', 'plain']) {
+      await fixture.write(`content/posts/${id}.md`, `---\ntitle: ${id}\n---\nx`)
+    }
+    const before = Object.keys(Object)
+    const computed = () => (globalThis as { computed?: string[] }).computed
+    await createBuilder({ root: fixture.dir }).build()
+    expect(computed()).toHaveLength(3)
+    expect(Object.keys(Object)).toEqual(before)
+    // Each was stored, so a new process computes none of them again.
+    await createBuilder({ root: fixture.dir }).build()
+    expect(computed()).toHaveLength(3)
+  })
+
   fixtureTest('garbage-collects entries for deleted documents', async ({ fixture }) => {
     await fixture.write(
       'contentmap.config.ts',
