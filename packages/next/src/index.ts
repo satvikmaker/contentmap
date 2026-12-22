@@ -1,3 +1,4 @@
+import { createRequire } from 'node:module'
 import { basename, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isMainThread } from 'node:worker_threads'
@@ -80,7 +81,9 @@ export function withContentmap(nextConfig: object = {}, options: NextPluginOptio
   // Next does not change directory: `next build apps/web` from the repository
   // root runs here with the root as cwd, where there is no contentmap config.
   const builderOptions: BuilderOptions =
-    given.root === undefined && given.config === undefined ? { ...given, root: projectDirectory() } : given
+    given.root === undefined && given.config === undefined
+      ? { ...given, root: projectDirectory() }
+      : given
   const key = builderOptions.config ?? builderOptions.root ?? process.cwd()
 
   const ready = shouldRun(key)
@@ -187,7 +190,7 @@ function projectDirectory(): string {
  */
 function shouldRun(key: string): boolean {
   const command = process.argv.slice(2).find(arg => !arg.startsWith('-'))
-  if (command === 'start') return false
+  if (command === 'start' || isCustomServer()) return false
   const isDev = process.env['NODE_ENV'] === 'development'
   const orphan = process.ppid === 1 && process.send !== undefined && !process.connected
   if (isDev && orphan) return false
@@ -195,12 +198,34 @@ function shouldRun(key: string): boolean {
   // of it, or a thread in it. Only the direct parent counts, since a marker
   // left by anything further up is not this build's.
   const marker = process.env[MARKER]
-  if (marker === `${process.ppid}:${key}` || (!isMainThread && marker === `${process.pid}:${key}`)) {
+  if (
+    marker === `${process.ppid}:${key}` ||
+    (!isMainThread && marker === `${process.pid}:${key}`)
+  ) {
     // Anything this worker starts in turn is covered too.
     process.env[MARKER] = `${process.pid}:${key}`
     return false
   }
   return true
+}
+
+/**
+ * Is this a server of the project's own, `node server.js`, serving a build?
+ *
+ * It is `next start` without the argument that says so. Content was built
+ * again on every start, and where the sources are not deployed beside the
+ * build, or one of them is invalid, the server never came up.
+ *
+ * What Next has loaded tells it from `next build`: the server's entry, and
+ * not the compiler's. A program that calls the build itself has loaded that.
+ */
+function isCustomServer(): boolean {
+  if (process.env['NODE_ENV'] !== 'production') return false
+  const posix = (path: string): string => path.replaceAll('\\', '/')
+  if (posix(process.argv[1] ?? '').includes('/next/dist/')) return false
+  const loaded = Object.keys(createRequire(import.meta.url).cache ?? {}).map(posix)
+  const has = (file: string): boolean => loaded.some(path => path.endsWith(`/next/dist/${file}`))
+  return has('server/next.js') && !has('build/index.js')
 }
 
 async function run(

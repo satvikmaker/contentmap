@@ -125,10 +125,11 @@ Importing a collection in a `'use client'` component sends its whole index to th
 
 The output is written to disk, where `next dev` picks up the changed modules.
 
-Next evaluates `next.config` more than once: `next dev` forks a child that evaluates it again, and a webpack build evaluates it per compiler. A module-level guard keyed on `config`, then `root`, then the working directory makes sure content builds once per process. It also skips building in two cases:
+Next evaluates `next.config` more than once: `next dev` forks a child that evaluates it again, and a webpack build evaluates it per compiler. A module-level guard keyed on `config`, then `root`, then the working directory makes sure content builds once per process. It also skips building in three cases:
 
 - under `next start`, which serves an existing build;
-- in a dev process whose parent has exited (parent process id 1), the orphan `next dev` can leave behind.
+- in a server of your own (`node server.js`) with `NODE_ENV=production`, which serves an existing build just as `next start` does. Before 1.6.0 it built content again on every start;
+- in the orphan `next dev` can leave behind when its parent exits.
 
 The check deliberately does not look for `dev` in the command line. Next 16 runs the dev server in a forked process that never sees the original arguments.
 
