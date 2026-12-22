@@ -811,6 +811,54 @@ describe('reference() dependency scope', () => {
     }
   )
 
+  fixtureTest('reuses a referrer when nothing it depends on changed', async ({ fixture }) => {
+    // The test above could not see this: the referrer was processed again on
+    // every build, and only the write of its unchanged output was skipped.
+    await fixture.write(
+      'contentmap.config.ts',
+      `${head}${AUTHORS}${POSTS('async (doc, ctx) => ({ title: doc.title, authorId: await ctx.reference(authors, "jane") })')}\nexport default defineConfig({ collections: { authors, posts } })`
+    )
+    await seed(fixture)
+    const builder = createBuilder({ root: fixture.dir })
+    await builder.build()
+    expect((await builder.build()).cacheHits).toBe(3)
+    await fixture.write('content/authors/jane.yaml', 'name: Jane Renamed')
+    // Bob and the post; Jane is the one that changed.
+    expect((await builder.build()).cacheHits).toBe(2)
+  })
+
+  fixtureTest('a reference() does not hide a resolve() of the same document', async ({
+    fixture
+  }) => {
+    for (const calls of [
+      'const p = await ctx.resolve(ref, id); await ctx.reference(ref, id)',
+      'await ctx.reference(ref, id); const p = await ctx.resolve(ref, id)'
+    ]) {
+      await fixture.write(
+        'contentmap.config.ts',
+        `${head}${AUTHORS}${POSTS(`async (doc, ctx) => {
+  if (doc.title === 'Parent') return { title: doc.title }
+  const embed = async (ref, id, field) => { ${calls}; return p[field] }
+  return {
+    title: doc.title,
+    author: await embed('authors', 'jane', 'name'),
+    parent: await embed('posts', 'parent', 'title')
+  }
+}`)}\nexport default defineConfig({ collections: { authors, posts } })`
+      )
+      await seed(fixture)
+      await fixture.write('content/posts/parent.md', '---\ntitle: Parent\n---\nx')
+      const builder = createBuilder({ root: fixture.dir })
+      expect((await builder.build()).errors).toBe(0)
+      await fixture.write('content/authors/jane.yaml', 'name: Jane Renamed')
+      await builder.build()
+      expect(builder.documentsOf('posts').find(d => d._meta.id === 'a')).toMatchObject({
+        author: 'Jane Renamed',
+        parent: 'Parent'
+      })
+    }
+  })
+
   fixtureTest('still rebuilds when the referenced document disappears', async ({ fixture }) => {
     await fixture.write(
       'contentmap.config.ts',

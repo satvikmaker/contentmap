@@ -693,7 +693,6 @@ export class Builder {
 
     const cached = cachedEntries
     const cacheHits = collected.unchanged.length
-    this.#scanned += cached.filter(e => collected.unchanged.includes(e.meta.filePath)).length
 
     const parsedGroups = await mapLimit(collected.files, config.concurrency, async file =>
       this.#processFile(file, collection, config, diagnostics, stack)
@@ -718,6 +717,7 @@ export class Builder {
     // version would silently survive into the output.
     const reusable = new Set(collected.unchanged)
     const entries: StoreEntry[] = cached.filter(e => reusable.has(e.meta.filePath))
+    this.#scanned += entries.length
 
     // Reused documents never re-register their assets, so readopt them or the
     // copier will delete files the emitted HTML still points at. The same holds
@@ -1000,11 +1000,15 @@ export class Builder {
       }
       const target = await this.#ensureBuilt(ref.collection, config, diagnostics, stack)
       if (ref.id === '*') {
-        if (cacheKeyOf(target.entries.map(e => e.emitKey)) !== ref.digest) return true
+        if (entriesDigest(target.entries) !== ref.digest) return true
         continue
       }
-      const found = target.entries.find(e => e.id === ref.id)
-      if (!found || found.emitKey !== ref.digest) return true
+      // A bare reference() depends on the document being there, not on what
+      // it says. Compared as an embedded one is, `exists` matched no digest
+      // at all, and every document holding a reference was built again each
+      // time.
+      const found = entryIndex(target.entries).get(ref.id)
+      if (!found || (ref.digest !== 'exists' && found.emitKey !== ref.digest)) return true
     }
     return false
   }
@@ -1482,7 +1486,7 @@ export class Builder {
         return own
       }
       const { name, result } = await targetOf(ref)
-      const found = result.entries.find(e => e.id === id)
+      const found = entryIndex(result.entries).get(id)
       if (!found) {
         // Existence is checked for scalars AND lists. Contentlayer validates
         // only the scalar case and ships `// TODO also check for references in
@@ -1521,7 +1525,7 @@ export class Builder {
         refs.push({
           collection: name,
           id: '*',
-          digest: cacheKeyOf(result.entries.map(e => e.emitKey))
+          digest: entriesDigest(result.entries)
         })
         return result.entries.map(toDocument)
       },
@@ -2178,10 +2182,43 @@ function dedupeRefs(
 ): { collection: string; id: string; digest: string }[] | undefined {
   if (!refs || refs.length === 0) return undefined
   const seen = new Map<string, { collection: string; id: string; digest: string }>()
-  for (const ref of refs) seen.set(`${ref.collection}\u0000${ref.id}`, ref)
+  for (const ref of refs) {
+    const key = `${ref.collection}\u0000${ref.id}`
+    // A document that both embeds another and names it by id depends on what
+    // it embedded. Whichever call came last used to win, so a reference()
+    // after a resolve() left the embedded copy out of date.
+    if (ref.digest === 'exists' && seen.has(key)) continue
+    seen.set(key, ref)
+  }
   return [...seen.values()].sort(
     (a, b) => a.collection.localeCompare(b.collection) || a.id.localeCompare(b.id)
   )
+}
+
+const entryIndexes = new WeakMap<readonly StoreEntry[], Map<string, StoreEntry>>()
+
+/** A built collection's entries by id. Searching the list per reference made
+ *  ten thousand posts naming one of a thousand tags ten million comparisons. */
+function entryIndex(entries: readonly StoreEntry[]): Map<string, StoreEntry> {
+  let found = entryIndexes.get(entries)
+  if (found === undefined) {
+    found = new Map(entries.map(e => [e.id, e] as const))
+    entryIndexes.set(entries, found)
+  }
+  return found
+}
+
+const entryDigests = new WeakMap<readonly StoreEntry[], string>()
+
+/** What `documents()` depends on: every entry of the collection. Remembered,
+ *  because every document that calls it asks. */
+function entriesDigest(entries: readonly StoreEntry[]): string {
+  let found = entryDigests.get(entries)
+  if (found === undefined) {
+    found = cacheKeyOf(entries.map(e => e.emitKey))
+    entryDigests.set(entries, found)
+  }
+  return found
 }
 
 const collectionDigests = new WeakMap<readonly AnyDocument[], string>()
