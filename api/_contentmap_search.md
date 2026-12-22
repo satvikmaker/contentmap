@@ -5,7 +5,7 @@
 - HEAVY  HEAVY: readonly string[]
 - IndexOptions  interface IndexOptions { collections: readonly CollectionRef[]; fields: readonly string[]; store?: readonly string[]; out: string; id?: (document: AnyDocument, collection: string) => string; filter?: (document: AnyDocument, collection: string) => boolean; }
 - MiniSearchOptions  interface MiniSearchOptions extends IndexOptions { searchOptions?: Record<string, unknown>; options?: Record<string, unknown>; }
-- OramaOptions  interface OramaOptions extends IndexOptions { schema?: Record<string, string>; }
+- OramaOptions  interface OramaOptions extends IndexOptions { schema?: Record<string, string>; language?: string; }
 - PagefindOptions  interface PagefindOptions extends IndexOptions { url?: (document: AnyDocument, collection: string) => string; language?: string; filters?: readonly string[]; }
 - Row  interface Row { id: string; collection: string; data: Record<string, unknown>; document: AnyDocument; }
 - miniSearch  declare function miniSearch(options: MiniSearchOptions): AfterBuildHook;
