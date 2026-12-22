@@ -92,9 +92,24 @@ function isDevServer(env: ViteEnvLike | undefined): boolean {
 /**
  * Sessions are shared by project, but never between a build with drafts and
  * one without: the second would publish what the first included.
+ *
+ * Nor between different options. Vite restarts its server for an edit to
+ * vite.config and starts the new one before it closes the old, which found the
+ * old session: with a new `outDir`, imports pointed at a directory that
+ * nothing had written to.
  */
-function sessionKeyOf(config: { configPath: string; drafts: boolean }): string {
-  return `${config.configPath}\u0000${config.drafts ? 'drafts' : ''}`
+function sessionKeyOf(
+  config: { configPath: string; drafts: boolean; output: { dir: string } },
+  options: BuilderOptions
+): string {
+  const { cacheDir, onValidationError } = options
+  return JSON.stringify([
+    config.configPath,
+    config.drafts,
+    config.output.dir,
+    cacheDir,
+    onValidationError
+  ])
 }
 
 export interface ContentmapPluginOptions extends BuilderOptions {
@@ -190,7 +205,7 @@ export function contentmap(options: ContentmapPluginOptions = {}): VitePluginLik
       await requireConfig(root, builderOptions)
       const resolved = await probe.resolve()
       generatedDir = resolved.output.dir
-      sessionKey = sessionKeyOf(resolved)
+      sessionKey = sessionKeyOf(resolved, builderOptions)
 
       const existing = sessions.get(sessionKey)
       if (existing) {
@@ -228,7 +243,7 @@ export function contentmap(options: ContentmapPluginOptions = {}): VitePluginLik
         await requireConfig(root, builderOptions)
         const resolved = await builder.resolve()
         generatedDir ??= resolved.output.dir
-        sessionKey = sessionKeyOf(resolved)
+        sessionKey = sessionKeyOf(resolved, builderOptions)
       }
 
       // Patch, never replace. SvelteKit sets its own allow list, and

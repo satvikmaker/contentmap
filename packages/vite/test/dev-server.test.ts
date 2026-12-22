@@ -115,4 +115,19 @@ describe('a real dev server', { timeout: 60_000 }, () => {
       await server.close()
     }
   })
+
+  fixtureTest('writes to a new outDir after a restart', async ({ fixture }) => {
+    // The next server starts before the last one closes, and took over its
+    // builder: imports pointed at a directory nothing had written to.
+    await seed(fixture)
+    const first = contentmap({ logging: false })
+    const second = contentmap({ logging: false, outDir: 'generated' })
+    for (const plugin of [first, second]) {
+      await plugin.config?.({ root: fixture.dir }, { command: 'serve' })
+      await plugin.configResolved?.({ root: fixture.dir, command: 'serve' })
+    }
+    await first.buildEnd?.()
+    expect(await fixture.read('generated/posts/index.js')).toContain('A')
+    await second.buildEnd?.()
+  })
 })
