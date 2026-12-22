@@ -20,15 +20,30 @@ export async function validate(
   schema: StandardSchemaV1,
   input: unknown
 ): Promise<ValidationResult> {
-  // Sync fast path: arktype and valibot never return a promise, and awaiting
-  // unconditionally would cost a microtask per document.
-  let result = schema['~standard'].validate(input)
-  if (result instanceof Promise) result = await result
+  let result: StandardSchemaV1.Result<unknown>
+  try {
+    // Sync fast path: arktype and valibot never return a promise, and awaiting
+    // unconditionally would cost a microtask per document.
+    const pending = schema['~standard'].validate(input)
+    result = pending instanceof Promise ? await pending : pending
+  } catch (error) {
+    // `z.string().transform(s => new URL(s))` throws on a bad value instead of
+    // reporting it. That is one document failing its schema; let out of here
+    // it ended the whole build with an error that named no file.
+    return {
+      ok: false,
+      issues: [{ message: `The schema threw: ${messageOf(error)}`, path: undefined }]
+    }
+  }
 
   if (result.issues) {
     return { ok: false, issues: result.issues.map(toIssue) }
   }
   return { ok: true, value: result.value as Record<string, unknown> }
+}
+
+function messageOf(error: unknown): string {
+  return error instanceof Error && error.message !== '' ? error.message : String(error)
 }
 
 const declared = new WeakMap<object, readonly string[]>()

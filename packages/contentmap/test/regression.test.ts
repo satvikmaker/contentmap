@@ -97,6 +97,34 @@ describe('severity policy', () => {
   })
 })
 
+describe('a schema that throws', () => {
+  const LINKS = `
+const links = defineCollection({
+  directory: 'content', include: '**/*.md',
+  schema: z.object({ title: z.string(), url: z.string().transform(s => new URL(s).href) })
+})
+export default defineConfig({ collections: { links } })`
+
+  fixtureTest('fails the one document, and names it', async ({ fixture }) => {
+    await fixture.write('contentmap.config.ts', config(LINKS))
+    await fixture.write('content/good.md', '---\ntitle: Good\nurl: https://x.dev\n---\n')
+    await fixture.write('content/bad.md', '---\ntitle: Bad\nurl: nope\n---\n')
+    const result = await createBuilder({ root: fixture.dir }).build()
+    expect(result.documents).toBe(1)
+    expect(result.diagnostics).toMatchObject([
+      { code: 'CM_VALIDATION', severity: 'error', file: 'bad.md', documentId: 'bad' }
+    ])
+    expect(result.diagnostics[0]?.message).toBe('The schema threw: Invalid URL')
+  })
+
+  fixtureTest('follows onValidationError, as any invalid document does', async ({ fixture }) => {
+    await fixture.write('contentmap.config.ts', config(LINKS))
+    await fixture.write('content/bad.md', '---\ntitle: Bad\nurl: nope\n---\n')
+    const result = await createBuilder({ root: fixture.dir, onValidationError: 'skip' }).build()
+    expect([result.errors, result.warnings, result.documents]).toEqual([0, 1, 0])
+  })
+})
+
 describe('unknown fields', () => {
   fixtureTest('reports a frontmatter key the schema discarded', async ({ fixture }) => {
     await fixture.write('contentmap.config.ts', config(POSTS()))
