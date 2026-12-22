@@ -17,6 +17,7 @@ import {
 import {
   booleanOf,
   callsTo,
+  dateDefault,
   declarationOf,
   elementsOf,
   entriesOf,
@@ -454,7 +455,9 @@ function translateFields(
     let expression = fieldType(file, def, sink, name)
     const defaultValue = prop(def, 'default')
     if (defaultValue) {
-      expression = `${expression}.default(${text(defaultValue)})`
+      const isDate = stringOf(prop(def, 'type')) === 'date'
+      const [before, after] = isDate ? dateDefault(defaultValue) : ['', '']
+      expression = `${expression}.default(${before}${text(defaultValue)}${after})`
       sink.carry.push(defaultValue)
     } else if (booleanOf(prop(def, 'required')) !== true) {
       expression = `${expression}.optional()`

@@ -296,3 +296,85 @@ export default defineConfig({
     expect(built.documents('posts').map(doc => doc['title'])).toEqual(['Later', 'A'])
   })
 })
+
+/**
+ * velite bundles zod 3 and contentlayer has none, while the zod a migrated
+ * project installs is 4, where a few of the same calls mean something else.
+ */
+describe('under the zod a new project installs', () => {
+  fixtureTest('a date default is a date', async ({ fixture }) => {
+    const velite = await migrateAndBuild(
+      fixture,
+      'velite',
+      `import { defineConfig, s } from 'velite'
+const D = '2024-01-03'
+const updated = s.isodate().default(D)
+export default defineConfig({
+  collections: {
+    posts: {
+      name: 'Post',
+      pattern: '*.md',
+      schema: s.object({
+        date: s.isodate().default('2024-01-02'),
+        made: s.isodate().default(() => new Date(0).toISOString()),
+        updated
+      })
+    }
+  }
+})
+`,
+      { 'content/a.md': '---\ntitle: A\n---\n' }
+    )
+    expect(velite.errors, velite.report).toBe(0)
+    expect(velite.documents('posts')).toMatchObject([
+      { date: new Date('2024-01-02'), made: new Date(0), updated: new Date('2024-01-03') }
+    ])
+
+    const contentlayer = await migrateAndBuild(
+      fixture,
+      'contentlayer2',
+      `import { defineDocumentType, makeSource } from 'contentlayer2/source-files'
+const Post = defineDocumentType(() => ({
+  name: 'Post',
+  filePathPattern: '*.md',
+  contentType: 'data',
+  fields: { date: { type: 'date', default: '2020-01-01' } },
+  computedFields: { year: { type: 'number', resolve: post => new Date(post.date).getUTCFullYear() } }
+}))
+export default makeSource({ contentDirPath: 'content', documentTypes: [Post] })
+`,
+      {}
+    )
+    expect(contentlayer.errors, contentlayer.report).toBe(0)
+    expect(contentlayer.documents('posts')).toMatchObject([
+      { date: new Date('2020-01-01'), year: 2020 }
+    ])
+  })
+
+  fixtureTest('a record given only its values still builds', async ({ fixture }) => {
+    // zod 4 takes the key schema first, and before 4.4 requires it, so the
+    // values were read as keys and the build stopped inside zod.
+    const built = await migrateAndBuild(
+      fixture,
+      'velite',
+      `import { defineConfig, s } from 'velite'
+const links = s.record(s.string().url())
+export default defineConfig({
+  collections: {
+    site: {
+      name: 'Site',
+      pattern: 'site.yml',
+      single: true,
+      schema: s.object({ links, counts: s.record(s.string(), s.number()) })
+    }
+  }
+})
+`,
+      { 'content/site.yml': 'links: { x: https://x.com }\ncounts: { a: 1 }\n' }
+    )
+    expect(built.errors, built.report).toBe(0)
+    expect(built.documents('site')).toMatchObject([
+      { links: { x: 'https://x.com' }, counts: { a: 1 } }
+    ])
+  })
+})

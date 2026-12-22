@@ -107,6 +107,34 @@ export function unwrap(node: ts.Expression | undefined): ts.Expression | undefin
   return current
 }
 
+/**
+ * What to write before and after a date field's default to make it the `Date`
+ * the field holds.
+ *
+ * Velite and contentlayer parsed a default like any other value, so
+ * `'2024-01-01'` came out a date. zod 3 does too, but zod 4 returns a default
+ * as it stands: the one document without a date had a string where every other
+ * had a `Date`. A `Date` to begin with is right in both.
+ */
+export function dateDefault(node: ts.Expression): [before: string, after: string] {
+  const inner = unwrap(node)
+  if (isNewDate(inner)) return ['', '']
+  if (inner && (ts.isArrowFunction(inner) || ts.isFunctionExpression(inner))) {
+    const makesDate = !ts.isBlock(inner.body) && isNewDate(unwrap(inner.body as ts.Expression))
+    return makesDate ? ['', ''] : ['() => new Date((', ')())']
+  }
+  return ['new Date(', ')']
+}
+
+function isNewDate(node: ts.Expression | undefined): boolean {
+  return (
+    node !== undefined &&
+    ts.isNewExpression(node) &&
+    ts.isIdentifier(node.expression) &&
+    node.expression.text === 'Date'
+  )
+}
+
 /** Object literal, looking through the wrappers `unwrap` removes. */
 export function objectOf(node: ts.Expression | undefined): ts.ObjectLiteralExpression | undefined {
   const inner = unwrap(node)

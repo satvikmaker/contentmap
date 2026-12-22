@@ -1,6 +1,7 @@
 import {
   booleanOf,
   callsTo,
+  dateDefault,
   declarationOf,
   entriesOf,
   objectOf,
@@ -451,10 +452,14 @@ function carriedToZod(
  * after the `s`, and the config threw `s is not defined` on load; and it
  * found the parameter in `.map(s => s.trim())`, and the end of a sentence in
  * an error message.
+ *
+ * velite's `s` is zod 3, and the zod a new project installs is 4. Where the
+ * same call means something else there, it is written the way both read it.
  */
 function schemaToZod(code: string, s: string): string {
   const file = parse(code)
-  const spots: { at: number; text: string }[] = []
+  const edits: { start: number; end: number; text: string }[] = []
+  const insert = (at: number, text: string): void => void edits.push({ start: at, end: at, text })
   const visit = (node: ts.Node): void => {
     if (
       ts.isIdentifier(node) &&
@@ -463,16 +468,55 @@ function schemaToZod(code: string, s: string): string {
       !isBoundWithin(node, file)
     ) {
       const shorthand = ts.isShorthandPropertyAssignment(node.parent)
-      spots.push({ at: node.getStart(), text: shorthand ? `${s}: z` : 'z' })
+      edits.push({
+        start: node.getStart(),
+        end: node.getEnd(),
+        text: shorthand ? `${s}: z` : 'z'
+      })
+    }
+    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
+      const { expression: target, name } = node.expression
+      const [argument] = node.arguments
+      // `s.record(value)`: zod 4 before 4.4 requires the key schema, and reads
+      // the only argument as that.
+      if (
+        name.text === 'record' &&
+        ts.isIdentifier(target) &&
+        target.text === s &&
+        argument &&
+        node.arguments.length === 1
+      ) {
+        insert(argument.getStart(), 'z.string(), ')
+      }
+      if (name.text === 'default' && argument && isCoercedDate(target)) {
+        const [before, after] = dateDefault(argument)
+        insert(argument.getStart(), before)
+        insert(argument.getEnd(), after)
+      }
     }
     ts.forEachChild(node, visit)
   }
   visit(file)
   let out = code
-  for (const { at, text } of spots.reverse()) {
-    out = out.slice(0, at) + text + out.slice(at + s.length)
+  // From the end, so the earlier offsets stay valid; and at the same place, a
+  // replacement before what goes in front of it.
+  for (const edit of edits.sort((a, b) => b.start - a.start || b.end - a.end)) {
+    out = out.slice(0, edit.start) + edit.text + out.slice(edit.end)
   }
   return out
+}
+
+/** Whether a method chain starts at `z.coerce.date()`, which `s.isodate()` has become. */
+function isCoercedDate(node: ts.Expression): boolean {
+  let base = node
+  while (ts.isCallExpression(base) && ts.isPropertyAccessExpression(base.expression)) {
+    const { expression: target, name } = base.expression
+    if (name.text === 'date' && ts.isPropertyAccessExpression(target)) {
+      return target.name.text === 'coerce'
+    }
+    base = target
+  }
+  return false
 }
 
 /** The top-level name a node is declared under, `gallery` in `const gallery = …`. */
