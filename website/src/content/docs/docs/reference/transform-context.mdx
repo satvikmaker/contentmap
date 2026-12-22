@@ -312,4 +312,4 @@ interface Logger {
 }
 ```
 
-Messages go to the builder's event stream as `log` events. `contentmap dev` prints `info` and `warn` (and `debug` with `-v`); `contentmap build` and `check` do not print them. To report a problem with content that must be seen, throw, or call `skip()`.
+Messages go to the builder's event stream as `log` events. The CLI prints `info` and `warn` to stderr, and `debug` with `-v`; framework integrations print `warn`. To report a problem that must stop a build, throw.
