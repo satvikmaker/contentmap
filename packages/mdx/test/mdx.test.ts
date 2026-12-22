@@ -107,6 +107,17 @@ Last <span id="x" aria-hidden="true">icon</span>words.
     await expect(broken.mdx()).rejects.toThrow('Expected a closing tag')
   })
 
+  it('reads a .md file as MDX when asked to', async () => {
+    // By its extension it is Markdown, where `<Note>` is raw HTML, and the
+    // compiler drops that: the components were gone and nothing said so.
+    const body = '## A\n\n<Note>kept</Note>'
+    const path = '/project/content/post.md'
+    expect(await context(body, {}, path).mdx()).not.toContain('Note')
+    const ctx = context(body, { format: 'mdx' }, path)
+    expect(await ctx.mdx()).toContain('Note')
+    expect((await ctx.toc())[0]?.text).toBe('A')
+  })
+
   it('leaves a Markdown file to the renderer', async () => {
     const ctx = context('## A', {}, '/project/content/post.md')
     expect((await ctx.toc())[0]?.text).toBe('from the renderer')

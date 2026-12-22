@@ -12,6 +12,13 @@ export interface MdxOptions {
   /** recma plugins, applied to the resulting JavaScript AST. */
   recmaPlugins?: readonly unknown[]
   /**
+   * How to read a document. `'detect'`, the default, reads a `.md` file as
+   * plain Markdown, where JSX and expressions are not syntax and are dropped,
+   * and any other as MDX. `'mdx'` reads every document as MDX, for content
+   * that keeps its components in `.md` files.
+   */
+  format?: 'detect' | 'mdx' | 'md'
+  /**
    * Development build: adds source positions so errors point at the `.mdx`
    * file rather than at generated code.
    */
@@ -91,7 +98,7 @@ export function mdx(options: MdxOptions = {}): MdxCompiler {
   return {
     name: 'mdx',
     async toHtml(input: RenderInput): Promise<string | undefined> {
-      return isMdx(input) ? (await once(input)).html : undefined
+      return isMdx(input, options) ? (await once(input)).html : undefined
     },
     async compile(input: RenderInput, callOptions?: unknown, host?: MdxHost): Promise<string> {
       const merged = { ...options, ...(callOptions as MdxOptions | undefined) }
@@ -149,6 +156,7 @@ async function read(input: RenderInput, options: MdxOptions): Promise<Read> {
   // `./note.jsx` against it before esbuild could bundle the real file.
   const settings = (outputFormat: 'function-body' | 'program', last: readonly unknown[]) => ({
     outputFormat,
+    format: options.format ?? 'detect',
     ...(outputFormat === 'function-body' ? { baseUrl: MACHINE_INDEPENDENT_BASE } : {}),
     development: options.development ?? false,
     ...(options.remarkPlugins ? { remarkPlugins: options.remarkPlugins as never } : {}),
@@ -175,8 +183,9 @@ async function read(input: RenderInput, options: MdxOptions): Promise<Read> {
   }
 }
 
-/** Is this file read as MDX? The compiler reads any other as plain Markdown. */
-const isMdx = (input: RenderInput): boolean => /\.mdx$/i.test(input.path)
+/** Is this document known to be MDX, which the renderer could not read? */
+const isMdx = (input: RenderInput, { format = 'detect' }: MdxOptions): boolean =>
+  format === 'mdx' || (format === 'detect' && /\.mdx$/i.test(input.path))
 
 /**
  * The body, on the lines it occupies in its file.

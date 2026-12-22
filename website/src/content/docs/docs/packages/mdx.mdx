@@ -114,6 +114,7 @@ mdx({
   remarkPlugins: [remarkGfm],
   rehypePlugins: [rehypeSlug, [rehypeAutolinkHeadings, { behavior: 'wrap' }]],
   recmaPlugins: [],
+  format: 'detect',
   development: false,
   compat: 'mdx-bundler',
   minify: true
@@ -125,6 +126,7 @@ mdx({
 | `remarkPlugins` | none | remark plugins, run before the Markdown tree becomes JSX. `[plugin, options]` entries are accepted. |
 | `rehypePlugins` | none | rehype plugins, run on the HTML tree. |
 | `recmaPlugins` | none | recma plugins, run on the generated JavaScript tree. |
+| `format` | `'detect'` | `'detect'` reads a `.md` file as plain Markdown, where JSX is dropped, and any other as MDX. `'mdx'` reads every document as MDX, for components kept in `.md` files. |
 | `development` | `false` | Adds source positions, so a runtime error points at the `.mdx` file rather than at generated code. |
 | `compat` | none | `'mdx-bundler'` makes the output also run under mdx-bundler's `getMDXComponent`. |
 | `minify` | `false` | Minifies the compiled output with esbuild, which must be installed. |
