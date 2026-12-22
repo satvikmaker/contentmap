@@ -114,7 +114,8 @@ export default defineConfig({ collections: { links } })`
     expect(result.diagnostics).toMatchObject([
       { code: 'CM_VALIDATION', severity: 'error', file: 'bad.md', documentId: 'bad' }
     ])
-    expect(result.diagnostics[0]?.message).toBe('The schema threw: Invalid URL')
+    // Deno's message goes on to quote the URL.
+    expect(result.diagnostics[0]?.message).toMatch(/^The schema threw: Invalid URL/)
   })
 
   fixtureTest('follows onValidationError, as any invalid document does', async ({ fixture }) => {

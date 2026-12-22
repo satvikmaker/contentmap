@@ -1,5 +1,6 @@
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { realpath } from 'node:fs/promises'
+import { stripTypeScriptTypes } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { tmpdir } from 'node:os'
@@ -53,18 +54,19 @@ export const fixtureTest = test.extend<{ fixture: Fixture }>({
  * Import a fixture's generated module, as an application does.
  *
  * It imports `contentmap/runtime`, so the fixture gets a package of that name
- * that re-exports this repository's source.
+ * holding this repository's source as JavaScript. Re-exporting the source would
+ * do on Node, but Deno does not load a .ts file from inside a package.
  */
 export async function importGenerated(
   fixture: Fixture,
   file = '.contentmap/index.js'
 ): Promise<Record<string, any>> {
-  const runtime = pathToFileURL(resolve(import.meta.dirname, '../src/runtime/index.ts')).href
+  const runtime = await readFile(resolve(import.meta.dirname, '../src/runtime/index.ts'), 'utf8')
   await fixture.write(
     'node_modules/contentmap/package.json',
     '{ "name": "contentmap", "type": "module", "exports": { "./runtime": "./runtime.js" } }'
   )
-  await fixture.write('node_modules/contentmap/runtime.js', `export * from '${runtime}'\n`)
+  await fixture.write('node_modules/contentmap/runtime.js', stripTypeScriptTypes(runtime))
   // The query makes each import of a rebuilt module a new one.
   const url = `${pathToFileURL(join(fixture.dir, file)).href}?${importCount++}`
   return (await import(/* @vite-ignore */ url)) as Record<string, any>

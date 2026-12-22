@@ -364,21 +364,24 @@ describe('the dev process', () => {
   ] as const) {
     fixtureTest(what, async ({ fixture }) => {
       await seed(fixture)
-      const stubs = { ppid: 1, send, connected }
-      const saved = Object.getOwnPropertyDescriptors(process) as Record<string, PropertyDescriptor>
+      // A stand-in, because the real one cannot be changed everywhere: Node 22
+      // goes on answering `ppid` with the real id, and Deno refuses.
+      const stubs: Record<PropertyKey, unknown> = { ppid: 1, send, connected }
+      const real = process
+      vi.stubGlobal(
+        'process',
+        new Proxy(real, {
+          get: (target, key) => (key in stubs ? stubs[key] : Reflect.get(target, key))
+        })
+      )
       let config: unknown
       try {
-        for (const [key, value] of Object.entries(stubs)) {
-          Object.defineProperty(process, key, { value, configurable: true, writable: true })
-        }
+        expect(process.ppid).toBe(1)
         config = withContentmap({}, { root: fixture.dir, watch: false, logging: false })
       } finally {
         // Before anything is awaited: Vitest talks to this process over the
         // same channel, and whether to build is decided by now.
-        for (const key of Object.keys(stubs)) {
-          if (saved[key]) Object.defineProperty(process, key, saved[key])
-          else delete (process as unknown as Record<string, unknown>)[key]
-        }
+        vi.stubGlobal('process', real)
       }
       await config
       expect(await built(fixture.dir)).toBe(builds)
