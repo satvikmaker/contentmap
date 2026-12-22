@@ -1,5 +1,5 @@
 import { constants } from 'node:fs'
-import { access, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { access, mkdir, readdir, readFile, rename, rm, rmdir, writeFile } from 'node:fs/promises'
 import { basename, dirname, join, relative, sep } from 'node:path'
 import type {
   Diagnostic,
@@ -409,6 +409,36 @@ export async function emitBarrel(config: ResolvedConfig, stats: EmitStats): Prom
   // importing the output from a project that is not itself `"type": "module"`
   // sees, a post-build script generating a feed being the usual one.
   await emit(join(config.output.dir, 'package.json'), '{ "type": "module" }\n', stats)
+  await removeGoneCollections(config, stats)
+}
+
+/**
+ * Delete what a collection that was renamed or removed left behind.
+ *
+ * Its folder stayed in the output for good: published with the application,
+ * and still importable by a path that no build updates any more. Only a
+ * folder whose `index.js` is one of ours is touched, and only the modules in
+ * it, so anything else that lives in the output directory stays.
+ */
+async function removeGoneCollections(config: ResolvedConfig, stats: EmitStats): Promise<void> {
+  if (stats.dryRun) return
+  const { dir, cacheDir } = config.output
+  // Without case: after `Posts` becomes `posts`, macOS and Windows still list
+  // the folder by its old name, and it holds what this build just wrote.
+  const current = new Set(Object.keys(config.collections).map(name => name.toLowerCase()))
+  const entries = await withFdRetry(() => readdir(dir, { withFileTypes: true }))
+  for (const entry of entries) {
+    const path = join(dir, entry.name)
+    if (!entry.isDirectory() || current.has(entry.name.toLowerCase()) || path === cacheDir) continue
+    const index = await readFile(join(path, 'index.js'), 'utf8').catch(() => '')
+    if (!index.startsWith(BANNER)) continue
+    const present = new Set(await withFdRetry(() => readdir(path)))
+    await removeOrphans(path, present, new Set(), stats)
+    await rm(join(path, 'index.js'), { force: true })
+    stats.emitted.delete(join(path, 'index.js'))
+    // Fails when something of the user's is still in it, which is the point.
+    await rmdir(path).catch(() => undefined)
+  }
 }
 
 /**

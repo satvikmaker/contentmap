@@ -346,6 +346,52 @@ export default defineConfig({ collections: { posts } })`)
   })
 })
 
+describe('a collection that is renamed', () => {
+  fixtureTest('takes its old output with it, and nothing else', async ({ fixture }) => {
+    const named = (name: string) =>
+      config(`
+const ${name} = defineCollection({
+  directory: 'content', include: '**/*.md', schema: z.object({ title: z.string() }),
+  transform: async (doc, ctx) => (await ctx.emitFile('a.txt', 'x'), doc)
+})
+export default defineConfig({ collections: { ${name} } })`)
+    const output = async () => (await readdir(join(fixture.dir, '.contentmap'))).sort()
+    await fixture.write('content/a.md', '---\ntitle: A\n---\nx')
+
+    await fixture.write('contentmap.config.ts', named('posts'))
+    await createBuilder({ root: fixture.dir }).build()
+    // Not ours: no index.js that a build wrote.
+    await fixture.write('.contentmap/mine/index.js', 'export default 1\n')
+    expect(await output()).toContain('posts')
+
+    await fixture.write('contentmap.config.ts', named('articles'))
+    // `check` writes nothing, so it removes nothing.
+    await createBuilder({ root: fixture.dir, dryRun: true }).build()
+    expect(await output()).toContain('posts')
+    await createBuilder({ root: fixture.dir }).build()
+    expect(await output()).toEqual([
+      '.cache',
+      'articles',
+      'files',
+      'index.d.ts',
+      'index.js',
+      'mine',
+      'package.json'
+    ])
+
+    // Differing in case alone, it is the same folder on macOS and Windows.
+    await fixture.write('contentmap.config.ts', named('Articles'))
+    await createBuilder({ root: fixture.dir }).build()
+    expect((await importGenerated(fixture))['Articles'].ids()).toEqual(['a'])
+
+    // A file of the user's keeps the folder, but not the modules in it.
+    await fixture.write('.contentmap/Articles/notes.txt', 'mine')
+    await fixture.write('contentmap.config.ts', named('pages'))
+    await createBuilder({ root: fixture.dir }).build()
+    expect(await readdir(join(fixture.dir, '.contentmap/Articles'))).toEqual(['notes.txt'])
+  })
+})
+
 describe('check / dry run', () => {
   fixtureTest('validates without writing anything', async ({ fixture }) => {
     await fixture.write('contentmap.config.ts', config(POSTS()))
