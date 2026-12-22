@@ -133,10 +133,16 @@ export interface VitePluginLike {
  * which calls this factory twice and produces two independent instances. Only
  * module state spans them.
  */
-const sessions = new Map<
-  string,
-  { builder: Builder; build: Promise<BuildResult>; refs: number; reported: boolean }
->()
+const sessions = new Map<string, Session>()
+
+interface Session {
+  builder: Builder
+  build: Promise<BuildResult>
+  refs: number
+  reported: boolean
+  /** Dev only: the watchers the builder listens on. Undefined when it runs its own. */
+  watching?: Promise<Relay | undefined>
+}
 
 /** Builders already forwarding their warnings, so none is reported twice. */
 const warned = new WeakSet<Builder>()
@@ -148,6 +154,8 @@ export function contentmap(options: ContentmapPluginOptions = {}): VitePluginLik
   let sessionKey: string | undefined
   let enabled = true
   let held = false
+  /** Dev servers this instance is serving. Two while one of them restarts. */
+  const servers: { environments: readonly unknown[]; stop: () => void }[] = []
 
   const plugin: VitePluginLike = {
     name: 'contentmap',
@@ -249,20 +257,29 @@ export function contentmap(options: ContentmapPluginOptions = {}): VitePluginLik
     },
 
     async configureServer(server: ViteServerLike) {
-      if (!enabled || !builder) return
+      const session = sessionKey === undefined ? undefined : sessions.get(sessionKey)
+      if (!enabled || !session) return
+      const { builder } = session
 
       // Vite already watches the project. A second watcher doubles the handles
       // and delivers two events per edit. Vite 8's is still chokidar-shaped,
       // but a host that is not gets our own rather than a crash.
-      const usable = ['on', 'off', 'add', 'unwatch'].every(
-        m => typeof (server.watcher as unknown as Record<string, unknown>)[m] === 'function'
+      const host = server.watcher as unknown as HostWatcher
+      const usable = (['on', 'off', 'add', 'unwatch'] as const).every(
+        m => typeof host[m] === 'function'
       )
-      await builder.watch(usable ? { watcher: server.watcher as never } : {})
+      session.watching ??= (async () => {
+        const relay = usable ? createRelay() : undefined
+        await builder.watch(relay ? { watcher: relay.watcher as never } : {})
+        return relay
+      })()
+      const relay = await session.watching
+      const detach = usable ? relay?.attach(host) : undefined
 
       // A late subscriber is replayed the first build, whose errors
       // configResolved already reported. Only rebuilds from here are news.
       let live = false
-      builder.on(event => {
+      const unsubscribe = builder.on(event => {
         if (event.type !== 'build:end') return
         if (live) report(server.config?.logger, event.result)
         if (event.result.errors === 0 && logging) {
@@ -275,9 +292,28 @@ export function contentmap(options: ContentmapPluginOptions = {}): VitePluginLik
         if (live) invalidate(server, generatedDir)
       })
       live = true
+
+      servers.push({
+        environments: Object.values(server.environments ?? {}),
+        stop: () => {
+          detach?.()
+          unsubscribe()
+        }
+      })
     },
 
-    async buildEnd() {
+    async buildEnd(this: unknown) {
+      // In dev this is a server closing, and Vite says so once per environment
+      // of it. Vite 5 has no environments, and says so once.
+      const environment = (this as { environment?: unknown } | undefined)?.environment
+      const closing = servers.findIndex(
+        server => environment === undefined || server.environments.includes(environment)
+      )
+      if (closing !== -1) servers.splice(closing, 1)[0]!.stop()
+      // A restart starts the next server before it closes the last one. When
+      // the plugin was passed inline, both are served by this one instance.
+      if (servers.length > 0) return
+
       // Reference-counted, because Vite 6+ runs a build per environment and so
       // calls this more than once. Tearing the builder down on the first would
       // abort work the remaining environments are still doing.
@@ -292,6 +328,73 @@ export function contentmap(options: ContentmapPluginOptions = {}): VitePluginLik
     }
   }
   return plugin
+}
+
+/** The part of Vite's watcher the builder uses. */
+interface HostWatcher {
+  on(event: 'all', listener: WatchListener): unknown
+  off(event: 'all', listener: WatchListener): unknown
+  add(paths: string | readonly string[]): unknown
+  unwatch(paths: string | readonly string[]): unknown
+}
+
+type WatchListener = (event: string, path: string) => void
+
+interface Relay {
+  /** What the builder is handed in place of a server's own watcher. */
+  watcher: HostWatcher
+  /** Take events from a server's watcher too, until the returned function is called. */
+  attach(host: HostWatcher): () => void
+}
+
+/**
+ * The watchers of every dev server showing this content, as one.
+ *
+ * The builder watches through one watcher for as long as it lives, and a
+ * server's does not live that long: Vite restarts the server when its config
+ * or an .env file changes, or on `r`, and closes the old watcher with it. The
+ * builder was left listening to the closed one, so after any restart content
+ * edits did nothing until `vite dev` was stopped and started again.
+ */
+function createRelay(): Relay {
+  const listeners = new Set<WatchListener>()
+  const hosts = new Set<HostWatcher>()
+  // Everything asked for so far, for the servers that attach later.
+  const watched = new Set<string>()
+  const forward: WatchListener = (event, path) => {
+    for (const listener of listeners) listener(event, path)
+  }
+  const watcher: HostWatcher = {
+    on(_event, listener) {
+      listeners.add(listener)
+      return watcher
+    },
+    off(_event, listener) {
+      listeners.delete(listener)
+      return watcher
+    },
+    add(paths) {
+      const added = typeof paths === 'string' ? [paths] : paths
+      for (const path of added) watched.add(path)
+      for (const host of hosts) host.add(added)
+      return watcher
+    },
+    // The builder never unwatches on a host's watcher: the host may be
+    // watching the same path for its own reasons.
+    unwatch: () => watcher
+  }
+  return {
+    watcher,
+    attach(host) {
+      hosts.add(host)
+      host.add([...watched])
+      host.on('all', forward)
+      return () => {
+        hosts.delete(host)
+        host.off('all', forward)
+      }
+    }
+  }
 }
 
 /**
