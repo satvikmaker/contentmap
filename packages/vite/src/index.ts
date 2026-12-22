@@ -257,7 +257,7 @@ export function contentmap(options: ContentmapPluginOptions = {}): VitePluginLik
       const usable = ['on', 'off', 'add', 'unwatch'].every(
         m => typeof (server.watcher as unknown as Record<string, unknown>)[m] === 'function'
       )
-      const handle = await builder.watch(usable ? { watcher: server.watcher as never } : {})
+      await builder.watch(usable ? { watcher: server.watcher as never } : {})
 
       // A late subscriber is replayed the first build, whose errors
       // configResolved already reported. Only rebuilds from here are news.
@@ -275,10 +275,6 @@ export function contentmap(options: ContentmapPluginOptions = {}): VitePluginLik
         if (live) invalidate(server, generatedDir)
       })
       live = true
-
-      const stop = () => void handle.close()
-      process.once('SIGINT', stop)
-      process.once('SIGTERM', stop)
     },
 
     async buildEnd() {
