@@ -1,12 +1,7 @@
 import { constants } from 'node:fs'
-import { access, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { access, mkdir, readdir, readFile, rename, rm, rmdir, writeFile } from 'node:fs/promises'
 import { basename, dirname, join, relative, sep } from 'node:path'
-import type {
-  CollectionDefinition,
-  ResolvedConfig,
-  StoreEntry,
-  ResolvedCollection
-} from '../types.ts'
+import type { Diagnostic, ResolvedConfig, StoreEntry, ResolvedCollection } from '../types.ts'
 import { digest } from '../utils/digest.ts'
 import { withFdRetry } from '../utils/fd.ts'
 import { mapLimit } from '../utils/limit.ts'
@@ -14,6 +9,8 @@ import { setOwn } from '../utils/own.ts'
 import { toPosix } from '../utils/paths.ts'
 import { legacyPascalSingular, pascalSingular } from '../config/type-name.ts'
 import type { DiagnosticBag } from '../diagnostics/index.ts'
+import { BODY_FIELD } from '../parsers/index.ts'
+import { inputJsonSchema } from '../validate/standard.ts'
 import { moduleNameFor, serialize, SerializeError, serializeAt } from './serialize.ts'
 
 export interface EmitStats {
@@ -169,16 +166,21 @@ export async function emitCollection({
   // queryable index would both be ceremony around a single object.
   if (collection.single) {
     const doc = entries[0]
-    const body = doc === undefined ? 'undefined' : serialize(splitFields(doc, collection).full)
-    const source =
-      `${BANNER}export const ${collection.name} = ${body}\n` + `export default ${collection.name}\n`
+    let body = 'undefined'
+    if (doc !== undefined) {
+      try {
+        body = serialize(splitFields(doc, collection).full)
+      } catch (error) {
+        diagnostics.add(unserializable(error, doc, collection))
+      }
+    }
+    const local = localName(collection.name)
+    const source = `${BANNER}${exported(collection.name, local, body)}export default ${local}\n`
     await emit(join(dir, 'index.js'), source, stats)
     await removeOrphans(dir, present, new Set(), stats)
     return
   }
 
-  const indexRows: string[] = []
-  const loaders: string[] = []
   const expected = new Set<string>(['index.js'])
   const names = caseSafeModuleNames(entries.map(entry => entry.id))
 
@@ -226,30 +228,12 @@ export async function emitCollection({
         // document beats an unattributed crash — velite's `s.isodate()` throws
         // a bare RangeError with no filename, which on a large corpus is
         // unsearchable.
-        diagnostics.add({
-          code: 'CM_SERIALIZE',
-          severity: 'error',
-          message: error instanceof SerializeError ? error.message : String(error),
-          file: entry.meta.filePath,
-          collection: collection.name,
-          documentId: entry.id,
-          ...(error instanceof SerializeError && error.path !== '$'
-            ? { field: error.path.replace(/^\$\.?/, '') }
-            : {}),
-          hint: 'Documents are written to disk as JavaScript. Return plain data from `transform`.'
-        })
+        diagnostics.add(unserializable(error, entry, collection))
         return undefined
       }
       stats.rows.set(path, row)
     }
-    indexRows.push(row)
-    if (!emitModules) return undefined
-    expected.add(file)
-    // A `__proto__` key in an object literal, quoted or not, sets the
-    // prototype instead of adding the document. A computed key defines it.
-    const key = entry.id === '__proto__' ? '["__proto__"]' : JSON.stringify(entry.id)
-    loaders.push(`  ${key}: () => import('./${file}')`)
-    return { entry, full, path }
+    return { entry, full, path, file, row, emitted: true }
   })
 
   if (emitModules) {
@@ -265,25 +249,94 @@ export async function emitCollection({
         return
       }
       const full = item.full ?? splitFields(item.entry, collection).full
-      await emit(item.path, `${BANNER}export default ${serialize(full)}\n`, stats, present)
+      let source: string
+      try {
+        source = serialize(full)
+      } catch (error) {
+        // A heavy field is not in the row, so this is the first time it is
+        // written out. The document goes from the index as well: listed there
+        // without a module, it would fail in the application instead.
+        diagnostics.add(unserializable(error, item.entry, collection))
+        item.emitted = false
+        return
+      }
+      await emit(item.path, `${BANNER}export default ${source}\n`, stats, present)
       stats.sources.set(item.path, item.entry.emitKey)
     })
+  }
+
+  const indexRows: string[] = []
+  const loaders: string[] = []
+  for (const item of work) {
+    if (!item?.emitted) continue
+    indexRows.push(item.row)
+    if (!emitModules) continue
+    expected.add(item.file)
+    // A `__proto__` key in an object literal, quoted or not, sets the
+    // prototype instead of adding the document. A computed key defines it.
+    const id = item.entry.id
+    const key = id === '__proto__' ? '["__proto__"]' : JSON.stringify(id)
+    loaders.push(`  ${key}: () => import('./${item.file}')`)
   }
 
   // `bundle` inlines whole documents instead of lazily importing them, but it
   // exposes the SAME Query object. Handing back a bare array here — as the
   // first cut did — would make the emitted `.d.ts` lie about the runtime shape
   // the moment a collection opted into bundling.
+  const local = localName(collection.name)
   const parts = [
     BANNER,
     `import { collection } from 'contentmap/runtime'\n\n`,
     `const index = [\n${indexRows.join(',\n')}\n]\n\n`,
     `const modules = {\n${loaders.join(',\n')}\n}\n\n`,
-    `export const ${collection.name} = collection(index, modules)\n`,
-    `export default ${collection.name}\n`
+    exported(collection.name, local, 'collection(index, modules)'),
+    `export default ${local}\n`
   ]
   await emit(join(dir, 'index.js'), parts.join(''), stats)
   await removeOrphans(dir, present, expected, stats)
+}
+
+/**
+ * Names a generated module already uses: its own two constants, and the
+ * constructors documents are written with.
+ */
+const USED_IN_MODULE = new Set(['index', 'modules', 'Date', 'Map', 'Number', 'Set', 'URL'])
+
+/**
+ * What a collection is called inside its own module.
+ *
+ * Its name, unless the module uses that for something else: `index` and
+ * `modules` were declared twice, a SyntaxError in the application after a
+ * build that reported success.
+ */
+function localName(name: string): string {
+  return USED_IN_MODULE.has(name) ? `${name}_` : name
+}
+
+function exported(name: string, local: string, value: string): string {
+  return name === local
+    ? `export const ${name} = ${value}\n`
+    : `const ${local} = ${value}\nexport { ${local} as ${name} }\n`
+}
+
+/** The diagnostic for a document that cannot be written as JavaScript. */
+function unserializable(
+  error: unknown,
+  entry: StoreEntry,
+  collection: ResolvedCollection
+): Diagnostic {
+  return {
+    code: 'CM_SERIALIZE',
+    severity: 'error',
+    message: error instanceof SerializeError ? error.message : String(error),
+    file: entry.meta.filePath,
+    collection: collection.name,
+    documentId: entry.id,
+    ...(error instanceof SerializeError && error.path !== '$'
+      ? { field: error.path.replace(/^\$\.?/, '') }
+      : {}),
+    hint: 'Documents are written to disk as JavaScript. Return plain data from `transform`.'
+  }
 }
 
 /**
@@ -299,7 +352,11 @@ export async function emitCollection({
  */
 function caseSafeModuleNames(ids: readonly string[]): Map<string, string> {
   const out = new Map<string, string>()
-  const claimed = new Map<string, string>()
+  // `index.js` is the collection's own module. A document with the id "index",
+  // from a loader or from `index/index.md`, wrote its module there too, and
+  // whichever was written last won: the document vanished from the output, or
+  // the collection did.
+  const claimed = new Map<string, string>([['index', '']])
   for (const id of [...ids].sort()) {
     let mod = moduleNameFor(id)
     const owner = claimed.get(mod.toLowerCase())
@@ -349,6 +406,36 @@ export async function emitBarrel(config: ResolvedConfig, stats: EmitStats): Prom
   // importing the output from a project that is not itself `"type": "module"`
   // sees, a post-build script generating a feed being the usual one.
   await emit(join(config.output.dir, 'package.json'), '{ "type": "module" }\n', stats)
+  await removeGoneCollections(config, stats)
+}
+
+/**
+ * Delete what a collection that was renamed or removed left behind.
+ *
+ * Its folder stayed in the output for good: published with the application,
+ * and still importable by a path that no build updates any more. Only a
+ * folder whose `index.js` is one of ours is touched, and only the modules in
+ * it, so anything else that lives in the output directory stays.
+ */
+async function removeGoneCollections(config: ResolvedConfig, stats: EmitStats): Promise<void> {
+  if (stats.dryRun) return
+  const { dir, cacheDir } = config.output
+  // Without case: after `Posts` becomes `posts`, macOS and Windows still list
+  // the folder by its old name, and it holds what this build just wrote.
+  const current = new Set(Object.keys(config.collections).map(name => name.toLowerCase()))
+  const entries = await withFdRetry(() => readdir(dir, { withFileTypes: true }))
+  for (const entry of entries) {
+    const path = join(dir, entry.name)
+    if (!entry.isDirectory() || current.has(entry.name.toLowerCase()) || path === cacheDir) continue
+    const index = await readFile(join(path, 'index.js'), 'utf8').catch(() => '')
+    if (!index.startsWith(BANNER)) continue
+    const present = new Set(await withFdRetry(() => readdir(path)))
+    await removeOrphans(path, present, new Set(), stats)
+    await rm(join(path, 'index.js'), { force: true })
+    stats.emitted.delete(join(path, 'index.js'))
+    // Fails when something of the user's is still in it, which is the point.
+    await rmdir(path).catch(() => undefined)
+  }
 }
 
 /**
@@ -364,19 +451,28 @@ export async function emitTypes(config: ResolvedConfig, stats: EmitStats): Promi
 
   const rel = toPosix(relative(config.output.dir, config.configPath))
   const spec = rel.startsWith('.') ? rel : `./${rel}`
+  const declared = new Set(Object.values(config.collections).map(def => def.typeName ?? ''))
+  // A collection `queries` declares the type `Query`, which an import of that
+  // name collides with: every collection in the file was typed by the wrong
+  // one, or by neither.
+  const helper = (name: string): string =>
+    declared.has(name) || declared.has(name.replace(/Index$/, '')) ? `${name}_` : name
+  const [InferDoc, InferIndex, Query] = [helper('InferDoc'), helper('InferIndex'), helper('Query')]
+  const imported = ['InferDoc', 'InferIndex', 'Query'].map(name =>
+    helper(name) === name ? name : `${name} as ${helper(name)}`
+  )
   const lines = [
     BANNER,
     `import type __config from ${JSON.stringify(spec)}\n`,
-    `import type { InferDoc, InferIndex, Query } from 'contentmap'\n\n`
+    `import type { ${imported.join(', ')} } from 'contentmap'\n\n`
   ]
-  const declared = new Set(Object.values(config.collections).map(def => def.typeName ?? ''))
   for (const [name, def] of Object.entries(config.collections)) {
     const type = def.typeName ?? name
     // The config key, not the name: the type is read out of the config, where
     // `collections: { blog: defineCollection({ name: 'articles' }) }` has no
     // "articles". Looking that up typed the whole collection `never`.
     const key = JSON.stringify(def.key)
-    lines.push(`export type ${type} = InferDoc<typeof __config, ${key}>\n`)
+    lines.push(`export type ${type} = ${InferDoc}<typeof __config, ${key}>\n`)
     // Before 1.3.0 some names were singularised wrongly — `releases` became
     // `Releas`. Code written against the old name keeps compiling.
     const legacy = legacyPascalSingular(name)
@@ -397,16 +493,92 @@ export async function emitTypes(config: ResolvedConfig, stats: EmitStats): Promi
       lines.push(`export type ${type}Index = ${type}\n`)
       if (legacyIndex) lines.push(deprecatedAlias(`${legacy}Index`, `${type}Index`, name))
       lines.push(
-        `export declare const ${name}: Query<${type}, keyof ${type}, keyof ${type}, ${type}['_meta']>\n\n`
+        `export declare const ${name}: ${Query}<${type}, keyof ${type}, keyof ${type}, ${type}['_meta']>\n\n`
       )
       continue
     }
-    lines.push(`export type ${type}Index = InferIndex<typeof __config, ${key}>\n`)
+    lines.push(`export type ${type}Index = ${InferIndex}<typeof __config, ${key}>\n`)
     if (legacyIndex) lines.push(deprecatedAlias(`${legacy}Index`, `${type}Index`, name))
-    lines.push(`export declare const ${name}: Query<${type}, keyof ${type}Index>\n\n`)
+    lines.push(`export declare const ${name}: ${Query}<${type}, keyof ${type}Index>\n\n`)
   }
   lines.push('export {}\n')
   await emit(join(config.output.dir, 'index.d.ts'), lines.join(''), stats)
+}
+
+/** No collection can claim this folder: a `-` is not part of an identifier. */
+const JSON_SCHEMAS = 'json-schema'
+const GENERATED = 'Generated by contentmap. Do not edit.'
+
+/**
+ * Write what each collection's files may hold as JSON Schema, which is what
+ * an editor completes and checks a YAML or JSON file with.
+ */
+export async function emitJsonSchemas(config: ResolvedConfig, stats: EmitStats): Promise<void> {
+  const dir = join(config.output.dir, JSON_SCHEMAS)
+  const written = new Set<string>()
+  if (config.output.jsonSchema) {
+    for (const collection of Object.values(config.collections)) {
+      const schema = fileSchema(collection)
+      if (schema === undefined) continue
+      const name = `${collection.name}.json`
+      await emit(join(dir, name), `${JSON.stringify(schema, null, 2)}\n`, stats)
+      // Without case, as macOS and Windows list a file by its first name.
+      written.add(name.toLowerCase())
+    }
+  }
+  if (stats.dryRun) return
+
+  const present = await readdir(dir).catch(() => [] as string[])
+  for (const name of present) {
+    const path = join(dir, name)
+    if (!name.endsWith('.json') || written.has(name.toLowerCase())) continue
+    if (!(await readFile(path, 'utf8').catch(() => '')).includes(GENERATED)) continue
+    await rm(path, { force: true })
+    stats.emitted.delete(path)
+  }
+  if (written.size === 0) await rmdir(dir).catch(() => undefined)
+}
+
+/** `*.md`, or `*.{md,mdx}`: files that hold one document each. */
+const MARKDOWN_ONLY = /\.(?:mdx?|markdown|\{(?:mdx?|markdown|,)+\})$/
+
+/** Undefined for a loader's records, which are nobody's files. */
+function fileSchema(collection: ResolvedCollection): Record<string, unknown> | undefined {
+  if (collection.directory === undefined) return undefined
+  const described = inputJsonSchema(collection.schema)
+  if (described === undefined) return undefined
+
+  const { $schema, definitions, $defs, ...document } = described
+  // The body comes from below the frontmatter. A schema that declares it
+  // would have the editor report it missing from every file.
+  if (Array.isArray(document['required'])) {
+    document['required'] = document['required'].filter(field => field !== BODY_FIELD)
+  }
+  const shared = {
+    $schema,
+    $comment: GENERATED,
+    ...($defs === undefined ? {} : { $defs })
+  }
+  const include = [collection.include ?? []].flat()
+  if (collection.single === true || include.every(pattern => MARKDOWN_ONLY.test(pattern))) {
+    return { ...shared, ...(definitions === undefined ? {} : { definitions }), ...document }
+  }
+
+  // A data file holds one document or a list of them. A condition, not
+  // `anyOf`: an editor then reports what is wrong with the item, rather than
+  // that the file matches neither shape.
+  const named = (definitions ?? {}) as Record<string, unknown>
+  // An editor offers it by this name, as a snippet with every required field.
+  let name = collection.typeName ?? pascalSingular(collection.name)
+  while (Object.hasOwn(named, name)) name += '_'
+  const one = { $ref: `#/definitions/${name}` }
+  return {
+    ...shared,
+    definitions: { ...named, [name]: document },
+    if: { type: 'array' },
+    then: { items: one },
+    else: one
+  }
 }
 
 function deprecatedAlias(alias: string, type: string, collection: string): string {

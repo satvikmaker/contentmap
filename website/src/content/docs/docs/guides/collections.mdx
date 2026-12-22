@@ -64,7 +64,7 @@ Each file is parsed according to its extension:
 
 Frontmatter can be YAML between `---` lines, TOML between `+++` lines, or JSON between `;;;` lines. The body is trimmed and handed to your schema as `content`. Declare `content: z.string()` to keep it in the document; leave it out and it is dropped without a warning, while `ctx.body` still holds it for your transform.
 
-Dispatch is per file, so one collection can mix `.md` and `.yaml` files and each is parsed correctly. An extension with no parser is a `CM_PARSE` error naming the file.
+Dispatch is per file, so one collection can mix `.md` and `.yaml` files and each is parsed correctly. An extension with no parser is a `CM_PARSE` error naming the file. A byte-order mark at the start of a file is ignored.
 
 ### `parser`
 
@@ -115,6 +115,40 @@ The documents get the file's id with the item's position appended, `team[0]` and
 
 <Aside type="caution">
 A file whose array has exactly one item keeps the plain file id, `team`, not `team[0]`. Adding a second item renames the first document to `team[0]`. If anything refers to these documents by `_meta.id`, refer to them by a field of your own instead.
+</Aside>
+
+### Completion in your editor
+
+Every build writes a JSON Schema for each collection to `.contentmap/json-schema/<collection>.json`. With it, an editor completes the field names and allowed values of a data file, and marks what does not fit, as you type.
+
+VS Code reads the association from the workspace settings. YAML files need the [YAML extension](https://marketplace.visualstudio.com/items?itemName=redhat.vscode-yaml); JSON support is built in:
+
+```json title=".vscode/settings.json"
+{
+  "yaml.schemas": {
+    ".contentmap/json-schema/authors.json": "content/authors/*.yaml"
+  },
+  "json.schemas": [
+    {
+      "url": "./.contentmap/json-schema/authors.json",
+      "fileMatch": ["/content/authors/*.json"]
+    }
+  ]
+}
+```
+
+In any editor that runs the same YAML language server, a comment on the first line of the file does it too:
+
+```yaml title="content/authors/team.yaml"
+# yaml-language-server: $schema=../../.contentmap/json-schema/authors.json
+- id: ada
+  name: Ada Lovelace
+```
+
+The validator has to be able to describe itself, which zod can from 4.2 and arktype from 2.1.28. With valibot or effect no file is written. A field JSON has no type for, such as a date, is listed and accepts anything; the build still checks it. Set [`output.jsonSchema`](/contentmap/docs/reference/configuration/#output-options) to `false` to write none.
+
+<Aside type="note">
+This covers YAML and JSON files. VS Code's YAML extension [does not look inside Markdown yet](https://github.com/redhat-developer/vscode-yaml/issues/207), so frontmatter gets no completion there. Its schema is written all the same, for a linter or an editor that can use it.
 </Aside>
 
 ## Identity: ids and `_meta`

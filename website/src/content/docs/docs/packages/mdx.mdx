@@ -114,6 +114,8 @@ mdx({
   remarkPlugins: [remarkGfm],
   rehypePlugins: [rehypeSlug, [rehypeAutolinkHeadings, { behavior: 'wrap' }]],
   recmaPlugins: [],
+  format: 'detect',
+  assets: true,
   development: false,
   compat: 'mdx-bundler',
   minify: true
@@ -125,9 +127,17 @@ mdx({
 | `remarkPlugins` | none | remark plugins, run before the Markdown tree becomes JSX. `[plugin, options]` entries are accepted. |
 | `rehypePlugins` | none | rehype plugins, run on the HTML tree. |
 | `recmaPlugins` | none | recma plugins, run on the generated JavaScript tree. |
+| `format` | `'detect'` | `'detect'` reads a `.md` file as plain Markdown, where JSX is dropped, and any other as MDX. `'mdx'` reads every document as MDX, for components kept in `.md` files. |
+| `assets` | `false` | Copies the files a document refers to with a relative URL, and points it at the copies. |
 | `development` | `false` | Adds source positions, so a runtime error points at the `.mdx` file rather than at generated code. |
 | `compat` | none | `'mdx-bundler'` makes the output also run under mdx-bundler's `getMDXComponent`. |
 | `minify` | `false` | Minifies the compiled output with esbuild, which must be installed. |
+
+### `assets`
+
+With `assets: true`, a relative URL to an image or another [asset](/contentmap/docs/guides/images-and-assets/) works as it does in Markdown. The file is copied to `output.assets` under a content-hashed name, the compiled page has its public URL, and an `<img>` gets its `width` and `height` when an [`images`](/contentmap/docs/packages/image/) processor is configured. Changing the image rebuilds the page, and a file that does not exist fails the document.
+
+It applies to HTML elements, whether written as `![](./cover.png)` or `<img src="./cover.png" />`. A prop of your own component, `<Figure src="./cover.png" />`, and a URL in an expression are left as written, and so is `srcSet`.
 
 ### `development`
 
@@ -147,7 +157,7 @@ Contentlayer and Content Collections compiled with mdx-bundler, and pages built 
 
 With `compat: 'mdx-bundler'` the output accepts either convention, so a migrated site keeps rendering without touching a page, and `run()` still works. [`@contentmap/migrate`](/contentmap/docs/migrate/) sets it when it converts a Contentlayer MDX collection.
 
-A document that imports is bundled at build time, as mdx-bundler did: esbuild resolves each import from the file's own directory, and React and the JSX runtime stay outside the bundle. That needs esbuild installed (see below), and the error says so if it is missing. Under `run()`, a bundled component that imports React itself needs it passed in: `run(code, { ...runtime, React })`. A failed import is reported at its line in the `.mdx` file; an error inside an imported file keeps esbuild's position in that file.
+A document that imports is bundled at build time, as mdx-bundler did: esbuild resolves each import from the file's own directory, and React and the JSX runtime stay outside the bundle. That needs esbuild installed (see below), and the error says so if it is missing. Under `run()`, a bundled component that imports React itself needs it passed in: `run(code, { ...runtime, React })`. A failed import is reported at its line in the `.mdx` file; an error inside an imported file keeps esbuild's position in that file. In dev, editing an imported file of yours rebuilds the documents that bundle it.
 
 Compat mode does not do two things mdx-bundler did: bundle `.mdx`, image or CSS imports, and take esbuild options. A top-level `await` (`export const data = await load()`) fails the build in this mode, because `getMDXComponent` runs the code synchronously and could never wait for it; compute the value in the transform instead. Before 1.3.0 any document with an `import` broke under compat mode, at build time with `minify` and at render time without it.
 
@@ -188,8 +198,8 @@ Calling `ctx.mdx()` with no `mdx` compiler configured fails the document with `N
 
 ## Limits worth knowing
 
-- **Relative images in an MDX body are not copied.** `ctx.markdown()` rewrites asset URLs in its HTML; `ctx.mdx()` produces JavaScript, and nothing rewrites it. `![](./cover.png)` stays `./cover.png`. Use [`ctx.image()`](/contentmap/docs/guides/images-and-assets/) for images named in frontmatter, put body images under `public/` and reference them with a rooted path, or import them in the MDX and let your bundler handle them.
-- **The other context helpers go through the renderer, not the compiler.** `ctx.toc()` needs a `renderer`. With `@contentmap/markdown` it reads headings from the source, so a heading with an expression (`# Hi {year}`) appears with its braces, and its id may differ from what `rehype-slug` produces from the rendered text. `ctx.plain()`, `ctx.excerpt()` and `ctx.readingTime()` include `import` and `export` lines. For a table of contents that matches the page exactly, derive it in a rehype plugin.
+- **Relative images in an MDX body are copied only when you ask.** Set [`assets: true`](#assets) for what `ctx.markdown()` always does. Without it `![](./cover.png)` stays `./cover.png`, for sites that resolve it themselves.
+- **A value only the page knows is not in the contents list.** `ctx.toc()`, `ctx.plain()`, `ctx.excerpt()` and `ctx.readingTime()` read an `.mdx` document as compiled, after your plugins: no `import` or `export` lines, and the ids `rehype-slug` gave. An expression is worked out when the page renders, so `## Version {v}` is listed as `Version`, and text that a component writes itself is left out. They use the plugins from the config, not those of a `ctx.mdx({ … })` call. Before 1.6.0 they read the source through the `renderer`.
 - **Highlighting** comes from a rehype plugin in `rehypePlugins`, such as `@shikijs/rehype` or `rehype-pretty-code`. [`@contentmap/shiki`](/contentmap/docs/packages/shiki/) is for `@contentmap/markdown` only.
 
 ## What it costs

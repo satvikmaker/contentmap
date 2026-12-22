@@ -55,7 +55,7 @@ Two differences are reported rather than papered over. Date fields become real `
 --root <path>      Project directory (default: cwd)
 -o, --out <path>   Where to write (default: contentmap.config.ts)
 --report <path>    Where to write the notes (default: CONTENTMAP-MIGRATION.md)
---force            Overwrite an existing config
+--force            Overwrite an existing config, or a file at --report
 --dry-run          Print the result, write nothing
 ```
 

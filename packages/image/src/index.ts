@@ -48,7 +48,14 @@ export function image(options: ImageOptions = {}): ImageProcessor {
       try {
         const size = imageSize(buffer)
         if (!size.width || !size.height) return undefined
-        return { width: size.width, height: size.height, format: size.type ?? 'unknown' }
+        const format = size.type ?? 'unknown'
+        // image-size reports the pixels as stored. A phone stores a portrait
+        // photo on its side with a tag saying so, and a browser turns it, so
+        // the page needs the sides swapped. Orientations 5 to 8 are the
+        // quarter turns.
+        return (size.orientation ?? 1) >= 5
+          ? { width: size.height, height: size.width, format }
+          : { width: size.width, height: size.height, format }
       } catch {
         // Not a decodable image, or a format image-size does not know. The
         // asset is still copied; it just carries no dimensions.
@@ -61,7 +68,7 @@ export function image(options: ImageOptions = {}): ImageProcessor {
       decoder ??= await loadDecoder()
       if (!decoder) return undefined
       try {
-        const raw = await decoder(buffer, sampleSize)
+        const raw = await decoder(buffer, sampleSize, imageSize(buffer).orientation !== undefined)
         if (!raw) return undefined
         const hash = rgbaToThumbHash(raw.width, raw.height, raw.data)
         const { r, g, b, a } = thumbHashToAverageRGBA(hash)
@@ -79,7 +86,9 @@ export function image(options: ImageOptions = {}): ImageProcessor {
 
 type Decoder = (
   buffer: Uint8Array,
-  sampleSize: number
+  sampleSize: number,
+  /** Turn the image as its orientation tag says, as `measure` does. */
+  oriented: boolean
 ) => Promise<{ width: number; height: number; data: Uint8Array } | undefined>
 
 /**
@@ -92,9 +101,13 @@ type Decoder = (
 async function loadDecoder(): Promise<Decoder | null> {
   try {
     const sharp = (await import('sharp')).default
-    return async (buffer, sampleSize) => {
+    return async (buffer, sampleSize, oriented) => {
+      const source = sharp(buffer)
+      // Not always: sharp would also turn a WebP by its EXIF tag, which
+      // Chrome does not and image-size does not report.
+      if (oriented) source.autoOrient()
       // thumbhash requires at most 100x100.
-      const { data, info } = await sharp(buffer)
+      const { data, info } = await source
         .resize(sampleSize, sampleSize, { fit: 'inside', withoutEnlargement: true })
         .ensureAlpha()
         .raw()

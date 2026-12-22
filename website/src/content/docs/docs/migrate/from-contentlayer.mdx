@@ -52,7 +52,7 @@ Each `defineDocumentType` becomes a `defineCollection`. The key is the plural of
 | `markdown`, `mdx` (as a field) | `z.string()`, with a note: contentmap renders the document body, not individual fields |
 | anything else | `z.unknown()`, with a note |
 
-Optionality follows Contentlayer's rules. `required: true` stays required, `default: x` becomes `.default(x)`, and a field with neither becomes `.optional()`.
+Optionality follows Contentlayer's rules. `required: true` stays required, `default: x` becomes `.default(x)`, and a field with neither becomes `.optional()`. An optional key left blank, `description:` with nothing after it, is `null` in YAML. Contentlayer let that pass and zod's `.optional()` does not, so the build names the file and the key: delete the key, or write `.nullish()`.
 
 ## computedFields to a transform
 

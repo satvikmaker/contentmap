@@ -113,7 +113,11 @@ export async function shiki(options: ShikiOptions = {}): Promise<MarkedExtension
         // defaultLanguage is for a fence that names none. One that names a
         // grammar that is not loaded is plain text, as documented: colouring
         // ```mermaid as the default language would be a guess, and a wrong one.
-        const language = requested === '' ? fallback : loaded.has(requested) ? requested : 'text'
+        // Shiki's names are lower case; ```JSON is the same language.
+        const named = loaded.has(requested) ? requested : requested.toLowerCase()
+        // `ansi` is built into Shiki, not a grammar, so it is never loaded.
+        const known = loaded.has(named) || named === 'ansi'
+        const language = requested === '' ? fallback : known ? named : 'text'
 
         return highlighter.codeToHtml(text, {
           lang: language,

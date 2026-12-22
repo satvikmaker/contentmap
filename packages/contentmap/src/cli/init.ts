@@ -1,5 +1,6 @@
 import { access, mkdir, readFile, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
+import { CONFIG_NAMES } from '../config/resolve.ts'
 
 export interface InitOptions {
   root: string
@@ -52,12 +53,19 @@ export async function init(options: InitOptions): Promise<InitResult> {
   result.detected = detected.name
   result.notes.push(detected.hint)
 
-  const configPath = join(root, 'contentmap.config.ts')
-  if (!force && (await exists(configPath))) {
-    result.skipped.push('contentmap.config.ts')
+  // Any of the names a build looks for. A `contentmap.config.mjs` was not
+  // noticed, and the new `.ts` beside it, which a build takes first, silently
+  // replaced it.
+  const present: string[] = []
+  for (const name of CONFIG_NAMES) if (await exists(join(root, name))) present.push(name)
+  const existing = present[0]
+  if (!force && existing !== undefined) {
+    result.skipped.push(existing)
   } else {
-    await writeFile(configPath, configTemplate(detected.contentDir), 'utf8')
-    result.created.push('contentmap.config.ts')
+    // Over the one a build uses: a second config would leave two to choose from.
+    const name = existing ?? 'contentmap.config.ts'
+    await writeFile(join(root, name), configTemplate(detected.contentDir), 'utf8')
+    result.created.push(name)
   }
 
   const samplePath = join(root, detected.contentDir, 'posts', 'hello-world.md')
@@ -79,7 +87,14 @@ export async function init(options: InitOptions): Promise<InitResult> {
   // the alias the first one had already added.
   const alias = await addTsconfigPath(root)
   if (alias === 'added') result.updated.push('tsconfig.json')
-  else if (alias === 'missing' && deno.status === 'missing') {
+  else if (alias === 'inherited') {
+    // SvelteKit's and Nuxt's own hints say where the alias goes for them.
+    if (detected.integration === undefined || detected.name === 'Vite') {
+      result.notes.push(
+        'tsconfig.json inherits its "paths", and an entry of its own would replace them all. Add "contentmap/generated" beside them, in the file it extends.'
+      )
+    }
+  } else if (alias === 'missing' && deno.status === 'missing') {
     result.notes.push(
       process.versions['deno'] === undefined
         ? 'Add "contentmap/generated": ["./.contentmap"] to compilerOptions.paths.'
@@ -211,7 +226,9 @@ const recent = posts.select('title', 'slug').sortBy('date', 'desc').limit(5).all
  * bundler in this space resolves generated output through it — including
  * Turbopack, which supports no plugins at all.
  */
-async function addTsconfigPath(root: string): Promise<'added' | 'present' | 'missing'> {
+async function addTsconfigPath(
+  root: string
+): Promise<'added' | 'present' | 'inherited' | 'missing'> {
   const path = join(root, 'tsconfig.json')
   const source = await readText(path)
   if (source === undefined) return 'missing'
@@ -222,19 +239,44 @@ async function addTsconfigPath(root: string): Promise<'added' | 'present' | 'mis
   const withPaths = /"paths"\s*:\s*\{/.exec(source)
   if (withPaths) {
     const at = withPaths.index + withPaths[0].length
-    const patched = `${source.slice(0, at)}\n      "contentmap/generated": ["./.contentmap"],${source.slice(at)}`
+    const rest = source.slice(at)
+    const patched = `${source.slice(0, at)}\n      "contentmap/generated": ["./.contentmap"]${commaBefore(rest)}${rest}`
     await writeFile(path, patched, 'utf8')
     return 'added'
   }
+  // TypeScript does not merge `paths`: one here would drop every alias the
+  // extended file defines, `$lib` in a SvelteKit project among them.
+  if (await inheritsPaths(path, source)) return 'inherited'
 
   const withCompiler = /"compilerOptions"\s*:\s*\{/.exec(source)
   if (withCompiler) {
     const at = withCompiler.index + withCompiler[0].length
-    const patched = `${source.slice(0, at)}\n    "paths": {\n      "contentmap/generated": ["./.contentmap"]\n    },${source.slice(at)}`
+    const rest = source.slice(at)
+    const patched = `${source.slice(0, at)}\n    "paths": {\n      "contentmap/generated": ["./.contentmap"]\n    }${commaBefore(rest)}${rest}`
     await writeFile(path, patched, 'utf8')
     return 'added'
   }
   return 'missing'
+}
+
+/** None before an empty object's closing brace, which is not valid JSON. */
+const commaBefore = (rest: string): string => (/^\s*\}/.test(rest) ? '' : ',')
+
+/** A tsconfig whose `extends` leads, through local files, to one with `paths`. */
+async function inheritsPaths(path: string, source: string, depth = 0): Promise<boolean> {
+  const list = /"extends"\s*:\s*(\[[^\]]*\]|"[^"]*")/.exec(source)?.[1] ?? ''
+  for (const [, target = ''] of list.matchAll(/"([^"]*)"/g)) {
+    // A package's, such as `astro/tsconfigs/strict`: those define none.
+    if (!target.startsWith('.') || depth > 5) continue
+    // Written by the framework, with its aliases, and absent until it has run.
+    if (/^\.\/\.(?:svelte-kit|nuxt)\//.test(target)) return true
+    const file = join(dirname(path), target.endsWith('.json') ? target : `${target}.json`)
+    const extended = await readText(file)
+    if (extended === undefined) continue
+    if (/"paths"\s*:/.test(extended)) return true
+    if (await inheritsPaths(file, extended, depth + 1)) return true
+  }
+  return false
 }
 
 /**
@@ -260,14 +302,11 @@ async function addDenoImport(
     if (withImports) {
       const at = withImports.index + withImports[0].length
       const rest = source.slice(at)
-      // No trailing comma before an empty object's closing brace: deno.json
-      // is JSON, and Deno rejects it.
-      const comma = /^\s*\}/.test(rest) ? '' : ','
-      patched = `${source.slice(0, at)}\n    ${entry}${comma}${rest}`
+      patched = `${source.slice(0, at)}\n    ${entry}${commaBefore(rest)}${rest}`
     } else if (open) {
       const at = open.index + open[0].length
-      const comma = /^\s*\}/.test(source.slice(at)) ? '' : ','
-      patched = `${source.slice(0, at)}\n  "imports": {\n    ${entry}\n  }${comma}${source.slice(at)}`
+      const rest = source.slice(at)
+      patched = `${source.slice(0, at)}\n  "imports": {\n    ${entry}\n  }${commaBefore(rest)}${rest}`
     }
     if (patched === undefined) return { status: 'missing', file }
     await writeFile(path, patched, 'utf8')
@@ -279,7 +318,7 @@ async function addDenoImport(
 async function addGitignore(root: string): Promise<boolean> {
   const path = join(root, '.gitignore')
   const source = (await readText(path)) ?? ''
-  if (source.split(/\r?\n/).some(line => line.trim() === '.contentmap')) return false
+  if (source.split(/\r?\n/).some(line => /^\/?\.contentmap\/?$/.test(line.trim()))) return false
   const next = source.endsWith('\n') || source === '' ? source : `${source}\n`
   await writeFile(path, `${next}\n# contentmap generated output\n.contentmap\n`, 'utf8')
   return true

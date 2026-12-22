@@ -89,7 +89,7 @@ import { restore } from '@orama/plugin-data-persistence'
 const db = await restore('json', await fetch('/search.json').then(r => r.text()))
 ```
 
-Orama keeps every document it indexes, returns one with every hit, and keeps a sort copy of every string besides, so left to itself it would ship whatever it indexes. The hook gives it a documents store that keeps only `store` and the ids, and tells it not to sort by anything else, so a field that is only in `fields` is indexed as terms and goes no further. A field's Orama type is read from its values (string, number, boolean, or a list of one; a date becomes its ISO string); pass `schema: { field: 'enum' }` and so on for the rest.
+Orama keeps every document it indexes, returns one with every hit, and keeps a sort copy of every string besides, so left to itself it would ship whatever it indexes. The hook gives it a documents store that keeps only `store` and the ids, and tells it not to sort by anything else, so a field that is only in `fields` is indexed as terms and goes no further. A field's Orama type is read from its values (string, number, boolean, or a list of one; a date becomes its ISO string); pass `schema: { field: 'enum' }` and so on for the rest. Content that is not in English needs `language: 'german'`, by Orama's name for it, or its words are split at every letter English does not have. `id` and `collection` are there to filter on, `where: { collection: 'posts' }`, and are not searched.
 
 ### `pagefind`
 
@@ -105,11 +105,13 @@ pagefind({
 
 A hit links to `/<_meta.path>` unless you pass `url: (doc, collection) => string`. `_meta.path` is unique within a collection, not across collections, so pass `url` when you index more than one: Pagefind keeps one page per URL, and a document whose URL an earlier one already has is left out, with a warning that names it. `url` and `filters` are given the whole document, so a filter field does not have to be in `fields` or `store`, and `language` (default `'en'`) picks Pagefind's stemmer.
 
-Two things this does that a hand-written hook usually does not.
+Three things this does that a hand-written hook usually does not.
 
 Pagefind's metadata is strictly flat strings, and frontmatter is full of dates and numbers. Hand it a `Date` and the service throws `invalid type: integer 3, expected a string`, failing the build with a message that names neither the document nor the field. Values are coerced first, dates to ISO.
 
 The bundle is taken with `getFiles()` and written through `ctx.writeFile`, not left to Pagefind's own `writeFiles()`. Writing it directly skips the byte-compare, the atomic write, and the watcher exemption — so a dev build would notice a directory full of new files and rebuild on its own output.
+
+Pagefind names its files by their content, so each build also deletes the index files an earlier one left in `out`. Otherwise the text of a page you deleted, edited or turned back into a draft would stay in your public directory. Files Pagefind did not make are left alone.
 
 ## Options
 

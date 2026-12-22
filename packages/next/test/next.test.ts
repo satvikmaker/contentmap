@@ -3,6 +3,7 @@ import { readFile, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { afterEach, beforeEach, describe, expect, vi } from 'vitest'
+import { Builder } from '../../contentmap/src/index.ts'
 import { fixtureTest, type Fixture } from '../../contentmap/test/helpers.ts'
 import { withContentmap } from '../src/index.ts'
 
@@ -69,7 +70,9 @@ describe('a function next.config', () => {
     )
     expect(typeof config).toBe('function')
 
-    const resolved = await config('phase-production-build', { defaultConfig: { basePath: '/docs' } })
+    const resolved = await config('phase-production-build', {
+      defaultConfig: { basePath: '/docs' }
+    })
     expect(resolved).toEqual({ reactStrictMode: true, basePath: '/docs' })
     // Next only compiles once the config resolves, so the content is there.
     expect(await readFile(join(fixture.dir, '.contentmap/posts/index.js'), 'utf8')).toContain('"a"')
@@ -168,7 +171,9 @@ describe('the project directory', () => {
     )
     process.chdir(join(fixture.dir, 'elsewhere'))
 
-    const loaded = (await import(/* @vite-ignore */ pathToFileURL(file).href)) as { default: unknown }
+    const loaded = (await import(/* @vite-ignore */ pathToFileURL(file).href)) as {
+      default: unknown
+    }
     await loaded.default
 
     expect(await built(fixture.dir)).toBe(true)
@@ -183,15 +188,18 @@ describe('the project directory', () => {
 })
 
 describe('one content build per next build', () => {
-  fixtureTest('a worker process of the process that built does not build again', async ({ fixture }) => {
-    // `next build` evaluates next.config again in each worker it starts: the
-    // content built four times under webpack, twice under Turbopack, and
-    // afterBuild ran each time.
-    await seed(fixture)
-    process.env[MARKER] = `${process.ppid}:${fixture.dir}`
-    await withContentmap({}, { root: fixture.dir, watch: false, logging: false })
-    expect(await built(fixture.dir)).toBe(false)
-  })
+  fixtureTest(
+    'a worker process of the process that built does not build again',
+    async ({ fixture }) => {
+      // `next build` evaluates next.config again in each worker it starts: the
+      // content built four times under webpack, twice under Turbopack, and
+      // afterBuild ran each time.
+      await seed(fixture)
+      process.env[MARKER] = `${process.ppid}:${fixture.dir}`
+      await withContentmap({}, { root: fixture.dir, watch: false, logging: false })
+      expect(await built(fixture.dir)).toBe(false)
+    }
+  )
 
   fixtureTest('nor does a worker thread of it', async ({ fixture }) => {
     // Turbopack's worker is a thread: the same pid, and a copy of the
@@ -200,8 +208,9 @@ describe('one content build per next build', () => {
     vi.resetModules()
     vi.doMock('node:worker_threads', () => ({ isMainThread: false }))
     try {
-      const inThread = ((await import('../src/index.ts')) as { withContentmap: typeof withContentmap })
-        .withContentmap
+      const inThread = (
+        (await import('../src/index.ts')) as { withContentmap: typeof withContentmap }
+      ).withContentmap
       process.env[MARKER] = `${process.pid}:${fixture.dir}`
       await inThread({}, { root: fixture.dir, watch: false, logging: false })
       expect(await built(fixture.dir)).toBe(false)
@@ -211,12 +220,15 @@ describe('one content build per next build', () => {
     }
   })
 
-  fixtureTest('the main thread does not mistake its own marker for a parent', async ({ fixture }) => {
-    await seed(fixture)
-    process.env[MARKER] = `${process.pid}:${fixture.dir}`
-    await withContentmap({}, { root: fixture.dir, watch: false, logging: false })
-    expect(await built(fixture.dir)).toBe(true)
-  })
+  fixtureTest(
+    'the main thread does not mistake its own marker for a parent',
+    async ({ fixture }) => {
+      await seed(fixture)
+      process.env[MARKER] = `${process.pid}:${fixture.dir}`
+      await withContentmap({}, { root: fixture.dir, watch: false, logging: false })
+      expect(await built(fixture.dir)).toBe(true)
+    }
+  )
 
   fixtureTest('the process that builds marks it for its workers', async ({ fixture }) => {
     await seed(fixture)
@@ -227,12 +239,15 @@ describe('one content build per next build', () => {
     await config
   })
 
-  fixtureTest('a marker for another project, or from further up, is not this build', async ({ fixture }) => {
-    await seed(fixture)
-    process.env[MARKER] = `${process.ppid}:/some/other/project`
-    await withContentmap({}, { root: fixture.dir, watch: false, logging: false })
-    expect(await built(fixture.dir)).toBe(true)
-  })
+  fixtureTest(
+    'a marker for another project, or from further up, is not this build',
+    async ({ fixture }) => {
+      await seed(fixture)
+      process.env[MARKER] = `${process.ppid}:/some/other/project`
+      await withContentmap({}, { root: fixture.dir, watch: false, logging: false })
+      expect(await built(fixture.dir)).toBe(true)
+    }
+  )
 
   fixtureTest('nor is one left by a process that is not the parent', async ({ fixture }) => {
     await seed(fixture)
@@ -240,6 +255,44 @@ describe('one content build per next build', () => {
     await withContentmap({}, { root: fixture.dir, watch: false, logging: false })
     expect(await built(fixture.dir)).toBe(true)
   })
+})
+
+describe('a custom server', () => {
+  /** Have Next's modules loaded, as the process that calls withContentmap has. */
+  function loaded(...files: string[]): () => void {
+    const cache = (Module as unknown as { _cache: Record<string, unknown> })._cache
+    const paths = files.map(file => `/app/node_modules/next/dist/${file}`)
+    for (const path of paths) cache[path] = {}
+    return () => {
+      for (const path of paths) delete cache[path]
+    }
+  }
+
+  for (const [what, nodeEnv, files, builds] of [
+    ['serving a build does not build again', 'production', ['server/next.js'], false],
+    ['in dev does', 'development', ['server/next.js'], true],
+    [
+      'is not a program that calls the build',
+      'production',
+      ['server/next.js', 'build/index.js'],
+      true
+    ]
+  ] as const) {
+    fixtureTest(what, async ({ fixture }) => {
+      // It loads next.config like `next start`, which never built, and where
+      // the content sources are not deployed it could not start.
+      await seed(fixture)
+      vi.stubEnv('NODE_ENV', nodeEnv)
+      const unload = loaded(...files)
+      try {
+        await withContentmap({}, { root: fixture.dir, watch: false, logging: false })
+      } finally {
+        unload()
+        vi.unstubAllEnvs()
+      }
+      expect(await built(fixture.dir)).toBe(builds)
+    })
+  }
 })
 
 describe('warnings', () => {
@@ -269,6 +322,71 @@ describe('warnings', () => {
       process.env['NODE_ENV'] = env
     }
   })
+})
+
+describe('the dev process', () => {
+  let env: string | undefined
+  beforeEach(() => {
+    env = process.env['NODE_ENV']
+    process.env['NODE_ENV'] = 'development'
+  })
+  afterEach(() => {
+    process.env['NODE_ENV'] = env
+  })
+
+  fixtureTest('leaves Ctrl-C to whoever owns the process', async ({ fixture }) => {
+    // Node exits on SIGINT only while nothing listens for it. `next dev` has
+    // a handler that exits; a custom server (`node server.js`) usually has
+    // none, and ours closed the watcher and left the server running, so it
+    // took a second Ctrl-C to stop it.
+    await seed(fixture)
+    const listening = () => [process.listenerCount('SIGINT'), process.listenerCount('SIGTERM')]
+    const before = listening()
+    // Nothing here could close a real watcher, which is rather the point.
+    const watch = vi.spyOn(Builder.prototype, 'watch').mockResolvedValue({} as never)
+    try {
+      await withContentmap({}, { root: fixture.dir, logging: false })
+      expect(watch).toHaveBeenCalled()
+      expect(listening()).toEqual(before)
+    } finally {
+      watch.mockRestore()
+    }
+  })
+
+  // The parent's id is 1 both for a child whose parent has exited and for one
+  // whose parent is process 1. Only the first is the orphan Next leaves
+  // behind; the second is `next dev` in a container, where content was never
+  // built and every import of contentmap/generated failed.
+  for (const [what, send, connected, builds] of [
+    ['builds when `next dev` is process 1 of a container', () => true, true, true],
+    ['builds when an init started a custom server', undefined, undefined, true],
+    ['does not build in an orphan', () => true, false, false]
+  ] as const) {
+    fixtureTest(what, async ({ fixture }) => {
+      await seed(fixture)
+      // A stand-in, because the real one cannot be changed everywhere: Node 22
+      // goes on answering `ppid` with the real id, and Deno refuses.
+      const stubs: Record<PropertyKey, unknown> = { ppid: 1, send, connected }
+      const real = process
+      vi.stubGlobal(
+        'process',
+        new Proxy(real, {
+          get: (target, key) => (key in stubs ? stubs[key] : Reflect.get(target, key))
+        })
+      )
+      let config: unknown
+      try {
+        expect(process.ppid).toBe(1)
+        config = withContentmap({}, { root: fixture.dir, watch: false, logging: false })
+      } finally {
+        // Before anything is awaited: Vitest talks to this process over the
+        // same channel, and whether to build is decided by now.
+        vi.stubGlobal('process', real)
+      }
+      await config
+      expect(await built(fixture.dir)).toBe(builds)
+    })
+  }
 })
 
 describe('drafts', () => {

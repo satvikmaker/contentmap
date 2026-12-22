@@ -1,2 +1,2 @@
-export { decode, encode } from './codec.ts'
+export { decode, encode, unencodable } from './codec.ts'
 export { TransformCache } from './transforms.ts'

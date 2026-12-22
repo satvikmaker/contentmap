@@ -45,7 +45,7 @@ The extension goes through the renderer's existing `extensions` option, so neith
 | `theme` | `'github-dark'` | A [bundled theme](https://shiki.style/themes), or `{ light, dark }`. |
 | `langs` | twelve common languages, below | The [languages](https://shiki.style/languages) to load. |
 | `transformers` | none | Shiki transformers, for example from `@shikijs/transformers`. |
-| `defaultLanguage` | `'text'` | The language for a fence that names none, or names one you did not load. Must be `'text'` or a language in `langs`. |
+| `defaultLanguage` | `'text'` | The language for a fence that names none. Must be `'text'` or a language in `langs`. |
 
 ## Light and dark
 
@@ -87,10 +87,10 @@ The default is `bash`, `css`, `html`, `javascript`, `json`, `jsx`, `markdown`, `
 
 Every language is a grammar that is parsed and held in memory, which is why this is a list rather than all of them. Narrowing it saves memory and start-up time, not install size; see [what it costs](#what-it-costs).
 
-**A fence in a language you did not load does not fail the build.** It falls back to `defaultLanguage`, which is plain text unless you change it. ` ```mermaid ` in a corpus of a thousand documents is content, not a configuration error.
+**A fence in a language you did not load does not fail the build.** It is rendered as plain text, whatever `defaultLanguage` is. ` ```mermaid ` in a corpus of a thousand documents is content, not a configuration error.
 
 <Aside type="caution">
-The fallback applies to unknown languages too. Set `defaultLanguage: 'typescript'` and a ` ```mermaid ` fence is highlighted as TypeScript. Leave it at `'text'` unless every bare fence in your content really is one language.
+`defaultLanguage` applies to every fence that names no language, terminal output and file trees included. Leave it at `'text'` unless every bare fence in your content really is one language.
 </Aside>
 
 A `defaultLanguage` that is not loaded is rejected when the config loads, not on whichever document first has a bare fence:

@@ -50,6 +50,10 @@ interface Session {
   /** Dev only: each collection's way to take a rebuild into its store. */
   collections: Map<string, Subscription>
   timer?: ReturnType<typeof setTimeout> | undefined
+  /** Rebuilds, one after another. */
+  rebuilding?: Promise<void>
+  /** One of them is waiting for the build before it to end. */
+  queued?: boolean
   /** A config file changed: the next rebuild reads the config again. */
   reload?: boolean
   /** The build last reported. load() runs per collection; one report is enough. */
@@ -191,7 +195,11 @@ export function contentmapLoader(options: AstroLoaderOptions = {}): ContentmapAs
    * back; a refresh calls load() without dropping them, so the previous one
    * is removed first.
    */
-  async function subscribe(context: AstroLoaderContext, session: Session, name: string): Promise<void> {
+  async function subscribe(
+    context: AstroLoaderContext,
+    session: Session,
+    name: string
+  ): Promise<void> {
     const watcher = context.watcher!
     session.collections.get(name)?.off()
     const onEvent = (path: string): void => {
@@ -225,24 +233,40 @@ export function contentmapLoader(options: AstroLoaderOptions = {}): ContentmapAs
     if (session.timer) clearTimeout(session.timer)
     session.timer = setTimeout(() => {
       session.timer = undefined
-      void (async () => {
-        try {
-          // One build at a time on a builder.
-          await session.build.catch(() => undefined)
-          if (session.reload) {
-            session.reload = false
-            await renew(session)
-          }
-          start(session)
-          const result = await session.build
-          for (const subscription of session.collections.values()) await subscription.refresh(result)
-        } catch (error) {
-          // A failed rebuild must not stop the next one; the next save is
-          // usually the fix.
-          context.logger.warn(`contentmap: rebuild failed: ${(error as Error).message}`)
-        }
-      })()
+      // One that has not started yet will read this change too. Two saves
+      // during a slow build used to wait for it side by side, and then each
+      // built again.
+      if (session.queued) return
+      session.queued = true
+      session.rebuilding = (session.rebuilding ?? Promise.resolve()).then(async () => {
+        // One build at a time on a builder.
+        await session.build.catch(() => undefined)
+        session.queued = false
+        await rebuild(session, context)
+      })
     }, 50)
+  }
+
+  async function rebuild(session: Session, context: AstroLoaderContext): Promise<void> {
+    const failed = (error: unknown): void =>
+      context.logger.warn(`contentmap: rebuild failed: ${(error as Error).message}`)
+    try {
+      if (session.reload) {
+        session.reload = false
+        await renew(session)
+      }
+      start(session)
+      const result = await session.build
+      for (const subscription of session.collections.values()) {
+        // A collection that is gone from the config must not keep the ones
+        // after it from their new content.
+        await subscription.refresh(result).catch(failed)
+      }
+    } catch (error) {
+      // A failed rebuild must not stop the next one; the next save is
+      // usually the fix.
+      failed(error)
+    }
   }
 
   /**

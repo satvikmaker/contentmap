@@ -111,7 +111,7 @@ Writing is careful in three ways:
 
 - **Byte-compare first.** A file whose bytes are unchanged is not rewritten, so its mtime does not move and your dev server does not fire a reload for nothing.
 - **Atomic.** Every generated file is written to a temporary file and renamed into place, so nothing ever reads half a module.
-- **Orphans are removed.** A document you deleted or renamed takes its module with it. Copied assets are tracked in a manifest and cleaned up the same way.
+- **Orphans are removed.** A document you deleted or renamed takes its module with it, and so does a collection. Copied assets are tracked in a manifest and cleaned up the same way.
 
 Module filenames come from document ids. A `/` becomes `__`, so `guides/getting-started` is written as `guides__getting-started.js`. Any other character that is not filename-safe is replaced and a short digest of the id appended, so `a b` and `a+b` get different files. The one residual clash, a file literally named `a__b` beside a folder `a` holding `b`, is reported as a `CM_MODULE_COLLISION` error naming both documents.
 
@@ -159,6 +159,8 @@ When a build finishes without errors, `afterBuild` hooks run with every document
     - v1.js
   - site/
     - index.js a `single` collection: the document itself, not a query
+  - json-schema/
+    - posts.json what a file of the collection may hold, for your editor
   - index.js re-exports every collection
   - index.d.ts types, inferred from your config
   - package.json `{ "type": "module" }`, so Node never guesses CommonJS

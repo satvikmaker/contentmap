@@ -119,7 +119,14 @@ export function http<T = unknown>(options: HttpLoaderOptions<T>): Loader {
         return handleFailure(ctx, snapshot, onError, `${response.status} ${response.statusText}`)
       }
 
-      const text = await response.text()
+      let text: string
+      try {
+        text = await response.text()
+      } catch (error) {
+        // The headers arrived and the connection dropped during the body:
+        // the same failed request as one that never connected.
+        return handleFailure(ctx, snapshot, onError, (error as Error).message)
+      }
       const digest = ctx.digest(text)
 
       // The digest, not the etag, decides whether anything changed.
@@ -159,8 +166,13 @@ export function http<T = unknown>(options: HttpLoaderOptions<T>): Loader {
 
       const etag = response.headers.get('etag')
       const lastModified = response.headers.get('last-modified')
+      // Removed when this response has none. Left from an older one, it was
+      // sent again with the next request, and a server that still knew it
+      // answered 304 for a payload that is not the one stored here.
       if (etag) ctx.meta.set('etag', etag)
+      else ctx.meta.delete('etag')
       if (lastModified) ctx.meta.set('lastModified', lastModified)
+      else ctx.meta.delete('lastModified')
       ctx.meta.set('digest', digest)
       ctx.meta.set('configDigest', ctx.config.configDigest)
       ctx.meta.set('fetchedAt', String(Date.now()))
@@ -172,7 +184,8 @@ export function http<T = unknown>(options: HttpLoaderOptions<T>): Loader {
 }
 
 /** Header names that carry a credential. */
-const CREDENTIAL_HEADER = /auth|token|secret|key|cookie|session|password|passwd|signature|credential/i
+const CREDENTIAL_HEADER =
+  /auth|token|secret|key|cookie|session|password|passwd|signature|credential/i
 
 /**
  * The credentials a request sends: credential-like headers (and the token

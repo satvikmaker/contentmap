@@ -2,10 +2,21 @@ import { readdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { cacheKey, stableStringify } from '../utils/digest.ts'
 import { readCacheFile, writeFileAtomic } from '../utils/fd.ts'
-import { decode, encode } from './codec.ts'
+import { cacheFileName } from '../utils/paths.ts'
+import { decode, encode, unencodable } from './codec.ts'
 
 type DocumentCache = Record<string, unknown>
 type CollectionCache = Record<string, DocumentCache>
+
+/**
+ * An object keyed by document id, with no prototype to find ids on: a
+ * document `constructor.md` had `Object` for its entry, and wrote its results
+ * onto it.
+ */
+function record(from?: unknown): CollectionCache {
+  const out = Object.create(null) as CollectionCache
+  return from && typeof from === 'object' ? Object.assign(out, from) : out
+}
 
 /**
  * On-disk cache for expensive work inside a transform.
@@ -25,6 +36,7 @@ export class TransformCache {
   #next = new Map<string, CollectionCache>()
   #dirty = new Set<string>()
   #warn: ((message: string) => void) | undefined
+  #warned = new Set<string>()
 
   constructor(dir: string, configDigest: string, warn?: (message: string) => void) {
     this.#dir = dir
@@ -32,17 +44,21 @@ export class TransformCache {
     this.#warn = warn
   }
 
-  keyFor(input: unknown, userKey: string | undefined): string {
-    return cacheKey(this.#configDigest, stableStringify(input), userKey ?? '')
+  keyFor(input: unknown, userKey: string | undefined, fn?: () => unknown): string {
+    // The function's own source, when no `key` names it. Two different
+    // computations over one input otherwise shared an entry: right on the
+    // build that ran both, and on every later one the first call got the
+    // second one's result.
+    const work = userKey ?? (fn === undefined ? '' : String(fn))
+    return cacheKey(this.#configDigest, stableStringify(input), work)
   }
 
   async #load(collection: string): Promise<CollectionCache> {
     const existing = this.#loaded.get(collection)
     if (existing) return existing
-    let parsed: CollectionCache = {}
     // Absent is a cold cache; corrupt is the same, but said out loud.
     const raw = await readCacheFile(this.#file(collection), this.#warn)
-    if (raw && typeof raw === 'object') parsed = raw as CollectionCache
+    const parsed: CollectionCache = record(raw)
     this.#loaded.set(collection, parsed)
     return parsed
   }
@@ -55,11 +71,11 @@ export class TransformCache {
     fn: () => Promise<T> | T,
     userKey?: string
   ): Promise<T> {
-    const key = this.keyFor(input, userKey)
+    const key = this.keyFor(input, userKey, fn)
     const stored = await this.#load(collection)
     const hit = stored[documentId]?.[key]
 
-    const target = this.#next.get(collection) ?? {}
+    const target = this.#next.get(collection) ?? record()
     this.#next.set(collection, target)
     const doc = target[documentId] ?? {}
     target[documentId] = doc
@@ -70,9 +86,24 @@ export class TransformCache {
     }
 
     const produced = await fn()
+    const problem = unencodable(produced)
+    if (problem !== undefined) {
+      // Computed again by every build, which is slow and right. Stored, it
+      // would be right on the build that computed it and wrong on the next.
+      this.#warnOnce(
+        `ctx.cache() in "${collection}" cannot store a result holding ${problem}, so it runs on every build. Return plain data from it.`
+      )
+      return produced
+    }
     doc[key] = encode(produced)
     this.#dirty.add(collection)
     return produced
+  }
+
+  #warnOnce(message: string): void {
+    if (this.#warned.has(message)) return
+    this.#warned.add(message)
+    this.#warn?.(message)
   }
 
   /**
@@ -85,7 +116,7 @@ export class TransformCache {
     const stored = await this.#load(collection)
     const kept = stored[documentId]
     if (!kept) return
-    const target = this.#next.get(collection) ?? {}
+    const target = this.#next.get(collection) ?? record()
     this.#next.set(collection, target)
     target[documentId] = kept
   }
@@ -120,16 +151,12 @@ export class TransformCache {
    */
   async pruneTo(names: readonly string[], dryRun = false): Promise<void> {
     if (dryRun) return
-    const keep = new Set(names.map(n => this.#basename(n)))
+    const keep = new Set(names.map(n => cacheFileName(n)))
     const present = await readdir(this.#dir).catch(() => [] as string[])
     for (const file of present) {
       if (!file.endsWith('.json') || keep.has(file.slice(0, -5))) continue
       await rm(join(this.#dir, file), { force: true })
     }
-  }
-
-  #basename(collection: string): string {
-    return collection.replace(/[^A-Za-z0-9_-]/g, '_')
   }
 
   reset(): void {
@@ -138,6 +165,6 @@ export class TransformCache {
   }
 
   #file(collection: string): string {
-    return join(this.#dir, `${this.#basename(collection)}.json`)
+    return join(this.#dir, `${cacheFileName(collection)}.json`)
   }
 }

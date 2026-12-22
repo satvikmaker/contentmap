@@ -25,16 +25,18 @@ describe('detect', () => {
   fixtureTest('finds each tool by its config filename', async ({ fixture }) => {
     for (const [file, source, tool] of [
       ['velite.config.ts', VELITE, 'velite'],
+      ['velite.config.mts', VELITE, 'velite'],
+      ['velite.config.cjs', VELITE, 'velite'],
       ['contentlayer.config.ts', CONTENTLAYER, 'contentlayer2'],
       ['content-collections.ts', CONTENT_COLLECTIONS, 'content-collections']
     ] as const) {
-      const dir = join(fixture.dir, tool)
+      const dir = join(fixture.dir, file)
       await mkdir(dir, { recursive: true })
       await writeFile(join(dir, file), source)
 
       const found = await detect(dir)
       expect(found?.tool, file).toBe(tool)
-      expect(found?.path).toContain(file)
+      expect(found?.path).toBe(join(dir, file))
     }
   })
 
@@ -108,61 +110,66 @@ describe('migrate cli', () => {
     expect(await fixture.read('CONTENTMAP-MIGRATION.md')).toContain('Migrating from velite')
   })
 
-  fixtureTest('names the integration to add, what to remove, and the config to delete', async ({
-    fixture
-  }) => {
-    // Migrating a real starter by hand, three things were missing from this
-    // output: the adapter to install, the packages that are now dead weight,
-    // and the old config — which `next build` type-checks and fails on.
-    await fixture.write(
-      'contentlayer.config.ts',
-      `import { defineDocumentType, makeSource } from 'contentlayer2/source-files'
+  fixtureTest(
+    'names the integration to add, what to remove, and the config to delete',
+    async ({ fixture }) => {
+      // Migrating a real starter by hand, three things were missing from this
+      // output: the adapter to install, the packages that are now dead weight,
+      // and the old config — which `next build` type-checks and fails on.
+      await fixture.write(
+        'contentlayer.config.ts',
+        `import { defineDocumentType, makeSource } from 'contentlayer2/source-files'
 const Post = defineDocumentType(() => ({ name: 'Post', filePathPattern: '**/*.md',
   contentType: 'data', fields: { title: { type: 'string', required: true } } }))
 export default makeSource({ contentDirPath: 'content', documentTypes: [Post] })
 `
-    )
-    await fixture.write(
-      'package.json',
-      JSON.stringify({
-        dependencies: { next: '15.5.12', contentlayer2: '0.5.8', 'next-contentlayer2': '0.5.8' }
-      })
-    )
+      )
+      await fixture.write(
+        'package.json',
+        JSON.stringify({
+          dependencies: { next: '15.5.12', contentlayer2: '0.5.8', 'next-contentlayer2': '0.5.8' }
+        })
+      )
 
-    const { out } = await cli(['--root', fixture.dir])
+      const { out } = await cli(['--root', fixture.dir])
 
-    expect(out).toContain('@contentmap/next')
-    expect(out).toContain('npm rm contentlayer2 next-contentlayer2')
-    expect(out).toContain('delete contentlayer.config.ts')
-  })
+      expect(out).toContain('@contentmap/next')
+      expect(out).toContain('npm rm contentlayer2 next-contentlayer2')
+      expect(out).toContain('delete contentlayer.config.ts')
+    }
+  )
 
-  fixtureTest('names the original contentlayer as contentlayer, not the fork', async ({
-    fixture
-  }) => {
-    // Both packages share a translator, and the CLI printed the translator's
-    // name: "Found a contentlayer2 config" and "Migrating from contentlayer2"
-    // for a project that had never installed contentlayer2.
-    await cp(join(FIXTURES, 'contentlayer-original'), fixture.dir, { recursive: true })
+  fixtureTest(
+    'names the original contentlayer as contentlayer, not the fork',
+    async ({ fixture }) => {
+      // Both packages share a translator, and the CLI printed the translator's
+      // name: "Found a contentlayer2 config" and "Migrating from contentlayer2"
+      // for a project that had never installed contentlayer2.
+      await cp(join(FIXTURES, 'contentlayer-original'), fixture.dir, { recursive: true })
 
-    const { code, out } = await cli(['--root', fixture.dir])
+      const { code, out } = await cli(['--root', fixture.dir])
 
-    expect(code).toBe(0)
-    expect(out).toContain('Found a contentlayer config')
-    expect(out).not.toContain('contentlayer2')
-    const report = await fixture.read('CONTENTMAP-MIGRATION.md')
-    expect(report).toContain('# Migrating from contentlayer\n')
-  })
+      expect(code).toBe(0)
+      expect(out).toContain('Found a contentlayer config')
+      expect(out).not.toContain('contentlayer2')
+      const report = await fixture.read('CONTENTMAP-MIGRATION.md')
+      expect(report).toContain('# Migrating from contentlayer\n')
+    }
+  )
 
-  fixtureTest('still names contentlayer2 when that is what the config imports', async ({
-    fixture
-  }) => {
-    await fixture.write('contentlayer.config.ts', CONTENTLAYER)
+  fixtureTest(
+    'still names contentlayer2 when that is what the config imports',
+    async ({ fixture }) => {
+      await fixture.write('contentlayer.config.ts', CONTENTLAYER)
 
-    const { out } = await cli(['--root', fixture.dir])
+      const { out } = await cli(['--root', fixture.dir])
 
-    expect(out).toContain('Found a contentlayer2 config')
-    expect(await fixture.read('CONTENTMAP-MIGRATION.md')).toContain('Migrating from contentlayer2')
-  })
+      expect(out).toContain('Found a contentlayer2 config')
+      expect(await fixture.read('CONTENTMAP-MIGRATION.md')).toContain(
+        'Migrating from contentlayer2'
+      )
+    }
+  )
 
   fixtureTest('never modifies the config it read', async ({ fixture }) => {
     await fixture.write('velite.config.ts', VELITE)
@@ -237,42 +244,63 @@ export default makeSource({ contentDirPath: 'content', documentTypes: [Post] })
     const report = join(fixture.dir, 'elsewhere', 'NOTES.md')
     await mkdir(join(fixture.dir, 'elsewhere'), { recursive: true })
 
-    const { code } = await cli(['--root', join(fixture.dir, 'project'), '-o', out, '--report', report])
+    const { code } = await cli([
+      '--root',
+      join(fixture.dir, 'project'),
+      '-o',
+      out,
+      '--report',
+      report
+    ])
 
     expect(code).toBe(0)
     expect(await fixture.read('elsewhere/contentmap.config.ts')).toContain('defineCollection')
     expect(await fixture.read('elsewhere/NOTES.md')).toContain('Migrating')
   })
 
-  fixtureTest('a config written into another directory still finds the content', async ({ fixture }) => {
-    // Collection directories are relative to the config file. Written to
-    // config/, the velite root `content` became config/content, and the
-    // build found no documents and passed.
-    await fixture.write('project/velite.config.ts', VELITE)
-    await fixture.write('project/content/hello.md', '---\ntitle: Hello\n---\n')
-    // config/ does not exist yet: the write failed with ENOENT and a stack.
+  fixtureTest(
+    'a config written into another directory still finds the content',
+    async ({ fixture }) => {
+      // Collection directories are relative to the config file. Written to
+      // config/, the velite root `content` became config/content, and the
+      // build found no documents and passed.
+      await fixture.write('project/velite.config.ts', VELITE)
+      await fixture.write('project/content/hello.md', '---\ntitle: Hello\n---\n')
+      // config/ does not exist yet: the write failed with ENOENT and a stack.
 
-    const { code, out } = await cli(['--root', join(fixture.dir, 'project'), '-o', 'config/contentmap.config.ts'])
-    expect(code).toBe(0)
-    expect(out).toContain('npx contentmap build --config config/contentmap.config.ts')
-    expect(await fixture.read('project/config/contentmap.config.ts')).toContain("root: '..'")
+      const { code, out } = await cli([
+        '--root',
+        join(fixture.dir, 'project'),
+        '-o',
+        'config/contentmap.config.ts'
+      ])
+      expect(code).toBe(0)
+      expect(out).toContain('npx contentmap build --config config/contentmap.config.ts')
+      expect(await fixture.read('project/config/contentmap.config.ts')).toContain("root: '..'")
 
-    const builder = createBuilder({ root: join(fixture.dir, 'project'), config: 'config/contentmap.config.ts' })
-    try {
-      const result = await builder.build()
-      expect(result.errors).toBe(0)
-      expect(builder.documentsOf('posts')).toHaveLength(1)
-    } finally {
-      await builder.close()
+      const builder = createBuilder({
+        root: join(fixture.dir, 'project'),
+        config: 'config/contentmap.config.ts'
+      })
+      try {
+        const result = await builder.build()
+        expect(result.errors).toBe(0)
+        expect(builder.documentsOf('posts')).toHaveLength(1)
+      } finally {
+        await builder.close()
+      }
     }
-  })
+  )
 
   fixtureTest('never writes over the original config', async ({ fixture }) => {
     // The report path was not checked at all: `--report velite.config.ts`
     // replaced the original with the notes, which then said the original
     // was not modified.
     await fixture.write('velite.config.ts', VELITE)
-    for (const args of [['--report', 'velite.config.ts'], ['-o', 'velite.config.ts', '--force']]) {
+    for (const args of [
+      ['--report', 'velite.config.ts'],
+      ['-o', 'velite.config.ts', '--force']
+    ]) {
       const { code, err } = await cli(['--root', fixture.dir, ...args])
       expect(code, args.join(' ')).toBe(1)
       expect(err).toContain('original config')
@@ -280,6 +308,41 @@ export default makeSource({ contentDirPath: 'content', documentTypes: [Post] })
     }
     const { code } = await cli(['--root', fixture.dir, '-o', 'same.ts', '--report', 'same.ts'])
     expect(code).toBe(1)
+  })
+
+  fixtureTest('refuses to put the report over a file that is not one', async ({ fixture }) => {
+    await fixture.write('velite.config.ts', VELITE)
+    await fixture.write('NOTES.md', '# My notes\n')
+
+    const { code, err } = await cli(['--root', fixture.dir, '--report', 'NOTES.md'])
+    expect(code).toBe(1)
+    expect(err).toContain('NOTES.md already exists')
+    expect(await fixture.read('NOTES.md')).toBe('# My notes\n')
+    // Refused before anything was written, the config included.
+    await expect(fixture.read('contentmap.config.ts')).rejects.toThrow()
+
+    // A report from the last run is not in the way of the next.
+    expect((await cli(['--root', fixture.dir])).code).toBe(0)
+    expect((await cli(['--root', fixture.dir, '-o', 'other.config.ts'])).code).toBe(0)
+    expect((await cli(['--root', fixture.dir, '--report', 'NOTES.md', '--force'])).code).toBe(0)
+    expect(await fixture.read('NOTES.md')).toContain('# Migrating from velite')
+  })
+
+  fixtureTest('finishes whatever package.json holds', async ({ fixture }) => {
+    // Read last, to word the install line. One that did not parse ended the
+    // run in a stack trace, with the config already written.
+    await fixture.write('velite.config.ts', VELITE)
+    const manifest = JSON.stringify({ dependencies: { velite: '1', next: '16' } })
+
+    await fixture.write('package.json', `\uFEFF${manifest}`)
+    const marked = await cli(['--root', fixture.dir])
+    expect(marked.code).toBe(0)
+    expect(marked.out).toContain('npm rm velite')
+
+    await fixture.write('package.json', '{ "dependencies": {')
+    const broken = await cli(['--root', fixture.dir, '--force'])
+    expect(broken.code).toBe(0)
+    expect(broken.out).toContain('npx contentmap build')
   })
 
   fixtureTest('rejects an unknown flag rather than ignoring it', async ({ fixture }) => {

@@ -67,6 +67,22 @@ describe('minisearch', () => {
     expect(raw).toContain('Estuary')
   })
 
+  fixtureTest('warns about a field no document has', async ({ fixture }) => {
+    await seed(
+      fixture,
+      `miniSearch({ collections: [posts], fields: ['titel', 'content'], store: ['title', 'id'], out: 'public/search.json' })`
+    )
+    const logs: string[] = []
+    const builder = createBuilder({ root: fixture.dir })
+    builder.on(event => {
+      if (event.type === 'log' && event.level === 'warn') logs.push(event.message)
+    })
+    await builder.build()
+    expect(logs.filter(log => log.includes('no document has'))).toEqual([
+      expect.stringContaining('`titel`')
+    ])
+  })
+
   fixtureTest('warns when asked to store the corpus', async ({ fixture }) => {
     await seed(
       fixture,
@@ -162,6 +178,59 @@ describe('minisearch', () => {
     expect(warnings).toContain('processTerm')
     expect(warnings).toContain('searchOptions.boostDocument')
     expect(warnings).toContain('loadJSON')
+  })
+
+  fixtureTest('indexes a date the same on every machine', async ({ fixture }) => {
+    // MiniSearch turned a Date into text with toString(), which is the local
+    // time: `2026-01-01` was indexed as 31 December 2025 in New York, and
+    // under "Standard" and "Time" everywhere.
+    await fixture.write(
+      'contentmap.config.ts',
+      `import { defineConfig, defineCollection } from ${JSON.stringify(CORE)}
+import { miniSearch } from ${JSON.stringify(SEARCH)}
+import { z } from 'zod'
+const posts = defineCollection({
+  directory: 'content', include: '**/*.md',
+  schema: z.object({ title: z.string(), date: z.coerce.date(), seen: z.array(z.coerce.date()) })
+})
+export default defineConfig({
+  collections: { posts },
+  afterBuild: miniSearch({ collections: [posts], fields: ['title', 'date', 'seen'], store: ['date'], out: 'public/search.json' })
+})
+`
+    )
+    await fixture.write(
+      'content/a.md',
+      '---\ntitle: Estuary\ndate: 2026-01-01\nseen: [2024-03-01]\n---\n'
+    )
+
+    const zone = process.env.TZ
+    const written: string[] = []
+    try {
+      for (const TZ of ['America/New_York', 'Asia/Tokyo']) {
+        process.env.TZ = TZ
+        const result = await createBuilder({ root: fixture.dir }).build()
+        expect(result.diagnostics.filter(d => d.severity === 'error')).toEqual([])
+        written.push(await fixture.read('public/search.json'))
+      }
+    } finally {
+      if (zone === undefined) delete process.env.TZ
+      else process.env.TZ = zone
+    }
+    expect(written[0]).toBe(written[1])
+
+    const { options, index } = JSON.parse(written[0]!)
+    const { default: MiniSearch } = await import('minisearch')
+    const search = MiniSearch.loadJSON(JSON.stringify(index), options)
+    expect(search.search('2026').map(hit => hit.id)).toEqual(['posts/a'])
+    expect(search.search('jan').map(hit => hit.id)).toEqual(['posts/a'])
+    expect(search.search('mar 2024', { combineWith: 'AND' }).map(hit => hit.id)).toEqual([
+      'posts/a'
+    ])
+    expect(search.search('2025')).toEqual([])
+    expect(search.search('time')).toEqual([])
+    // What a hit carries is the ISO form, as it was.
+    expect(search.search('estuary')[0]!['date']).toBe('2026-01-01T00:00:00.000Z')
   })
 })
 
@@ -272,6 +341,97 @@ describe('orama', () => {
     const found = await search(db, { term: 'pelican' })
     expect(found.hits.map(hit => hit.document)).toEqual([
       { id: 'posts/a', collection: 'posts', title: 'Estuary' }
+    ])
+  })
+
+  fixtureTest('searches the fields asked for, not the id and collection', async ({ fixture }) => {
+    // The hook declares both so they can be filtered on, and Orama searches
+    // everything declared as text. Every id starts with the collection's
+    // name, so a visitor typing "posts" was given every post there is.
+    await seed(
+      fixture,
+      `orama({ collections: [posts], fields: ['title', 'content'], store: ['title'], out: 'public/orama.json' })`
+    )
+    await fixture.write('content/c.md', '---\ntitle: Fences\n---\nhow to set the posts')
+    await createBuilder({ root: fixture.dir }).build()
+
+    const { restore } = await import('@orama/plugin-data-persistence')
+    const { search } = await import('@orama/orama')
+    const db = await restore('json', await fixture.read('public/orama.json'))
+    const ids = async (query: object) =>
+      (await search(db, query as never)).hits.map(hit => hit.id).sort()
+
+    expect(await ids({ term: 'posts' })).toEqual(['posts/c'])
+    // Still there to filter, group and count by.
+    expect(await ids({ term: 'pelican', where: { collection: 'posts' } })).toEqual(['posts/a'])
+    expect(await ids({ term: 'pelican', where: { collection: 'notes' } })).toEqual([])
+    const { facets } = await search(db, { term: '', facets: { collection: {} } } as never)
+    expect(facets?.['collection']?.values).toEqual({ posts: 3 })
+  })
+
+  fixtureTest('searches content that is not in English', async ({ fixture }) => {
+    // Orama splits words by language. As English, a Russian page has no
+    // words at all, so nothing in it could be found.
+    const build = async (options: string) => {
+      await seed(
+        fixture,
+        `orama({ collections: [posts], fields: ['title', 'content'], store: ['title'], ${options} out: 'public/orama.json' })`
+      )
+      await fixture.write('content/ru.md', '---\ntitle: Привет\n---\nБыстрая лиса прыгает')
+      const result = await createBuilder({ root: fixture.dir }).build()
+      expect(result.diagnostics.filter(d => d.severity === 'error')).toEqual([])
+      const { restore } = await import('@orama/plugin-data-persistence')
+      const { search } = await import('@orama/orama')
+      const db = await restore('json', await fixture.read('public/orama.json'))
+      return (await search(db, { term: 'лиса' } as never)).hits.map(hit => hit.id)
+    }
+    expect(await build('')).toEqual([])
+    expect(await build("language: 'russian',")).toEqual(['posts/ru'])
+  })
+
+  fixtureTest('searches a dotted field', async ({ fixture }) => {
+    // Orama reads `author.name` as a path into the document. The hook hands
+    // it a flat record with a key of that name, so it found nothing there and
+    // indexed nothing, without a word: no error, and no hits either.
+    await fixture.write(
+      'contentmap.config.ts',
+      `import { defineConfig, defineCollection } from ${JSON.stringify(CORE)}
+import { orama } from ${JSON.stringify(SEARCH)}
+import { z } from 'zod'
+const posts = defineCollection({
+  directory: 'content', include: '**/*.md',
+  schema: z.object({ title: z.string(), author: z.object({ name: z.string(), born: z.number() }), content: z.string() })
+})
+export default defineConfig({
+  collections: { posts },
+  afterBuild: orama({ collections: [posts], fields: ['title', 'author.name', 'author.born', '_meta.path'], store: ['title', '_meta.path'], out: 'public/orama.json' })
+})
+`
+    )
+    await fixture.write(
+      'content/birds/a.md',
+      `---\ntitle: Estuary\nauthor: { name: Rachel, born: 1907 }\n---\n${PROSE}`
+    )
+    const result = await createBuilder({ root: fixture.dir }).build()
+    expect(result.diagnostics.filter(d => d.severity === 'error')).toEqual([])
+
+    const { restore } = await import('@orama/plugin-data-persistence')
+    const { search } = await import('@orama/orama')
+    const db = await restore('json', await fixture.read('public/orama.json'))
+    const found = async (query: object) =>
+      (await search(db, query as never)).hits.map(hit => hit.document)
+    const hit = {
+      id: 'posts/birds/a',
+      collection: 'posts',
+      title: 'Estuary',
+      '_meta.path': 'birds/a'
+    }
+
+    expect(await found({ term: 'rachel' })).toEqual([hit])
+    expect(await found({ term: 'birds', properties: ['_meta.path'] })).toEqual([hit])
+    expect(await found({ term: '', where: { 'author.born': { lt: 1950 } } })).toEqual([hit])
+    expect(await found({ term: '', sortBy: { property: '_meta.path', order: 'ASC' } })).toEqual([
+      hit
     ])
   })
 
@@ -445,6 +605,48 @@ export default defineConfig({
       ['/hello', 'Post'],
       ['/other', 'Other']
     ])
+  })
+
+  fixtureTest('removes the pages an earlier build indexed', async ({ fixture }) => {
+    // Pagefind names a page's file after its content, so an edited, deleted
+    // or unpublished page left its old file in the public directory for good,
+    // with its whole text in it: a draft indexed by `contentmap dev` went out
+    // with the next deploy from that checkout.
+    await fixture.write(
+      'contentmap.config.ts',
+      `import { defineConfig, defineCollection } from ${JSON.stringify(CORE)}
+import { pagefind } from ${JSON.stringify(SEARCH)}
+import { z } from 'zod'
+const posts = defineCollection({
+  directory: 'content', include: '**/*.md',
+  schema: z.object({ title: z.string(), draft: z.boolean().default(false), content: z.string() }),
+  draft: post => post.draft
+})
+export default defineConfig({
+  collections: { posts },
+  afterBuild: pagefind({ collections: [posts], fields: ['title', 'content'], store: ['title'], filters: ['title'], out: 'public/pagefind' })
+})
+`
+    )
+    await fixture.write('content/a.md', `---\ntitle: Estuary\n---\n${PROSE}`)
+    await fixture.write('content/b.md', '---\ntitle: Launch\ndraft: true\n---\nnot announced yet')
+    await createBuilder({ root: fixture.dir, drafts: true }).build()
+
+    const bundle = join(fixture.dir, 'public/pagefind')
+    expect((await fragments(bundle)).map(record => record.url)).toEqual(['/a', '/b'])
+    // Files Pagefind did not make are not ours to delete, wherever they are.
+    await fixture.write('public/pagefind/notes.txt', 'mine')
+    await fixture.write('public/pagefind/fragment/notes.txt', 'mine')
+
+    await createBuilder({ root: fixture.dir }).build()
+
+    const { readdir } = await import('node:fs/promises')
+    const left = await readdir(bundle, { recursive: true })
+    const made = (kind: string) => left.filter(name => name.endsWith(kind)).length
+    expect([made('.pf_fragment'), made('.pf_index'), made('.pf_filter'), made('.pf_meta')]).toEqual(
+      [1, 1, 1, 1]
+    )
+    expect(left.filter(name => name.endsWith('notes.txt'))).toHaveLength(2)
   })
 
   fixtureTest('coerces metadata Pagefind would otherwise reject', async ({ fixture }) => {

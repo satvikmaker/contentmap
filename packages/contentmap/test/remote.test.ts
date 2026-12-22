@@ -234,6 +234,43 @@ describe('remote collections', () => {
     expect(logs.some(l => l.includes('last successful fetch'))).toBe(true)
   })
 
+  fixtureTest('a connection dropped during the body is a failed request', async ({ fixture }) => {
+    const script = `(() => { let n = 0; return async () => {
+      n++
+      if (n === 1) return new Response(${JSON.stringify(RECORDS)}, { status: 200 })
+      return new Response(new ReadableStream({
+        start: c => { c.enqueue(new TextEncoder().encode('{"items":[')); c.error(new Error('socket hang up')) }
+      }))
+    } })()`
+    await fixture.write('contentmap.config.ts', config(scriptedLoader(script)))
+    const builder = createBuilder({ root: fixture.dir })
+    await builder.build()
+    const logs: string[] = []
+    builder.on(e => void (e.type === 'log' && logs.push(e.message)))
+    const second = await builder.build()
+    expect([second.errors, second.documents]).toEqual([0, 2])
+    expect(
+      logs.some(l => l.includes('socket hang up') && l.includes('last successful fetch'))
+    ).toBe(true)
+  })
+
+  fixtureTest('forgets an etag the latest response did not send', async ({ fixture }) => {
+    const script = `(() => { let n = 0; return async (_u, init) => {
+      n++
+      ;(globalThis.__cmSent ??= []).push(init.headers['If-None-Match'])
+      const items = [{ slug: 'v1', version: String(n), notes: '' }]
+      return new Response(JSON.stringify({ items }), n === 1 ? { headers: { etag: '"one"' } } : {})
+    } })()`
+    await fixture.write('contentmap.config.ts', config(scriptedLoader(script)))
+    const builder = createBuilder({ root: fixture.dir })
+    for (let i = 0; i < 3; i++) await builder.build()
+    expect((globalThis as { __cmSent?: unknown[] }).__cmSent).toEqual([
+      undefined,
+      '"one"',
+      undefined
+    ])
+  })
+
   fixtureTest('onError "fail" stops the build instead', async ({ fixture }) => {
     const script = `async () => { throw new Error('network down') }`
     await fixture.write(
@@ -386,13 +423,15 @@ export default defineConfig({ collections: { items } })
     )
   })
 
-  fixtureTest('reads the environment once per collection, not once per record', async ({ fixture }) => {
-    // Each record was screened by its own screenForSecrets() call, and each
-    // call enumerated process.env twice, which crosses into C++ per variable:
-    // 10,000 records spent about 1.5 s there, against 40 ms for the walk.
-    await fixture.write(
-      'contentmap.config.ts',
-      `import { defineConfig, defineCollection } from ${JSON.stringify(SRC)}
+  fixtureTest(
+    'reads the environment once per collection, not once per record',
+    async ({ fixture }) => {
+      // Each record was screened by its own screenForSecrets() call, and each
+      // call enumerated process.env twice, which crosses into C++ per variable:
+      // 10,000 records spent about 1.5 s there, against 40 ms for the walk.
+      await fixture.write(
+        'contentmap.config.ts',
+        `import { defineConfig, defineCollection } from ${JSON.stringify(SRC)}
 const schema = { '~standard': { version: 1, vendor: 'test', validate: (value) => ({ value }) } }
 const items = defineCollection({
   name: 'items', schema,
@@ -406,26 +445,27 @@ const items = defineCollection({
 })
 export default defineConfig({ collections: { items } })
 `
-    )
-    const original = process.env
-    let enumerations = 0
-    process.env = new Proxy(
-      { ...original },
-      {
-        ownKeys: target => {
-          enumerations++
-          return Reflect.ownKeys(target)
+      )
+      const original = process.env
+      let enumerations = 0
+      process.env = new Proxy(
+        { ...original },
+        {
+          ownKeys: target => {
+            enumerations++
+            return Reflect.ownKeys(target)
+          }
         }
+      )
+      try {
+        const result = await createBuilder({ root: fixture.dir }).build()
+        expect(result.documents).toBe(1000)
+      } finally {
+        process.env = original
       }
-    )
-    try {
-      const result = await createBuilder({ root: fixture.dir }).build()
-      expect(result.documents).toBe(1000)
-    } finally {
-      process.env = original
+      expect(enumerations).toBeLessThan(100)
     }
-    expect(enumerations).toBeLessThan(100)
-  })
+  )
 
   describe('a value that only looks like a credential', () => {
     const DOCS = JSON.stringify({
@@ -435,7 +475,9 @@ export default defineConfig({ collections: { items } })
       ]
     })
     const withPolicy = (policy?: string): string =>
-      config(scriptedLoader(`async () => new Response(${JSON.stringify(DOCS)}, { status: 200 })`)).replace(
+      config(
+        scriptedLoader(`async () => new Response(${JSON.stringify(DOCS)}, { status: 200 })`)
+      ).replace(
         'collections: { releases } }',
         `collections: { releases }${policy === undefined ? '' : `, onSecretPattern: '${policy}'`} }`
       )
@@ -788,7 +830,112 @@ describe("remote collections share the file path's invariants", () => {
   })
 })
 
+describe('a loader that returns the wrong thing', () => {
+  const mine = (load: string) => config(`{ name: 'mine', load: ${load} }`)
+
+  fixtureTest('is an error that names it, not a crash', async ({ fixture }) => {
+    for (const [load, got] of [
+      ['() => [{ id: "x", data: {}, digest: "1" }]', 'an array'],
+      ['() => undefined', 'undefined'],
+      ['() => ({ items: [] })', 'object']
+    ] as const) {
+      await fixture.write('contentmap.config.ts', mine(load))
+      const result = await createBuilder({ root: fixture.dir }).build()
+      expect(result.diagnostics).toMatchObject([
+        {
+          code: 'CM_LOADER',
+          collection: 'releases',
+          message: `Loader "mine" must return an object with \`records\`, got ${got}`
+        }
+      ])
+    }
+  })
+
+  fixtureTest('costs only the records that are wrong', async ({ fixture }) => {
+    await fixture.write(
+      'contentmap.config.ts',
+      mine(
+        '() => ({ records: [null, { id: "x", data: { slug: "x", version: "1", notes: "" }, digest: "1" }] })'
+      )
+    )
+    const result = await createBuilder({ root: fixture.dir }).build()
+    expect(result.documents).toBe(1)
+    expect(result.diagnostics.map(d => d.message)).toEqual([
+      expect.stringContaining('Record 0 from loader "mine" has id undefined')
+    ])
+  })
+
+  fixtureTest('sees an edit to a record without a digest', async ({ fixture }) => {
+    await fixture.write(
+      'contentmap.config.ts',
+      mine(
+        `() => ({ records: [{ id: 7, data: { slug: 'x', version: globalThis.__cmVersion, notes: '' } }] })`
+      )
+    )
+    const builder = createBuilder({ root: fixture.dir })
+    const build = async (version: string) => {
+      ;(globalThis as { __cmVersion?: string }).__cmVersion = version
+      const { cacheHits, diagnostics } = await builder.build()
+      expect(diagnostics).toEqual([])
+      return [cacheHits, builder.documentsOf('releases')[0]?.['version']]
+    }
+    expect(await build('one')).toEqual([0, 'one'])
+    expect(await build('one')).toEqual([1, 'one'])
+    expect(await build('two')).toEqual([0, 'two'])
+  })
+})
+
+describe('what a loader logs', () => {
+  fixtureTest('never shows a credential it declared', async ({ fixture }) => {
+    // Its errors were redacted and its log lines were not.
+    await fixture.write(
+      'contentmap.config.ts',
+      config(`{ name: 'mine', load: ctx => {
+        ctx.secret('correct-horse-battery')
+        for (const level of ['info', 'warn', 'debug']) ctx.logger[level]('GET /x?key=correct-horse-battery')
+        return { records: [], fromCache: false }
+      } }`)
+    )
+    const builder = createBuilder({ root: fixture.dir })
+    const logs: string[] = []
+    builder.on(e => void (e.type === 'log' && logs.push(e.message)))
+    await builder.build()
+    expect(logs.filter(l => l.startsWith('GET'))).toEqual(Array(3).fill('GET /x?key=[redacted]'))
+  })
+})
+
 describe('cache hygiene', () => {
+  fixtureTest('a transform cannot change what the loader stored', async ({ fixture }) => {
+    await fixture.write(
+      'contentmap.config.ts',
+      `import { defineConfig, defineCollection, http } from ${JSON.stringify(SRC)}
+import { z } from 'zod'
+const posts = defineCollection({
+  loader: http({
+    url: 'https://example.invalid/x', id: r => r.id, revalidate: { seconds: 3600 },
+    fetch: async () => new Response(JSON.stringify([{ id: 'a', tags: ['one'], seo: { keys: [] } }]))
+  }),
+  schema: z.looseObject({}),
+  transform: doc => {
+    doc.tags.push('added')
+    doc.seo.keys.push('added')
+    return doc
+  }
+})
+export default defineConfig({ collections: { posts } })
+`
+    )
+    for (let i = 0; i < 3; i++) {
+      const builder = createBuilder({ root: fixture.dir })
+      expect((await builder.build()).errors).toBe(0)
+      // One more `added` each build, read back from the snapshot.
+      expect(builder.documentsOf('posts')[0]).toMatchObject({
+        tags: ['one', 'added'],
+        seo: { keys: ['added'] }
+      })
+    }
+  })
+
   fixtureTest('removes caches for collections that leave the config', async ({ fixture }) => {
     const two =
       `import { defineConfig, defineCollection, http } from ${JSON.stringify(SRC)}\n` +

@@ -15,7 +15,7 @@ Options
       --root <path>     Project directory (default: cwd)
   -o, --out <path>      Where to write (default: contentmap.config.ts)
       --report <path>   Where to write the notes (default: CONTENTMAP-MIGRATION.md)
-      --force           Overwrite an existing config
+      --force           Overwrite an existing config, or a file at --report
       --dry-run         Print the result, write nothing
   -h, --help            Show this message
 `.trim()
@@ -107,13 +107,23 @@ export async function run(argv: readonly string[] = process.argv.slice(2)): Prom
     return 1
   }
 
+  // Only the config was checked, so `--report README.md` replaced the README.
+  // A report from an earlier run is replaced as it always was.
+  if (values.force !== true && (await exists(reportPath)) && !(await isReport(reportPath))) {
+    process.stderr.write(
+      `${reportPath} already exists and is not a migration report. ` +
+        'Pass --report with another path, or --force to replace it.\n'
+    )
+    return 1
+  }
+
   // `-o config/contentmap.config.ts` before config/ exists failed with ENOENT.
   await mkdir(dirname(outPath), { recursive: true })
   await mkdir(dirname(reportPath), { recursive: true })
   await writeFile(outPath, result.config, 'utf8')
   await writeFile(
     reportPath,
-    `# Migrating from ${found.name}\n\n` +
+    `${REPORT_TITLE}${found.name}\n\n` +
       `Generated from \`${relative(root, found.path)}\`. ` +
       'Your original config was not modified.\n\n' +
       report,
@@ -143,12 +153,12 @@ export async function run(argv: readonly string[] = process.argv.slice(2)): Prom
   // Git Bash reads `config\contentmap.config.ts` as `configcontentmap.config.ts`.
   const elsewhere = outPath !== resolve(root, 'contentmap.config.ts')
   const command = relative(root, outPath).split(sep).join('/')
-  process.stdout.write(`  Then:    npx contentmap build${elsewhere ? ` --config ${command}` : ''}\n`)
+  process.stdout.write(
+    `  Then:    npx contentmap build${elsewhere ? ` --config ${command}` : ''}\n`
+  )
   // The original config is deliberately left alone, and a project that
   // type-checks its own files — `next build` does — fails on it until it goes.
-  process.stdout.write(
-    `  Finally: delete ${relative(root, found.path)} once the build passes\n`
-  )
+  process.stdout.write(`  Finally: delete ${relative(root, found.path)} once the build passes\n`)
   return 0
 }
 
@@ -177,14 +187,18 @@ const REPLACED = [
 ]
 
 async function projectPackages(root: string): Promise<{ adapter?: string; remove: string[] }> {
-  const manifest = await readFile(join(root, 'package.json'), 'utf8').then(
-    text =>
-      JSON.parse(text) as {
-        dependencies?: Record<string, string>
-        devDependencies?: Record<string, string>
-      },
-    () => undefined
-  )
+  const manifest = await readFile(join(root, 'package.json'), 'utf8')
+    .then(
+      text =>
+        // npm reads past a byte order mark, which JSON.parse does not.
+        JSON.parse(text.replace(/^\uFEFF/, '')) as {
+          dependencies?: Record<string, string>
+          devDependencies?: Record<string, string>
+        } | null
+    )
+    // None there, or not JSON. The config is written by now, and this only
+    // words the advice under it, so it is no reason to end in a stack trace.
+    .catch(() => undefined)
   if (!manifest) return { remove: [] }
   const deps = { ...manifest.dependencies, ...manifest.devDependencies }
   const adapter = ADAPTERS.find(([name]) => deps[name] !== undefined)?.[1]
@@ -192,6 +206,16 @@ async function projectPackages(root: string): Promise<{ adapter?: string; remove
     ...(adapter === undefined ? {} : { adapter }),
     remove: REPLACED.filter(name => deps[name] !== undefined)
   }
+}
+
+/** How every report starts, and how one is told from a file of the user's. */
+const REPORT_TITLE = '# Migrating from '
+
+async function isReport(path: string): Promise<boolean> {
+  return readFile(path, 'utf8').then(
+    text => text.startsWith(REPORT_TITLE),
+    () => false
+  )
 }
 
 async function exists(path: string): Promise<boolean> {

@@ -1,6 +1,10 @@
+import { posix } from 'node:path'
 import {
+  booleanOf,
   callsTo,
+  declarationOf,
   elementsOf,
+  entriesOf,
   parse,
   prop,
   resolveArray,
@@ -8,10 +12,11 @@ import {
   short,
   stringOf,
   text,
-  ts
+  ts,
+  unwrap
 } from '../ts.ts'
 import type { CollectionPlan, ConfigProp, EmitPlan } from '../emit.ts'
-import { afterBuildValue, type HookSource } from '../hook.ts'
+import { afterBuildValue, documentsOf, type HookSource } from '../hook.ts'
 import type { Note } from '../types.ts'
 
 /**
@@ -77,17 +82,44 @@ export function migrateContentCollections(file: ts.SourceFile): EmitPlan {
     const single = isSingleton(file, element)
 
     const plan: CollectionPlan = { key, name, fields: [] }
-    const directory = stringOf(prop(object, 'directory'))
-    if (directory !== undefined) plan.directory = directory
-    const include = literalOrList(prop(object, 'include'))
-    if (include !== undefined) plan.include = include
-    const exclude = literalOrList(prop(object, 'exclude'))
-    if (exclude !== undefined) plan.exclude = exclude
-    const parser = stringOf(prop(object, 'parser'))
+    // `directory: `${CONTENT}/posts`` is as usual as a plain string, and was
+    // left out without a word: the build stopped on a collection with no
+    // directory, or built the files `exclude` was there to keep out.
+    for (const option of ['directory', 'include', 'exclude'] as const) {
+      const expr = prop(object, option)
+      if (!expr) continue
+      const literal = option === 'directory' ? stringOf(expr) : literalOrList(expr)
+      Object.assign(plan, { [option]: literal ?? { code: text(expr) } })
+      carry.push(expr)
+    }
+    const parserExpr = prop(object, 'parser')
+    const parser = stringOf(parserExpr)
     if (parser !== undefined) plan.parser = parser
-    const typeName = stringOf(prop(object, 'typeName'))
+    else if (parserExpr) {
+      notes.push({
+        kind: 'manual',
+        collection: key,
+        subject: 'parser',
+        message: `\`${short(parserExpr)}\` was not carried over, so its files are read by their extension`,
+        hint:
+          'Write it with `defineParser` from contentmap: `{ name, extensions, hasBody, parse }`, where ' +
+          '`parse({ content, path })` returns `{ data, body }`. content-collections passed it the text alone ' +
+          'and took the data, with the body in `data.content`.'
+      })
+    }
+    const typeNameExpr = prop(object, 'typeName')
+    const typeName = stringOf(typeNameExpr)
     if (typeName !== undefined) plan.typeName = typeName
-    if (single) plan.single = true
+    else if (typeNameExpr) {
+      notes.push({
+        kind: 'review',
+        collection: key,
+        subject: 'typeName',
+        message: `is computed (\`${short(typeNameExpr)}\`), so the type is named after the collection instead`,
+        hint: 'Set `typeName` to the string it evaluates to if your code imports the type.'
+      })
+    }
+    if (single) singleton(plan, object, notes, carry)
 
     const schema = prop(object, 'schema')
     if (schema) {
@@ -103,6 +135,21 @@ export function migrateContentCollections(file: ts.SourceFile): EmitPlan {
       const lifted = functionSchema(schema, implicitContent)
       plan.schema = lifted?.code ?? text(schema)
       carry.push(schema)
+      // A schema that is one already is lifted as it stands, `content` or
+      // not, and content-collections still adds the body to it, with a
+      // deprecation warning. Every page reading `post.content` goes blank.
+      if (lifted === undefined && implicitContent && leavesOutContent(file, schema)) {
+        notes.push({
+          kind: 'manual',
+          collection: key,
+          subject: 'schema',
+          message:
+            'does not declare `content`, which content-collections put on every document anyway; contentmap does not',
+          hint:
+            'Add `content: z.string()` to it if the transform or your pages read the body from ' +
+            '`content`. In a transform it is also `ctx.body`.'
+        })
+      }
       if (lifted !== undefined) {
         notes.push({
           kind: 'review',
@@ -110,7 +157,9 @@ export function migrateContentCollections(file: ts.SourceFile): EmitPlan {
           subject: 'schema',
           message:
             'was a function returning the shape; contentmap takes the schema itself, so it became a `z.object()`' +
-            (lifted.addedContent ? ', with the `content` field content-collections added to it' : ''),
+            (lifted.addedContent
+              ? ', with the `content` field content-collections added to it'
+              : ''),
           hint:
             'The `z` in it is now the zod this config imports.' +
             (lifted.addedContent
@@ -134,7 +183,7 @@ export function migrateContentCollections(file: ts.SourceFile): EmitPlan {
           collection: key,
           subject: 'transform',
           message,
-          hint: 'contentmap\'s `documents()` returns a promise. Make that function async and await it.'
+          hint: "contentmap's `documents()` returns a promise. Make that function async and await it."
         })
       }
       if (adapted.changes.some(change => change !== 'meta')) {
@@ -146,7 +195,7 @@ export function migrateContentCollections(file: ts.SourceFile): EmitPlan {
             .filter(change => change !== 'meta')
             .map(change => CONTEXT_CHANGES[change])
             .join('; ')}`,
-          hint: 'contentmap\'s `documents()` returns a promise, and its `cache(input, fn)` calls `fn` with no arguments.'
+          hint: "contentmap's `documents()` returns a promise, and its `cache(input, fn)` calls `fn` with no arguments."
         })
       }
       const original = text(node)
@@ -176,7 +225,15 @@ export function migrateContentCollections(file: ts.SourceFile): EmitPlan {
       // `transform: transform(doc) { … }` — a config that did not parse.
       // Applied after `declare`, whose offsets all sit past the method name.
       const asValue = methodAsFunction(node, declared)
-      const rewritten = uses ? asValue.replace(own, context.expression) : asValue
+      // `md` there and `.md` here, so the dot comes off where the value is read.
+      const rewritten = uses
+        ? asValue
+            .replace(
+              new RegExp(`${own.source}\\.extension\\b`, 'g'),
+              `${context.expression}.extension.slice(1)`
+            )
+            .replace(own, context.expression)
+        : asValue
       plan.transform = rewritten
       if (rewritten !== original || adapted.changes.includes('meta')) {
         notes.push({
@@ -184,7 +241,10 @@ export function migrateContentCollections(file: ts.SourceFile): EmitPlan {
           collection: key,
           subject: 'transform',
           message: '`_meta` was moved from the document onto the context',
-          hint: 'The field names are identical; only the owner changed.'
+          hint:
+            'The field names are identical, and so are the values but for two: `extension` has its dot ' +
+            "here (`.md`, not `md`), and the `path` of an `index` file at the top of the directory is `''`, " +
+            "not `'index'`."
         })
       }
       // A transform written elsewhere and named here is carried over as it
@@ -235,14 +295,14 @@ export function migrateContentCollections(file: ts.SourceFile): EmitPlan {
       carry.push(onSuccess)
       hooks.push({
         fn: onSuccess,
-        comment: `the ${key} documents content-collections passed to onSuccess`,
-        argument: (names, ctx) => `${ctx}.documents('${names.get(key) ?? key}')`
+        comment: `the ${key} ${single ? 'document' : 'documents'} content-collections passed to onSuccess`,
+        argument: (names, ctx) => documentsOf({ key, single }, names, ctx)
       })
       notes.push({
         kind: 'review',
         collection: key,
         subject: 'onSuccess',
-        message: "became an `afterBuild` hook, called with this collection's documents",
+        message: `became an \`afterBuild\` hook, called with this collection's ${single ? 'document' : 'documents'}`,
         hint: 'It now runs once every collection is written, rather than just this one.'
       })
     }
@@ -342,7 +402,10 @@ function ownMeta(node: ts.Expression): RegExp | undefined {
     if (rest && ts.isIdentifier(rest.name)) names.push(rest.name.text)
   }
   if (names.length === 0) return undefined
-  return new RegExp(`(?<![\\w$.])(?:${names.map(n => n.replace(/\$/g, '\\$')).join('|')})\\._meta\\b`, 'g')
+  return new RegExp(
+    `(?<![\\w$.])(?:${names.map(n => n.replace(/\$/g, '\\$')).join('|')})\\._meta\\b`,
+    'g'
+  )
 }
 
 /** A transform's source, rewritten, back as a node to read. */
@@ -400,14 +463,16 @@ function adaptContext(node: ts.Expression): Adapted {
   const bound = new Map<string, string>()
   if (second && ts.isObjectBindingPattern(second.name)) {
     for (const element of second.name.elements) {
-      if (ts.isIdentifier(element.name)) bound.set(element.name.text, (element.propertyName ?? element.name).getText())
+      if (ts.isIdentifier(element.name))
+        bound.set(element.name.text, (element.propertyName ?? element.name).getText())
     }
   }
   const memberOf = (call: ts.CallExpression): string | undefined => {
     const callee = call.expression
     if (ts.isIdentifier(callee)) return bound.get(callee.text)
     if (context !== undefined && ts.isPropertyAccessExpression(callee)) {
-      if (ts.isIdentifier(callee.expression) && callee.expression.text === context) return callee.name.text
+      if (ts.isIdentifier(callee.expression) && callee.expression.text === context)
+        return callee.name.text
     }
     return undefined
   }
@@ -416,12 +481,16 @@ function adaptContext(node: ts.Expression): Adapted {
   if (first && ts.isObjectBindingPattern(first.name)) {
     const elements = first.name.elements
     const index = elements.findIndex(
-      element => !element.dotDotDotToken && !element.initializer && (element.propertyName ?? element.name).getText() === '_meta'
+      element =>
+        !element.dotDotDotToken &&
+        !element.initializer &&
+        (element.propertyName ?? element.name).getText() === '_meta'
     )
     const element = elements[index]
     if (element) {
       const local = element.name
-      const binding = ts.isIdentifier(local) && local.text === 'meta' ? 'meta' : `meta: ${local.getText()}`
+      const binding =
+        ts.isIdentifier(local) && local.text === 'meta' ? 'meta' : `meta: ${local.getText()}`
       let placed = true
       if (!second) {
         edits.push({ start: end(first), end: end(first), text: `, { ${binding} }` })
@@ -453,7 +522,9 @@ function adaptContext(node: ts.Expression): Adapted {
         else edits.push({ start: start(first.name), end: end(first.name), text: '{}' })
         changes.add('meta')
       } else {
-        manual.push('`_meta` is destructured from the document, which contentmap does not put it on')
+        manual.push(
+          '`_meta` is destructured from the document, which contentmap does not put it on'
+        )
       }
     }
   }
@@ -468,7 +539,9 @@ function adaptContext(node: ts.Expression): Adapted {
           if (enclosing === fn) needsAsync = true
           changes.add('documents')
         } else {
-          manual.push(`\`${short(child)}\` is inside a function that is not async, and returns a promise in contentmap`)
+          manual.push(
+            `\`${short(child)}\` is inside a function that is not async, and returns a promise in contentmap`
+          )
         }
         // The arguments are a collection; nothing inside needs rewriting.
         return
@@ -478,8 +551,15 @@ function adaptContext(node: ts.Expression): Adapted {
         if (input && compute) {
           const literal = functionLike(compute)
           if (!literal) {
-            const callee = ts.isIdentifier(compute) || ts.isPropertyAccessExpression(compute) ? text(compute) : `(${text(compute)})`
-            edits.push({ start: start(compute), end: end(compute), text: `() => ${callee}(${text(input)})` })
+            const callee =
+              ts.isIdentifier(compute) || ts.isPropertyAccessExpression(compute)
+                ? text(compute)
+                : `(${text(compute)})`
+            edits.push({
+              start: start(compute),
+              end: end(compute),
+              text: `() => ${callee}(${text(input)})`
+            })
             changes.add('cache')
             visit(input)
             return
@@ -539,7 +619,10 @@ function isAwaited(node: ts.Node): boolean {
 }
 
 function isAsync(node: ts.Node): boolean {
-  return ts.canHaveModifiers(node) && (ts.getModifiers(node)?.some(m => m.kind === ts.SyntaxKind.AsyncKeyword) ?? false)
+  return (
+    ts.canHaveModifiers(node) &&
+    (ts.getModifiers(node)?.some(m => m.kind === ts.SyntaxKind.AsyncKeyword) ?? false)
+  )
 }
 
 /** The innermost function `node` is written in, stopping at `outer`. */
@@ -625,7 +708,9 @@ function contextFor(node: ts.Expression): ContextUse {
   // No context at all, which is how most of these are written: the context is
   // rarely needed until `_meta` moves onto it.
   const first = fn.parameters[0]
-  const name = first && ts.isIdentifier(first.name) ? first.name.text : 'doc'
+  // `({ content, ...post }) => … post._meta …` keeps its pattern. Named `doc`
+  // like a function with no parameter at all, it lost `content` and `post`.
+  const name = !first ? 'doc' : ts.isIdentifier(first.name) ? first.name.text : first.getText()
   return {
     expression: 'ctx.meta',
     declare: source => {
@@ -682,6 +767,43 @@ function functionSchema(
     : { code: `z.object(${called})`, addedContent: false }
 }
 
+/**
+ * Whether a schema is an object, spelled where it can be read, with no
+ * `content` in it.
+ *
+ * Only `x.object({ … })` and what is chained on it, for the libraries that
+ * drop a field the schema does not name. One that cannot be read all the way
+ * down, or that lets other fields through, may well have it.
+ */
+function leavesOutContent(
+  file: ts.SourceFile,
+  node: ts.Expression | undefined,
+  depth = 0
+): boolean {
+  const inner = unwrap(node)
+  if (!inner || depth > 20) return false
+  if (ts.isIdentifier(inner)) {
+    return leavesOutContent(file, declarationOf(file, inner.text)?.initializer, depth + 1)
+  }
+  if (!ts.isCallExpression(inner) || !ts.isPropertyAccessExpression(inner.expression)) return false
+  const { expression: target, name } = inner.expression
+  const lacks = (shape: ts.ObjectLiteralExpression | undefined): boolean => {
+    if (!shape) return false
+    let followed = true
+    const entries = entriesOf(file, shape, () => (followed = false))
+    return followed && !entries.some(entry => entry.name === 'content')
+  }
+  if (ts.isIdentifier(target) && declarationOf(file, target.text) === undefined) {
+    return name.text === 'object' && lacks(resolveObject(file, inner.arguments[0]))
+  }
+  if (!leavesOutContent(file, target, depth + 1)) return false
+  if (name.text === 'extend') return lacks(resolveObject(file, inner.arguments[0]))
+  if (name.text === 'merge') return leavesOutContent(file, inner.arguments[0], depth + 1)
+  return ['describe', 'omit', 'partial', 'pick', 'refine', 'strip', 'superRefine'].includes(
+    name.text
+  )
+}
+
 function declaresContent(shape: ts.ObjectLiteralExpression): boolean {
   return shape.properties.some(
     property =>
@@ -730,6 +852,37 @@ function renamed(node: ts.Node, from: string, to: string): string | undefined {
     code = code.slice(0, spot.getStart() - start) + to + code.slice(spot.getEnd() - start)
   }
   return code
+}
+
+/**
+ * A singleton names its one file, `filePath`, where a collection has a
+ * directory and a pattern. contentmap has only the second form, and the
+ * config was refused without it.
+ */
+function singleton(
+  plan: CollectionPlan,
+  object: ts.ObjectLiteralExpression,
+  notes: Note[],
+  carry: ts.Node[]
+): void {
+  plan.single = true
+  const filePath = prop(object, 'filePath')
+  if (filePath) {
+    const path = stringOf(filePath)
+    plan.directory = path === undefined ? '.' : posix.dirname(posix.normalize(path))
+    plan.include = path === undefined ? { code: text(filePath) } : posix.basename(path)
+    carry.push(filePath)
+  }
+  const optional = prop(object, 'optional')
+  if (optional && booleanOf(optional) !== false) {
+    notes.push({
+      kind: 'manual',
+      collection: plan.key,
+      subject: 'optional',
+      message: 'has no equivalent: a `single` collection fails the build when its file is missing',
+      hint: 'If the file can be missing, remove `single: true` and read the first document, if any.'
+    })
+  }
 }
 
 /** `defineSingleton(...)` means one document, which contentmap spells `single`. */

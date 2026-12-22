@@ -160,10 +160,89 @@ describe('per-call options', () => {
     expect(html).toContain('<br>')
   })
 
+  it('sees an options object that changed since the last call', async () => {
+    // The instance was remembered by the object alone, so one object changed
+    // from document to document kept rendering as it had for the first.
+    const renderer = { breaks: true }
+    const c = withRenderer('one\ntwo')
+    expect(await c.markdown({ renderer })).toBe('<p>one<br>two</p>\n')
+    renderer.breaks = false
+    expect(await c.markdown({ renderer })).toBe('<p>one\ntwo</p>\n')
+  })
+
   it('refuses something that is not options', async () => {
     // In an async function, as a transform is: marked renders synchronously,
     // so the error leaves ctx.markdown() as a throw, not a rejection.
     const call = async () => withRenderer('# A').markdown({ renderer: 'breaks' })
     await expect(call()).rejects.toThrow(/takes markdown\(\) options/)
+  })
+})
+
+describe('an async marked extension', () => {
+  // marked waits between reading a document and rendering it when an
+  // extension is async, as a highlighter often is, and a build renders many
+  // documents at once. They shared one list of taken ids, so whichever page
+  // rendered second had `## Intro` as `intro-1`, and which page that was
+  // changed from build to build.
+  const slow = {
+    async: true,
+    async walkTokens() {
+      await new Promise(resolve => setTimeout(resolve, 2))
+    }
+  }
+
+  it('does not leak heading ids between documents rendered together', async () => {
+    const renderer = markdown({ extensions: [slow] })
+    const pages = await Promise.all(
+      ['a', 'b', 'c'].map(path =>
+        renderer.toHtml({ body: '## Intro\n\n<h2>Intro</h2>', path, meta })
+      )
+    )
+    const page = '<h2 id="intro">Intro</h2>\n<h2 id="intro-1">Intro</h2>'
+    expect(pages).toEqual([page, page, page])
+  })
+
+  it('does not with per-call options either', async () => {
+    const renderer = markdown({ extensions: [slow] })
+    const call = { breaks: true }
+    const pages = await Promise.all(
+      ['a', 'b'].map(path => renderer.toHtml({ body: '## Intro', path, meta }, call))
+    )
+    expect(pages).toEqual(['<h2 id="intro">Intro</h2>\n', '<h2 id="intro">Intro</h2>\n'])
+  })
+})
+
+describe('an extension that renders headings', () => {
+  // The heading id extension was added last, and marked asks the last
+  // renderer first, so with headingIds on, its default, a heading renderer
+  // in `extensions` was never called and nothing said so.
+  const linked = {
+    renderer: {
+      heading({ depth, tokens }: { depth: number; tokens: unknown[] }): string | false {
+        if (depth !== 2) return false
+        const { parser } = this as unknown as { parser: { parseInline(t: unknown[]): string } }
+        return `<h2 class="linked">${parser.parseInline(tokens)}</h2>\n`
+      }
+    }
+  }
+
+  it('is used, and its headings get an id', async () => {
+    const c = createTransformContext({
+      meta,
+      body: '## Get *started*\n\n### Install',
+      path: '/tmp/a.md',
+      renderer: markdown({ extensions: [linked as never] }),
+      logger: { info() {}, warn() {}, debug() {} }
+    })
+    expect(await c.markdown()).toBe(
+      '<h2 id="get-started" class="linked">Get <em>started</em></h2>\n<h3 id="install">Install</h3>\n'
+    )
+    expect(flat(await c.toc()).map(entry => entry.id)).toEqual(['get-started', 'install'])
+  })
+
+  it('keeps an id it writes itself', async () => {
+    const own = { renderer: { heading: () => '<h2 id="mine">Mine</h2>\n' } }
+    const html = await markdown({ extensions: [own] }).toHtml({ body: '## Other', path: 'a', meta })
+    expect(html).toBe('<h2 id="mine">Mine</h2>\n')
   })
 })

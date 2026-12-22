@@ -5,7 +5,7 @@ sidebar:
   order: 2
 ---
 
-Everything contentmap does as of 1.5, grouped by what it's for. **Since** is the release that introduced a feature; the [release history](/contentmap/docs/project/release-history/) has the detail of each one. What's being built next is on the [roadmap](/contentmap/roadmap/).
+Everything contentmap does as of 1.6, grouped by what it's for. **Since** is the release that introduced a feature; the [release history](/contentmap/docs/project/release-history/) has the detail of each one. What's being built next is on the [roadmap](/contentmap/roadmap/).
 
 ## Content in
 
@@ -24,7 +24,8 @@ Everything contentmap does as of 1.5, grouped by what it's for. **Since** is the
 | Any Standard Schema validator | zod, valibot, arktype and effect, all four tested for parity | 0.1 | [Schemas](/contentmap/docs/guides/schemas/) |
 | Fails the build by default | A document that violates its schema stops the build instead of being emitted | 0.1 | [Schemas](/contentmap/docs/guides/schemas/) |
 | Severity policies | `onValidationError` and `onUnknownField` choose between failing, warning, skipping and ignoring | 0.1 | [Schemas](/contentmap/docs/guides/schemas/) |
-| A strict config | `defineConfig` rejects options that don't exist, so a typo is an error rather than a silent default | 0.2 | [Configuration](/contentmap/docs/reference/configuration/) |
+| Completion for data files | A JSON Schema per collection, so an editor completes and checks YAML and JSON files as you type | 1.6 | [Collections](/contentmap/docs/guides/collections/#completion-in-your-editor) |
+| A strict config | The types refuse an option that doesn't exist, and a build warns about one (since 1.6), so a typo is never a silent default | 0.2 | [Configuration](/contentmap/docs/reference/configuration/) |
 | Diagnostics | Grouped by kind, with code frames, did-you-mean hints and `--json` output for CI | 0.1 | [Diagnostics and CI](/contentmap/docs/guides/diagnostics-and-ci/) |
 
 ## Output and querying
@@ -52,6 +53,7 @@ Everything contentmap does as of 1.5, grouped by what it's for. **Since** is the
 | Markdown with marked | `@contentmap/markdown`, with heading ids and a table of contents | 0.1 | [@contentmap/markdown](/contentmap/docs/packages/markdown/) |
 | remark and rehype | `@contentmap/unified` runs your plugins; `[plugin, options]` tuples since 1.1 | 0.1 | [@contentmap/unified](/contentmap/docs/packages/unified/) |
 | MDX | `@contentmap/mdx` compiles JSX, component imports and value exports at build time | 0.4 | [@contentmap/mdx](/contentmap/docs/packages/mdx/) |
+| Images in MDX | `mdx({ assets: true })` copies the files a document refers to, sized like those in Markdown | 1.6 | [@contentmap/mdx](/contentmap/docs/packages/mdx/#assets) |
 | mdx-bundler compatibility | `compat: 'mdx-bundler'` renders under `getMDXComponent`, so existing pages port unchanged | 1.1 | [@contentmap/mdx](/contentmap/docs/packages/mdx/) |
 | Syntax highlighting | `@contentmap/shiki` colours code at build time with VS Code grammars, light and dark | 0.5 | [@contentmap/shiki](/contentmap/docs/packages/shiki/) |
 

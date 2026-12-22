@@ -151,6 +151,26 @@ describe('shiki highlighting', () => {
     expect(unknown).not.toMatch(/<span style="color:#[0-9A-Fa-f]{6}">const/)
   })
 
+  it('reads a language whatever its case', async () => {
+    // ```JSON, ```JS and ```Bash are common, and GitHub highlights them. Shiki
+    // knows its languages in lower case only, so they came out as plain text.
+    for (const lang of ['TS', 'TypeScript', 'JS']) {
+      expect(await render(`\`\`\`${lang}\nconst a = 1\n\`\`\``)).toMatch(
+        /<span style="color:#[0-9A-Fa-f]{6}">const/
+      )
+    }
+  })
+
+  it('colours terminal output in an ansi fence', async () => {
+    // `ansi` is built into Shiki rather than a grammar, so it is never in the
+    // list of loaded ones and `langs` does not take it. Its fences were plain
+    // text, with the colour codes printed in it.
+    const html = await render('```ansi\n\u001b[32mpassed\u001b[0m\n```')
+
+    expect(html).toMatch(/<span style="color:#[0-9A-Fa-f]{6}">passed</)
+    expect(html).not.toContain('[32m')
+  })
+
   it('honours a language alias', async () => {
     // `js` and `javascript` are the same grammar, and people write both.
     const html = await render('```js\nconst a = 1\n```')

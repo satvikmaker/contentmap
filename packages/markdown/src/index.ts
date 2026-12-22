@@ -23,8 +23,9 @@ export interface MarkdownOptions {
 export function markdown(options: MarkdownOptions = {}): Renderer {
   const configured = create(options)
   // One instance per options object a transform passes, so a constant reused
-  // across documents builds once.
-  const perCall = new WeakMap<object, Marked>()
+  // across documents builds once. With the options it was built from, since
+  // the object may have been changed since.
+  const perCall = new WeakMap<object, { marked: Marked; from: MarkdownOptions }>()
 
   return {
     name: 'marked',
@@ -34,14 +35,15 @@ export function markdown(options: MarkdownOptions = {}): Renderer {
      * `ctx.mdx(options)` does for MDX.
      */
     toHtml(input: RenderInput, callOptions?: unknown): string {
-      if (callOptions === undefined) return configured.parse(input.body) as string
+      if (callOptions === undefined) return alone(configured, options).parse(input.body) as string
       const call = perCallOptions(callOptions)
-      let marked = perCall.get(call)
-      if (!marked) {
-        marked = create({ ...options, ...call })
-        perCall.set(call, marked)
+      const from = { ...options, ...call }
+      let known = perCall.get(call)
+      if (!known || !same(known.from, from)) {
+        known = { marked: create(from), from }
+        perCall.set(call, known)
       }
-      return marked.parse(input.body) as string
+      return alone(known.marked, from).parse(input.body) as string
     }
     // No `headings()`: core derives the table of contents from this HTML,
     // through the render it already memoises. A second reading of the
@@ -57,9 +59,33 @@ function create(options: MarkdownOptions): Marked {
     breaks: options.breaks ?? false,
     async: false
   })
+  const { renderer, hooks } = headingIdExtension()
+  const headingIds = options.headingIds ?? true
+  // marked asks the renderer added last first, so this one goes in before the
+  // extensions: one that renders headings itself is the one to ask. Its
+  // headings get an id from the hooks, unless it wrote one.
+  if (headingIds) marked.use({ renderer })
   if (options.extensions) marked.use(...options.extensions)
-  if (options.headingIds ?? true) marked.use(headingIdExtension())
+  if (headingIds) marked.use({ hooks })
   return marked
+}
+
+/**
+ * An instance no other document is part-way through.
+ *
+ * Rendering is synchronous, so one instance serves every document in turn,
+ * until an extension is async: marked then waits between reading a document
+ * and rendering it, another document starts, and the two would share the
+ * heading ids taken so far.
+ */
+function alone(marked: Marked, options: MarkdownOptions): Marked {
+  return marked.defaults.async ? create(options) : marked
+}
+
+/** Do these set every option to the same value? */
+function same(a: MarkdownOptions, b: MarkdownOptions): boolean {
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)]) as Set<keyof MarkdownOptions>
+  return [...keys].every(key => a[key] === b[key])
 }
 
 /** What `ctx.markdown({ renderer })` handed over, checked to be options at all. */
@@ -74,7 +100,7 @@ function perCallOptions(value: unknown): MarkdownOptions & object {
   return value as MarkdownOptions
 }
 
-function headingIdExtension(): MarkedExtension {
+function headingIdExtension(): Required<Pick<MarkedExtension, 'renderer' | 'hooks'>> {
   const seen = new Map<string, number>()
   return {
     hooks: {

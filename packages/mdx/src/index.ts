@@ -1,7 +1,9 @@
 import { readFile } from 'node:fs/promises'
 import { basename, dirname } from 'node:path'
 import { compile } from '@mdx-js/mdx'
-import type { MdxCompiler, RenderInput } from 'contentmap'
+import type { MdxCompiler, MdxHost, RenderInput } from 'contentmap'
+import { copyAssets } from './assets.ts'
+import { textAsHtml } from './text.ts'
 
 export interface MdxOptions {
   /** remark plugins, applied before the MDX AST is turned into JSX. */
@@ -10,6 +12,21 @@ export interface MdxOptions {
   rehypePlugins?: readonly unknown[]
   /** recma plugins, applied to the resulting JavaScript AST. */
   recmaPlugins?: readonly unknown[]
+  /**
+   * How to read a document. `'detect'`, the default, reads a `.md` file as
+   * plain Markdown, where JSX and expressions are not syntax and are dropped,
+   * and any other as MDX. `'mdx'` reads every document as MDX, for content
+   * that keeps its components in `.md` files.
+   */
+  format?: 'detect' | 'mdx' | 'md'
+  /**
+   * Copy the files a document refers to with a relative URL, as
+   * `ctx.markdown()` does: `![](./cover.png)` becomes the public URL of the
+   * copy, with the image's width and height. HTML elements only, whether
+   * written as Markdown or as `<img src="./cover.png" />`. Default false,
+   * which leaves every URL as written.
+   */
+  assets?: boolean
   /**
    * Development build: adds source positions so errors point at the `.mdx`
    * file rather than at generated code.
@@ -75,34 +92,32 @@ export interface MdxOptions {
 const MACHINE_INDEPENDENT_BASE = 'file:///'
 
 export function mdx(options: MdxOptions = {}): MdxCompiler {
+  // `ctx.mdx()` and `ctx.toc()` for one document are one compile. Core hands
+  // both the same input object, which is gone once the document is built.
+  const known = new WeakMap<RenderInput, Promise<Read>>()
+  const once = (input: RenderInput): Promise<Read> => {
+    let reading = known.get(input)
+    if (!reading) {
+      reading = read(input, options)
+      known.set(input, reading)
+    }
+    return reading
+  }
+
   return {
     name: 'mdx',
-    async compile(input: RenderInput, callOptions?: unknown): Promise<string> {
+    async toHtml(input: RenderInput): Promise<string | undefined> {
+      return isMdx(input, options) ? (await once(input)).html : undefined
+    },
+    async compile(input: RenderInput, callOptions?: unknown, host?: MdxHost): Promise<string> {
       const merged = { ...options, ...(callOptions as MdxOptions | undefined) }
-      const imports: Import[] = []
-      const awaits: (number | undefined)[] = []
-      // MDX bakes `baseUrl` into a function body that imports anything, and
-      // without one `run()` must be given it or throws. The document's own
-      // URL, as 1.2.1 used, put the build machine's directory into every such
-      // document. A fixed `file:///` names no machine and keeps `run(code,
-      // runtime)` working with no `baseUrl`. It never resolves anything that
-      // matters: MDX leaves bare and `node:` specifiers and full URLs as
-      // written, and the relative ones it would resolve against it are
-      // refused below. Not for `program`, where MDX would resolve
-      // `./note.jsx` against it before esbuild could bundle the real file.
-      const settings = (outputFormat: 'function-body' | 'program') => ({
-        outputFormat,
-        ...(outputFormat === 'function-body' ? { baseUrl: MACHINE_INDEPENDENT_BASE } : {}),
-        development: merged.development ?? false,
-        ...(merged.remarkPlugins ? { remarkPlugins: merged.remarkPlugins as never } : {}),
-        // Last, so it also sees an import a user's plugin added.
-        rehypePlugins: [...(merged.rehypePlugins ?? []), collectEsm(imports, awaits)] as never,
-        ...(merged.recmaPlugins ? { recmaPlugins: merged.recmaPlugins as never } : {})
-      })
-      // The path is passed so plugins and error messages can name the real
-      // file rather than an anonymous buffer.
-      const source = { value: await asInFile(input), path: input.path }
-      const body = String(await compile(source, settings('function-body')))
+      // Files are copied only for a document whose code is used, so one read
+      // for its text alone is a separate compile.
+      const copying = merged.assets === true && host !== undefined
+      const reading =
+        callOptions === undefined && !copying ? once(input) : read(input, merged, host)
+      if (callOptions === undefined) known.set(input, reading)
+      const { body, imports, awaits, program } = await reading
       // getMDXComponent calls the code and uses what it returns, so nothing
       // in it can be waited for. Without this the build passed and every
       // renderer, run() included, threw a SyntaxError from the wrapper.
@@ -115,8 +130,7 @@ export function mdx(options: MdxOptions = {}): MdxCompiler {
         // function body turns it into `await import()`. Compiled as a module
         // instead, with the specifiers as written for esbuild to resolve from
         // the file's own directory.
-        const program = String(await compile(source, settings('program')))
-        return await bundled(program, input.path, merged.minify ?? false, imports)
+        return await bundled(await program(), input.path, merged.minify ?? false, imports, host)
       }
       // A package or a URL resolves the same wherever the page renders. A
       // file next to the document only exists where it was built.
@@ -129,6 +143,67 @@ export function mdx(options: MdxOptions = {}): MdxCompiler {
     }
   }
 }
+
+/** One document, compiled. */
+interface Read {
+  body: string
+  imports: readonly Import[]
+  awaits: readonly (number | undefined)[]
+  /** What it shows, after every plugin. */
+  html: string
+  /** The same document as a module, for a bundler to resolve its imports. */
+  program: () => Promise<string>
+}
+
+async function read(input: RenderInput, options: MdxOptions, host?: MdxHost): Promise<Read> {
+  const imports: Import[] = []
+  const awaits: (number | undefined)[] = []
+  let html = ''
+  // MDX bakes `baseUrl` into a function body that imports anything, and
+  // without one `run()` must be given it or throws. The document's own
+  // URL, as 1.2.1 used, put the build machine's directory into every such
+  // document. A fixed `file:///` names no machine and keeps `run(code,
+  // runtime)` working with no `baseUrl`. It never resolves anything that
+  // matters: MDX leaves bare and `node:` specifiers and full URLs as
+  // written, and the relative ones it would resolve against it are
+  // refused by `compile`. Not for `program`, where MDX would resolve
+  // `./note.jsx` against it before esbuild could bundle the real file.
+  const settings = (outputFormat: 'function-body' | 'program', last: readonly unknown[]) => ({
+    outputFormat,
+    format: options.format ?? 'detect',
+    ...(outputFormat === 'function-body' ? { baseUrl: MACHINE_INDEPENDENT_BASE } : {}),
+    development: options.development ?? false,
+    ...(options.remarkPlugins ? { remarkPlugins: options.remarkPlugins as never } : {}),
+    // Last, so ours also see what a user's plugin added.
+    rehypePlugins: [
+      ...(options.rehypePlugins ?? []),
+      ...(options.assets && host ? [copyAssets(host)] : []),
+      ...last
+    ] as never,
+    ...(options.recmaPlugins ? { recmaPlugins: options.recmaPlugins as never } : {})
+  })
+  // The path is passed so plugins and error messages can name the real
+  // file rather than an anonymous buffer.
+  const source = { value: await asInFile(input), path: input.path }
+  // Here, because the compiler goes on to turn this tree into JavaScript.
+  const show = () => (tree: unknown) => {
+    html = textAsHtml(tree)
+  }
+  const body = String(
+    await compile(source, settings('function-body', [collectEsm(imports, awaits), show]))
+  )
+  return {
+    body,
+    imports,
+    awaits,
+    html,
+    program: async () => String(await compile(source, settings('program', [])))
+  }
+}
+
+/** Is this document known to be MDX, which the renderer could not read? */
+const isMdx = (input: RenderInput, { format = 'detect' }: MdxOptions): boolean =>
+  format === 'mdx' || (format === 'detect' && /\.mdx$/i.test(input.path))
 
 /**
  * The body, on the lines it occupies in its file.
@@ -263,7 +338,10 @@ class RelativeImportError extends Error {
 }
 
 interface Esbuild {
-  transform(code: string, options: { minify: boolean; loader: 'js' }): Promise<{ code: string }>
+  transform(
+    code: string,
+    options: { minify: boolean; loader: 'js'; charset: 'utf8' }
+  ): Promise<{ code: string }>
   build(options: Record<string, unknown>): Promise<{ outputFiles: { text: string }[] }>
 }
 
@@ -289,7 +367,10 @@ async function minified(code: string): Promise<string> {
   )
   const { code: out } = await esbuild.transform(`async function ${HOLDER}(){\n${code}\n}`, {
     minify: true,
-    loader: 'js'
+    loader: 'js',
+    // Left out, esbuild writes every character outside ASCII as an escape,
+    // six bytes for a Cyrillic letter's two: the page grew instead.
+    charset: 'utf8'
   })
   const open = `async function ${HOLDER}(){`
   const end = out.trimEnd()
@@ -326,7 +407,8 @@ async function bundled(
   program: string,
   path: string,
   minify: boolean,
-  imports: readonly Import[]
+  imports: readonly Import[],
+  host: MdxHost | undefined
 ): Promise<string> {
   const esbuild = await loadEsbuild(
     "compat: 'mdx-bundler' bundles what an MDX file imports, as mdx-bundler did, and that " +
@@ -349,6 +431,7 @@ async function bundled(
     jsx: 'automatic',
     define: { 'process.env.NODE_ENV': JSON.stringify(process.env.NODE_ENV ?? 'production') },
     minify,
+    charset: 'utf8',
     logLevel: 'silent',
     plugins: [
       {
@@ -360,9 +443,16 @@ async function bundled(
           ): void
           onLoad(
             options: { filter: RegExp; namespace: string },
-            callback: (args: { path: string }) => { contents: string; loader: 'js' }
+            callback: (args: { path: string }) => { contents: string; loader: 'js' } | undefined
           ): void
         }) {
+          // What is bundled is part of this document. As each file is read,
+          // not from the finished bundle, so that one with a syntax error is
+          // watched too, and fixing it is seen.
+          build.onLoad({ filter: /.*/, namespace: 'file' }, args => {
+            if (!/[\\/]node_modules[\\/]/.test(args.path)) host?.addWatchFile(args.path)
+            return undefined
+          })
           build.onResolve({ filter: /^(react|react-dom|react\/jsx-(dev-)?runtime)$/ }, args => ({
             path: args.path,
             namespace: 'contentmap-global'

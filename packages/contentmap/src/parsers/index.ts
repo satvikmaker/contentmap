@@ -112,7 +112,22 @@ export function resolveParser(
   }
   const ext = extension.toLowerCase()
   return (
-    userParsers.find(p => p.extensions.includes(ext)) ??
+    userParsers.find(p => p.extensions.some(e => dotted(e) === ext)) ??
     builtinParsers.find(p => p.extensions.includes(ext))
   )
+}
+
+/** `ipynb` and `.IPYNB` are both ways to write `.ipynb`, as in `assetExtensions`. */
+function dotted(extension: string): string {
+  const lower = extension.toLowerCase()
+  // An empty one is for files that have no extension at all.
+  return lower === '' || lower.startsWith('.') ? lower : `.${lower}`
+}
+
+/** The field a document's body is given to its schema in. */
+export const BODY_FIELD = 'content'
+
+/** Every name `parser` accepts, for checking a config before anything is read. */
+export function parserNames(userParsers: readonly Parser[]): string[] {
+  return [...new Set([...userParsers.map(p => p.name), ...BY_NAME.keys()])]
 }

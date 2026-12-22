@@ -118,6 +118,7 @@ export async function startWatch(
       watcher.once('ready', onReady)
       watcher.once('error', onError)
     })
+    reportErrors(watcher, hooks.logger)
   }
 
   let pendingPaths = new Set<string>()
@@ -144,16 +145,24 @@ export async function startWatch(
         pendingConfig = undefined
 
         try {
+          // A reload builds everything, the changed files included. One that
+          // was refused built nothing: they still need the config in place.
+          let reloaded = false
           if (configPath) {
             hooks.logger.info('config changed, reloading')
-            await hooks.reload(configPath)
-          } else if (changed.size > 0) {
+            reloaded = (await hooks.reload(configPath)) !== undefined
+          }
+          if (!reloaded && changed.size > 0) {
             await hooks.rebuild(changed, describe(changed))
           }
         } catch (error) {
           // A failed rebuild must not stop the watcher; the next save is
           // usually the fix.
           hooks.logger.warn(`rebuild failed: ${(error as Error).message}`)
+          // With the files this one was for. A rebuild reads only what it is
+          // told has changed, so without them it kept their old version until
+          // someone saved each of them again.
+          for (const path of changed) pendingPaths.add(path)
         }
       } while (queued && !closed)
     })()
@@ -174,7 +183,8 @@ export async function startWatch(
 
   const classify = (path: string): 'config' | 'content' | undefined => {
     const absolute = resolve(path)
-    if (isIgnored(absolute, active, current) || hooks.isOutput?.(absolute) === true) return undefined
+    if (isIgnored(absolute, active, current) || hooks.isOutput?.(absolute) === true)
+      return undefined
     // A host watcher also reports files outside our content and dependencies.
     if (![...current].some(watched => isWithin(watched, absolute))) return undefined
     return isConfigPath(absolute, active) ? 'config' : 'content'
@@ -244,6 +254,28 @@ export async function startWatch(
   }
 }
 
+/**
+ * Log a running watcher's errors.
+ *
+ * An `error` event nobody listens to is thrown, so a folder without read
+ * permission, or one file more than the system lets a process watch, ended
+ * `contentmap dev`. Once per kind: running out of watches reports each file.
+ *
+ * Exported for its test.
+ */
+export function reportErrors(watcher: Pick<FSWatcher, 'on'>, logger: Logger): void {
+  const reported = new Set<string>()
+  watcher.on('error', (error: unknown) => {
+    const { code, message } = error as { code?: unknown; message?: unknown }
+    const kind = String(code ?? message)
+    if (reported.has(kind)) return
+    reported.add(kind)
+    logger.warn(
+      `the file watcher reported an error, so some changes may not be seen: ${String(message ?? error)}`
+    )
+  })
+}
+
 function collectWatchPaths(config: ResolvedConfig): string[] {
   const paths = new Set<string>([config.configPath])
   for (const dep of config.configDeps) paths.add(dep)
@@ -293,7 +325,9 @@ function isIgnored(path: string, config: ResolvedConfig, watched: ReadonlySet<st
   // directory a transform asked to watch. Hidden folders and dependencies
   // there are not content.
   if (!isWithin(config.root, absolute)) return false
-  return relative(config.root, absolute).split(sep).some(segment => hidden(segment, NONE))
+  return relative(config.root, absolute)
+    .split(sep)
+    .some(segment => hidden(segment, NONE))
 }
 
 interface Scan {

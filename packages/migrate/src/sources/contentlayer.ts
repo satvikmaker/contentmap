@@ -1,8 +1,10 @@
-import { pluralize } from 'inflection'
-import { isBoundWithin, isReference, topLevelBindings } from '../carry.ts'
+import { posix } from 'node:path'
+import { pluralize, singularize } from 'inflection'
+import { isBoundWithin, isNameBound, isReference, topLevelBindings } from '../carry.ts'
 import {
   propertyKey,
   reindent,
+  UNFILLED_DEFAULT,
   type CollectionPlan,
   type ConfigProp,
   type EmitPlan,
@@ -11,16 +13,19 @@ import {
 import {
   afterBuildValue,
   callable as callableNode,
+  documentsOf,
   objectLiteral,
   type HookSource
 } from '../hook.ts'
 import {
   booleanOf,
   callsTo,
+  dateDefault,
   declarationOf,
   elementsOf,
   entriesOf,
   objectOf,
+  parse,
   prop,
   resolveArray,
   resolveObject,
@@ -152,6 +157,8 @@ interface Sink {
   install: Set<string>
   /** The document type being translated, to recognise a reference to itself. */
   self?: ts.ObjectLiteralExpression
+  /** What `fieldOptions.typeFieldName` calls the field naming an object's type. */
+  typeField: string
 }
 
 /** Names the generated transform declares, kept clear of the user's own. */
@@ -201,10 +208,10 @@ export function migrateContentlayer(file: ts.SourceFile): EmitPlan {
   const bodyField = stringOf(fieldOptions && prop(fieldOptions, 'bodyFieldName')) ?? 'body'
   const typeField = stringOf(fieldOptions && prop(fieldOptions, 'typeFieldName')) ?? 'type'
   const locals = localsFor(file)
-  const exclude = contentDirExclude(file, options, notes)
+  const exclude = contentDirExclude(file, options, contentDir, notes)
   const contentTypes = new Set<ContentType>()
   /** contentlayer's export for each type — `allBlogs` — and the collection replacing it. */
-  const exported: [string, string][] = []
+  const exported: { name: string; key: string; single: boolean }[] = []
 
   for (const entry of documentTypes(file, options, notes)) {
     const object = resolveObject(file, entry)
@@ -221,8 +228,9 @@ export function migrateContentlayer(file: ts.SourceFile): EmitPlan {
     const typeName = stringOf(prop(object, 'name')) ?? 'Document'
     const key = collectionKey(typeName)
     const plan: CollectionPlan = { key, name: key, typeName, directory: contentDir, fields: [] }
-    exported.push([exportName(typeName), key])
-    const sink: Sink = { key, notes, carry, install, self: object }
+    const single = booleanOf(prop(object, 'isSingleton')) === true
+    exported.push({ name: exportName(typeName, single), key, single })
+    const sink: Sink = { key, notes, carry, install, self: object, typeField }
 
     const pattern = prop(object, 'filePathPattern')
     const include = stringOf(pattern)
@@ -238,7 +246,7 @@ export function migrateContentlayer(file: ts.SourceFile): EmitPlan {
       })
     }
     if (exclude) plan.exclude = exclude
-    if (booleanOf(prop(object, 'isSingleton')) === true) plan.single = true
+    if (single) plan.single = true
 
     const declared = stringOf(prop(object, 'contentType'))
     const contentType: ContentType =
@@ -339,13 +347,13 @@ export function migrateContentlayer(file: ts.SourceFile): EmitPlan {
       fn: onSuccess,
       comment: "contentlayer's importData(), rebuilt from contentmap's documents",
       argument: (names, ctx) => {
-        const of = (key: string) => `${ctx}.documents('${names.get(key) ?? key}')`
-        const entries: [string, string][] = exported.map(([all, key]) => [all, of(key)])
+        const entries: [string, string][] = exported.map(each => [
+          each.name,
+          documentsOf(each, names, ctx)
+        ])
         if (everything) {
-          entries.push([
-            'allDocuments',
-            `[${exported.map(([, key]) => `...${of(key)}`).join(', ')}]`
-          ])
+          const all = exported.map(({ key }) => `...${documentsOf({ key }, names, ctx)}`)
+          entries.push(['allDocuments', `[${all.join(', ')}]`])
         }
         return `async () => (${objectLiteral(entries)})`
       }
@@ -363,7 +371,16 @@ export function migrateContentlayer(file: ts.SourceFile): EmitPlan {
   }
   otherOptions(file, options, notes)
 
-  return { imports, collections, configProps, notes, carry, install: [...install] }
+  return {
+    imports,
+    collections,
+    configProps,
+    notes,
+    carry,
+    install: [...install],
+    // A resolver declared on its own reads its lists the same way.
+    vocabulary: { names: new Set(), rewrite: withoutListInternals }
+  }
 }
 
 /**
@@ -379,8 +396,15 @@ function collectionKey(typeName: string): string {
   return plural.charAt(0).toLowerCase() + plural.slice(1)
 }
 
-/** What contentlayer exported a type as: `all` + its plural, first letter raised. */
-function exportName(typeName: string): string {
+/**
+ * What contentlayer exported a type as: `all` + its plural, first letter
+ * raised, or a singleton's own name in the singular, first letter lowered.
+ */
+function exportName(typeName: string, single: boolean): string {
+  if (single) {
+    const singular = singularize(typeName)
+    return singular.charAt(0).toLowerCase() + singular.slice(1)
+  }
   const plural = pluralize(typeName)
   return `all${plural.charAt(0).toUpperCase()}${plural.slice(1)}`
 }
@@ -454,7 +478,13 @@ function translateFields(
     let expression = fieldType(file, def, sink, name)
     const defaultValue = prop(def, 'default')
     if (defaultValue) {
-      expression = `${expression}.default(${text(defaultValue)})`
+      const type = stringOf(prop(def, 'type'))
+      if (type === 'nested' && expression.includes('.default(')) {
+        sink.notes.push({ ...UNFILLED_DEFAULT, collection: sink.key, subject: name })
+      }
+      const isDate = type === 'date'
+      const [before, after] = isDate ? dateDefault(defaultValue) : ['', '']
+      expression = `${expression}.default(${before}${text(defaultValue)}${after})`
       sink.carry.push(defaultValue)
     } else if (booleanOf(prop(def, 'required')) !== true) {
       expression = `${expression}.optional()`
@@ -489,10 +519,10 @@ function fieldType(
       return 'z.string()'
     }
     case 'list':
-      return `z.array(${elementType(file, prop(def, 'of'), sink, name)})`
+      return `z.array(${elementType(file, def, sink, name)})`
     case 'nested': {
       const of = resolveObject(file, prop(def, 'of'))
-      if (of) return nestedObject(file, of, sink, name, false)
+      if (of) return nestedObject(file, of, sink, name)
       sink.notes.push({
         kind: 'manual',
         collection: sink.key,
@@ -575,10 +605,11 @@ function fieldType(
 /** The element type of a `list`, which may be a field, a nested type, or several. */
 function elementType(
   file: ts.SourceFile,
-  of: ts.Expression | undefined,
+  list: ts.ObjectLiteralExpression,
   sink: Sink,
   name: string
 ): string {
+  const of = prop(list, 'of')
   const report = (message: string): string => {
     sink.notes.push({
       kind: 'review',
@@ -591,13 +622,27 @@ function elementType(
   }
   if (!of) return report('list element type is missing, so it became z.array(z.unknown())')
 
-  // `of: [Image, Video]` is a list mixing nested types, told apart by `type`.
+  // `of: [Image, Video]` is a list mixing nested types, told apart by `type`,
+  // or by the field that `typeField` or `fieldOptions.typeFieldName` names.
   const mixed = resolveArray(file, of)
   if (mixed) {
-    const members = elementsOf(file, mixed, () => undefined).map(member => {
+    const typeField = stringOf(prop(list, 'typeField')) ?? sink.typeField
+    const lost = (node: ts.Node): string => {
+      sink.notes.push({
+        kind: 'manual',
+        collection: sink.key,
+        subject: name,
+        message: `\`${short(node)}\` could not be followed to a nested type, so the list accepts anything`,
+        hint: 'Give that member its shape as a `z.object({ … })`.'
+      })
+      return 'z.unknown()'
+    }
+    const spreads: string[] = []
+    const members = elementsOf(file, mixed, node => void spreads.push(lost(node))).map(member => {
       const object = resolveObject(file, member)
-      return object ? nestedObject(file, object, sink, name, true) : 'z.unknown()'
+      return object ? nestedObject(file, object, sink, name, typeField) : lost(member)
     })
+    members.push(...spreads)
     return members.length === 1 ? (members[0] ?? 'z.unknown()') : `z.union([${members.join(', ')}])`
   }
 
@@ -605,7 +650,7 @@ function elementType(
   if (!object)
     return report('list element type was not a plain object, so it became z.array(z.unknown())')
   // A nested type named directly — `of: Tag` — rather than a field definition.
-  if (prop(object, 'fields') !== undefined) return nestedObject(file, object, sink, name, false)
+  if (prop(object, 'fields') !== undefined) return nestedObject(file, object, sink, name)
   return fieldType(file, object, sink, `${name}[]`)
 }
 
@@ -614,15 +659,29 @@ function nestedObject(
   type: ts.ObjectLiteralExpression,
   sink: Sink,
   name: string,
-  discriminated: boolean
+  /** In a mixed list, the field that says which member this is. */
+  typeField?: string
 ): string {
-  const fieldsObject = resolveObject(file, prop(type, 'fields'))
+  const fieldsExpr = prop(type, 'fields')
+  const fieldsObject = resolveObject(file, fieldsExpr)
+  if (fieldsExpr && !fieldsObject) {
+    // An empty `z.object({})` drops everything it is given, so the whole
+    // value was gone from every document and nothing had failed.
+    sink.notes.push({
+      kind: 'manual',
+      collection: sink.key,
+      subject: name,
+      message: `\`${short(fieldsExpr)}\` could not be followed to the nested type's fields, so it accepts anything`,
+      hint: 'Inline its shape as a `z.object({ … })`.'
+    })
+    return 'z.unknown()'
+  }
   const fields = fieldsObject ? translateFields(file, fieldsObject, sink, `${name}.`) : []
   const typeName = stringOf(prop(type, 'name'))
-  // In a mixed list contentlayer reads `type` to tell the members apart, so the
+  // In a mixed list contentlayer reads it to tell the members apart, so the
   // frontmatter already carries it and the schema has to accept it.
-  if (discriminated && typeName !== undefined) {
-    fields.unshift({ name: 'type', expression: `z.literal(${literal(typeName)})` })
+  if (typeField !== undefined && typeName !== undefined) {
+    fields.unshift({ name: typeField, expression: `z.literal(${literal(typeName)})` })
   }
   if (fields.length === 0) return 'z.object({})'
   const inline = `z.object({ ${fields.map(f => `${propertyKey(f.name)}: ${f.expression}`).join(', ')} })`
@@ -674,7 +733,18 @@ function buildTransform(
     const moved = moveResolver(resolver, shape)
     legacy ||= moved.legacy
     awaits ||= moved.awaited
-    props.push(`${propertyKey(entry.name)}: ${moved.text}`)
+    // In parentheses, so an object literal is not read as a block.
+    const code = withoutListInternals(`(${moved.text})`).slice(1, -1)
+    if (code !== moved.text) {
+      sink.notes.push({
+        kind: 'review',
+        collection: sink.key,
+        subject,
+        message: 'read a list through `_array`, contentlayer’s own wrapper; that was taken out',
+        hint: 'A list field is a plain array here.'
+      })
+    }
+    props.push(`${propertyKey(entry.name)}: ${code}`)
     sink.notes.push({ kind: 'review', collection: sink.key, subject, ...describe(moved) })
   }
   // A data type with nothing computed still needs a transform when it carries
@@ -816,6 +886,11 @@ function rewriteDocument(
         top = top.parent
       }
       const replace = (depth: number, replacement: string, description?: string): void => {
+        // `post => post.media.map(doc => doc.src + post.title)`: written `doc`
+        // here, `post` would be the inner function's own, and the title of a
+        // picture went out in place of the post's. Called as written instead.
+        const name = /^[\w$]+/.exec(replacement)?.[0]
+        if (name !== undefined && isNameBound(name, node, expr)) whole = true
         let target: ts.Node = node
         for (let i = 0; i < depth; i++) target = target.parent
         edits.push({ start: target.getStart() - base, end: target.getEnd() - base, replacement })
@@ -854,6 +929,41 @@ function rewriteDocument(
     out = out.slice(0, edit.start) + edit.replacement + out.slice(edit.end)
   }
   return { text: out, applied: [...applied] }
+}
+
+/**
+ * `code` without contentlayer's `._array`.
+ *
+ * Inside `resolve`, contentlayer handed over a list field as a structure of
+ * its own with no `.map()`, so resolvers reach for the array in it:
+ * `doc.tags?._array ?? []`. A list is a plain array here, `_array` is
+ * undefined, and that fallback made it empty in every document. Taking the
+ * access out leaves the array itself.
+ */
+function withoutListInternals(code: string): string {
+  if (!code.includes('_array')) return code
+  const edits: { start: number; end: number; text: string }[] = []
+  const visit = (node: ts.Node): void => {
+    if (ts.isPropertyAccessExpression(node) && node.name.text === '_array') {
+      // `tags?._array.map(…)` skipped the call as well when there were no
+      // tags, so what follows takes over the question mark.
+      const next = node.parent
+      const follows =
+        (ts.isPropertyAccessExpression(next) || ts.isElementAccessExpression(next)) &&
+        next.expression === node &&
+        next.questionDotToken === undefined
+      const optional = node.questionDotToken !== undefined && follows
+      const text = !optional ? '' : ts.isElementAccessExpression(next) ? '?.' : '?'
+      edits.push({ start: node.expression.getEnd(), end: node.getEnd(), text })
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(parse(code))
+  let out = code
+  for (const edit of edits.sort((a, b) => b.start - a.start)) {
+    out = out.slice(0, edit.start) + edit.text + out.slice(edit.end)
+  }
+  return out
 }
 
 /** Whether an expression can evaluate to a call's result, and so to a promise. */
@@ -1147,10 +1257,17 @@ function otherOptions(
 function contentDirExclude(
   file: ts.SourceFile,
   options: ts.ObjectLiteralExpression | undefined,
+  contentDir: string,
   notes: Note[]
 ): string[] | undefined {
   const expr = options && prop(options, 'contentDirExclude')
-  if (!expr) return undefined
+  if (!expr) {
+    // contentlayer's default list. The rest of it is dot directories, which
+    // contentmap's globs never enter, but `contentDirPath: '.'` with `**` in a
+    // pattern read the README of every installed package as a post.
+    const isRoot = posix.normalize(`${contentDir}/`) === './'
+    return isRoot ? ['node_modules/**'] : undefined
+  }
   const paths = resolveArray(file, expr)?.elements.map(element => stringOf(element))
   if (!paths || paths.some(path => path === undefined)) {
     notes.push({

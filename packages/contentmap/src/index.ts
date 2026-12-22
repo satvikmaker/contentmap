@@ -87,6 +87,7 @@ export type {
   ImagePlaceholder,
   ImageProcessor,
   MdxCompiler,
+  MdxHost,
   MarkdownRenderOptions,
   ExcerptOptions,
   Heading,

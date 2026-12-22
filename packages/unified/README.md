@@ -53,6 +53,8 @@ unifiedRenderer({ allowDangerousHtml: true })
 
 Only do this for content you control.
 
+Leaving it off does not make untrusted content safe by itself: a markdown link may still point at `javascript:`. For content you do not control, add [`rehype-sanitize`](https://github.com/rehypejs/rehype-sanitize) to `rehypePlugins`, which drops such links. By default it also puts `user-content-` in front of every heading `id`.
+
 ## Links
 
 - [contentmap documentation](https://github.com/satvikmaker/contentmap#readme)

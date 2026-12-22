@@ -47,7 +47,7 @@ module.exports = {
 ```
 
 :::caution
-`const ContentmapWebpackPlugin = require('@contentmap/webpack')`, as the package README shows, gives you the namespace object, and `new` on it fails with "is not a constructor". Destructure the named export as above.
+`const ContentmapWebpackPlugin = require('@contentmap/webpack')` gives you the namespace object, and `new` on it fails with "is not a constructor". Destructure the named export as above.
 :::
 
 ## Import content

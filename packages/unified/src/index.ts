@@ -49,8 +49,9 @@ export function unifiedRenderer(options: UnifiedOptions = {}): Renderer {
   // frozen unified pipeline is safe to reuse across documents.
   let pipeline: Promise<Processor> | undefined
   // One per options object a transform passes, so a constant reused across
-  // documents builds once.
-  const perCall = new WeakMap<object, Promise<Processor>>()
+  // documents builds once. With the options it was built from, since the
+  // object may have been changed since.
+  const perCall = new WeakMap<object, { processor: Promise<Processor>; from: UnifiedOptions }>()
 
   return {
     name: 'unified',
@@ -66,8 +67,13 @@ export function unifiedRenderer(options: UnifiedOptions = {}): Renderer {
         processor = pipeline
       } else {
         const call = perCallOptions(callOptions)
-        processor = perCall.get(call) ?? build({ ...options, ...call })
-        perCall.set(call, processor)
+        const from = { ...options, ...call }
+        let known = perCall.get(call)
+        if (!known || !same(known.from, from)) {
+          known = { processor: build(from), from }
+          perCall.set(call, known)
+        }
+        processor = known.processor
       }
       const file = await (await processor).process({ value: input.body, path: input.path })
       return String(file)
@@ -105,6 +111,12 @@ async function build(options: UnifiedOptions): Promise<Processor> {
   for (const plugin of options.rehypePlugins ?? []) add(processor, plugin)
   processor.use(rehypeStringify, { allowDangerousHtml: options.allowDangerousHtml ?? false })
   return processor.freeze()
+}
+
+/** Do these set every option to the same value? */
+function same(a: UnifiedOptions, b: UnifiedOptions): boolean {
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)]) as Set<keyof UnifiedOptions>
+  return [...keys].every(key => a[key] === b[key])
 }
 
 /** What `ctx.markdown({ renderer })` handed over, checked to be options at all. */

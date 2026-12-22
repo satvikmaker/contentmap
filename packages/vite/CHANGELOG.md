@@ -1,5 +1,21 @@
 # @contentmap/vite
 
+## 1.6.0
+
+### Minor Changes
+
+- be02807: - `vite build --watch` rebuilds content when it changes. Only the first bundle did.
+  - The first Ctrl-C stops the dev server, and content keeps rebuilding after Vite restarts it for an edit to `vite.config` or `.env`. Changed plugin options apply after such a restart.
+  - One `vite build` of a SvelteKit 3 site builds content once instead of three times.
+
+### Patch Changes
+
+- Updated dependencies [be02807]
+- Updated dependencies [be02807]
+- Updated dependencies [be02807]
+- Updated dependencies [be02807]
+  - contentmap@1.6.0
+
 ## 1.5.0
 
 ### Patch Changes

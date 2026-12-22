@@ -24,7 +24,7 @@ Framework integrations do the same inside their dev servers. The Vite plugin han
 
 ## What is watched
 
-- the config file, and every file it imports with a **relative** specifier: static `import`, side-effect `import './x'`, `require()` and dynamic `import()`, at any depth, so a helper imported by a helper is tracked too;
+- the config file, and every file of yours it imports: static `import`, side-effect `import './x'`, `require()` and dynamic `import()`, at any depth, so a helper imported by a helper is tracked too. The import can be relative, go through a `tsconfig` path or a `package.json` `imports` entry, or name another package of your workspace. Installed packages are not followed;
 - each collection's `directory`;
 - every file a transform declared with [`ctx.addWatchFile()`](/contentmap/docs/guides/transforms/#build-control-addwatchfile-cache-skip-logger), added after the build that declared it.
 
@@ -48,7 +48,7 @@ config reload failed, keeping the previous one: ParseError: Unexpected token
  /my-site/contentmap.config.ts:2:0
 ```
 
-**Failures never stop the watcher.** A build with errors is reported and the watcher waits for the next save. `contentmap dev` does not exit non-zero because a build failed; that is a normal part of editing. On `Ctrl+C` it waits for a build in progress to finish writing, then exits.
+**Failures never stop the watcher.** A build with errors is reported and the watcher waits for the next save. The files that build was for are read again by the next one, whichever file that save is about. `contentmap dev` does not exit non-zero because a build failed; that is a normal part of editing. On `Ctrl+C` it waits for a build in progress to finish writing, then exits.
 
 ## What a rebuild skips
 
@@ -96,11 +96,11 @@ transform: async (post, ctx) => ({
 
 `fn` runs once. Its result is stored under a key made of three parts, and reused on any later build, in any process, while all three match:
 
-- **the config digest**: a hash of the config file, every file it imports at any depth, and the nearest lockfile (`pnpm-lock.yaml`, `package-lock.json`, `yarn.lock`, `bun.lock`, `bun.lockb` or `deno.lock`) at or above the project root. Any edit to them, even a comment, and any dependency upgrade invalidates every cached value, so neither an edited transform nor an upgraded highlighter serves results the old code computed;
+- **the config digest**: a hash of the config file, every file of yours it imports at any depth (the same ones that are [watched](#what-is-watched)), and the nearest lockfile (`pnpm-lock.yaml`, `package-lock.json`, `yarn.lock`, `bun.lock`, `bun.lockb` or `deno.lock`) at or above the project root. Any edit to them, even a comment, and any dependency upgrade invalidates every cached value, so neither an edited transform nor an upgraded highlighter serves results the old code computed;
 - **`input`**, serialised with stable key order. Make it everything the result depends on;
-- **`options.key`**, a string to tell two computations over the same input apart.
+- **`options.key`**, a string that names the computation. Without one, the source text of `fn` stands in for it, which tells two different functions over the same input apart. It cannot see a value `fn` closes over, so two calls that differ only there need a `key`, or that value in `input`.
 
-Entries belong to one document in one collection. Each build keeps only the entries it used, plus those of documents it reused unchanged, so deleting a document deletes its entries and removing a collection deletes its file. Values round-trip through a structured codec, so `Date`, `Map`, `Set`, `BigInt`, `RegExp`, `URL` and `undefined` come back as themselves, not as the strings plain JSON would leave. `contentmap check` reads the cache but never writes it.
+Entries belong to one document in one collection. Each build keeps only the entries it used, plus those of documents it reused unchanged, so deleting a document deletes its entries and removing a collection deletes its file. Values round-trip through a structured codec, so `Date`, `Map`, `Set`, `BigInt`, `RegExp`, `URL`, `NaN`, `undefined`, and bytes (`Buffer`, `Uint8Array` and the other typed arrays) come back as themselves, not as what plain JSON would leave. A result the codec cannot hold, such as a function or an instance of your own class, is not stored: `fn` runs on every build, and a warning says which value is the reason. `contentmap check` reads the cache but never writes it.
 
 <Aside type="caution">
 The lockfile is read once per process, so restart `contentmap dev` after an upgrade. The first build after one also refetches `http()` collections, whose mappings share this key. An environment variable `fn` reads is not covered, and neither is a dependency installed without a lockfile: put anything like that in `input` or `key` (`{ key: 'shiki-3' }`), or delete the cache directory.

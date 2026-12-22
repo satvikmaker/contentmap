@@ -1,5 +1,5 @@
 import { describe, expect } from 'vitest'
-import { readFile } from 'node:fs/promises'
+import { readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { init } from '../src/cli/init.ts'
 import { fixtureTest } from './helpers.ts'
@@ -42,6 +42,58 @@ describe('init', () => {
     expect(await readFile(join(fixture.dir, 'contentmap.config.ts'), 'utf8')).toContain(
       'defineConfig'
     )
+  })
+
+  fixtureTest('sees a config under any name a build takes', async ({ fixture }) => {
+    // A `.ts` was written beside it, and a build takes the `.ts` first.
+    await fixture.write('contentmap.config.mjs', '// mine\n')
+    const result = await init({ root: fixture.dir })
+    expect(result.skipped).toContain('contentmap.config.mjs')
+    expect((await readdir(fixture.dir)).filter(f => f.startsWith('contentmap.config'))).toEqual([
+      'contentmap.config.mjs'
+    ])
+  })
+
+  fixtureTest(
+    'knows the output directory is ignored however it is written',
+    async ({ fixture }) => {
+      for (const line of ['.contentmap', '.contentmap/', '/.contentmap', '/.contentmap/']) {
+        await fixture.write('.gitignore', `node_modules\n${line}\n`)
+        expect((await init({ root: fixture.dir })).updated).not.toContain('.gitignore')
+      }
+    }
+  )
+
+  fixtureTest('does not replace the paths a tsconfig inherits', async ({ fixture }) => {
+    // TypeScript takes `paths` from one file, whole. Added to the tsconfig of
+    // a SvelteKit project, ours was the only alias left, and `$lib` was gone.
+    await fixture.write('package.json', '{"devDependencies":{"@sveltejs/kit":"^2"}}')
+    const kit =
+      '{\n  "extends": "./.svelte-kit/tsconfig.json",\n  "compilerOptions": { "strict": true }\n}\n'
+    await fixture.write('tsconfig.json', kit)
+    const svelte = await init({ root: fixture.dir })
+    expect(await readFile(join(fixture.dir, 'tsconfig.json'), 'utf8')).toBe(kit)
+    expect(svelte.notes.join('\n')).toContain('kit.alias')
+    expect(svelte.notes).toHaveLength(1)
+
+    await fixture.write('package.json', '{}')
+    await fixture.write(
+      'tsconfig.base.json',
+      '{ "compilerOptions": { "paths": { "@/*": ["./*"] } } }'
+    )
+    await fixture.write(
+      'tsconfig.json',
+      '{ "extends": ["./tsconfig.base"], "compilerOptions": {} }'
+    )
+    const plain = await init({ root: fixture.dir })
+    expect(plain.updated).not.toContain('tsconfig.json')
+    expect(plain.notes.join('\n')).toContain('inherits its "paths"')
+
+    // Extending one without any is no reason to ask.
+    await fixture.write('tsconfig.base.json', '{ "compilerOptions": { "strict": true } }')
+    expect((await init({ root: fixture.dir })).updated).toContain('tsconfig.json')
+    const written = await readFile(join(fixture.dir, 'tsconfig.json'), 'utf8')
+    expect(JSON.parse(written)).toHaveProperty('compilerOptions.paths')
   })
 
   fixtureTest('is idempotent', async ({ fixture }) => {

@@ -170,6 +170,7 @@ The default type name is the name made singular: `posts` gives `Post`, `categori
 | `assetsName` | `string` | `'[name]-[hash:8].[ext]'` | File name template for copied assets. `[hash:N]` takes the first N characters of the content hash. |
 | `format` | `'modules' \| 'bundle'` | `'modules'` | How each collection is written. `'both'` is deprecated. |
 | `types` | `'trampoline' \| false` | `'trampoline'` | Emit `index.d.ts`, which imports your config's types rather than restating them. `false` emits none. `'explicit'` is reserved and raises a config error. |
+| `jsonSchema` | `boolean` | `true` | Write `<dir>/json-schema/<collection>.json` for every collection read from files, for [completion in your editor](/contentmap/docs/guides/collections/#completion-in-your-editor). Needs zod 4.2 or arktype 2.1.28, or later. |
 | `clean` | `boolean` | `false` | Remove the output, keeping the cache, at the start of every build. |
 
 | `format` | Index | Per-document modules | `load(id)` |
@@ -260,6 +261,8 @@ Events:
 
 These stop the build before anything is read. Each comes with a hint, and the CLI prints the config file's location.
 
+An option that does not exist is a type error in your editor. A build does not check types, so it prints a `CM_UNKNOWN_OPTION` warning naming the option, and ignores it.
+
 | Message | Cause |
 | --- | --- |
 | `No contentmap config found in <dir>` | No config file in the directory, and no `--config` |
@@ -273,6 +276,7 @@ These stop the build before anything is read. Each comes with a hint, and the CL
 | `Collection "x" sets both loader and directory/include` | A collection has two sources |
 | `Collection "x" is missing directory` (or `include`) | A file collection without one |
 | `Collection "x" has no Standard Schema in schema` | `schema` is missing or not a Standard Schema |
+| `Collection "x" uses an unknown parser "p"` | `parser` names neither a built-in parser nor one in `parsers` |
 | `Collection "x" has a draft that is not a function` | `draft` takes a function: `draft: doc => doc.draft` |
 | `drafts must be true or false, got "false"` | An environment variable is a string. Compare it: `process.env.PREVIEW === 'true'` |
 | `Collections "a" and "b" both produce the type name "T"` | Set `typeName` on one |

@@ -1,5 +1,6 @@
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { isMainThread } from 'node:worker_threads'
 import {
   BuildFailedError,
   ConfigError,
@@ -61,6 +62,8 @@ interface LoggerLike {
 interface ResolvedViteConfig {
   root: string
   command: 'build' | 'serve'
+  /** `watch` is set under `vite build --watch`, and null otherwise. */
+  build?: { watch?: unknown }
   server?: { fs?: { allow?: string[] } }
   logger?: LoggerLike
 }
@@ -89,9 +92,24 @@ function isDevServer(env: ViteEnvLike | undefined): boolean {
 /**
  * Sessions are shared by project, but never between a build with drafts and
  * one without: the second would publish what the first included.
+ *
+ * Nor between different options. Vite restarts its server for an edit to
+ * vite.config and starts the new one before it closes the old, which found the
+ * old session: with a new `outDir`, imports pointed at a directory that
+ * nothing had written to.
  */
-function sessionKeyOf(config: { configPath: string; drafts: boolean }): string {
-  return `${config.configPath}\u0000${config.drafts ? 'drafts' : ''}`
+function sessionKeyOf(
+  config: { configPath: string; drafts: boolean; output: { dir: string } },
+  options: BuilderOptions
+): string {
+  const { cacheDir, onValidationError } = options
+  return JSON.stringify([
+    config.configPath,
+    config.drafts,
+    config.output.dir,
+    cacheDir,
+    onValidationError
+  ])
 }
 
 export interface ContentmapPluginOptions extends BuilderOptions {
@@ -116,6 +134,7 @@ export interface VitePluginLike {
   configResolved?: (config: ResolvedViteConfig) => void | Promise<void>
   configureServer?: (server: ViteServerLike) => void | Promise<void>
   buildEnd?: () => void | Promise<void>
+  closeWatcher?: () => void | Promise<void>
 }
 
 /**
@@ -133,10 +152,27 @@ export interface VitePluginLike {
  * which calls this factory twice and produces two independent instances. Only
  * module state spans them.
  */
-const sessions = new Map<
-  string,
-  { builder: Builder; build: Promise<BuildResult>; refs: number; reported: boolean }
->()
+const sessions = new Map<string, Session>()
+
+interface Session {
+  builder: Builder
+  build: Promise<BuildResult>
+  refs: number
+  reported: boolean
+  /** Dev only: the watchers the builder listens on. Undefined when it runs its own. */
+  watching?: Promise<Relay | undefined>
+}
+
+/**
+ * Tells the threads a build starts that its content is built.
+ *
+ * SvelteKit analyses and prerenders in worker threads that load the Vite
+ * config again, and module state does not reach them: one `vite build` built
+ * the content three times, and ran every `afterBuild` hook three times. A
+ * thread gets a copy of the environment as it starts, so this is the process
+ * and the session it built.
+ */
+const MARKER = '__CONTENTMAP_VITE_BUILT'
 
 /** Builders already forwarding their warnings, so none is reported twice. */
 const warned = new WeakSet<Builder>()
@@ -148,6 +184,10 @@ export function contentmap(options: ContentmapPluginOptions = {}): VitePluginLik
   let sessionKey: string | undefined
   let enabled = true
   let held = false
+  /** Under `vite build --watch`, where one bundle ending is not the end. */
+  let bundling = false
+  /** Dev servers this instance is serving. Two while one of them restarts. */
+  const servers: { environments: readonly unknown[]; stop: () => void }[] = []
 
   const plugin: VitePluginLike = {
     name: 'contentmap',
@@ -165,7 +205,7 @@ export function contentmap(options: ContentmapPluginOptions = {}): VitePluginLik
       await requireConfig(root, builderOptions)
       const resolved = await probe.resolve()
       generatedDir = resolved.output.dir
-      sessionKey = sessionKeyOf(resolved)
+      sessionKey = sessionKeyOf(resolved, builderOptions)
 
       const existing = sessions.get(sessionKey)
       if (existing) {
@@ -203,7 +243,7 @@ export function contentmap(options: ContentmapPluginOptions = {}): VitePluginLik
         await requireConfig(root, builderOptions)
         const resolved = await builder.resolve()
         generatedDir ??= resolved.output.dir
-        sessionKey = sessionKeyOf(resolved)
+        sessionKey = sessionKeyOf(resolved, builderOptions)
       }
 
       // Patch, never replace. SvelteKit sets its own allow list, and
@@ -215,6 +255,10 @@ export function contentmap(options: ContentmapPluginOptions = {}): VitePluginLik
       }
 
       if (!enabled) return
+      if (!isMainThread && process.env[MARKER] === `${process.pid}:${sessionKey}`) {
+        enabled = false
+        return
+      }
 
       // configResolved, not buildStart: buildStart fires once per environment.
       const key = sessionKey
@@ -238,7 +282,13 @@ export function contentmap(options: ContentmapPluginOptions = {}): VitePluginLik
       // `vite build` fails on exactly what makes `contentmap build` exit 1.
       // Without this an invalid document simply vanished from the site, and
       // the build reported success.
-      if (result.errors > 0 && config.command === 'build') throw new BuildFailedError(result)
+      // Watching, it is reported below and the next save can fix it, as under
+      // `contentmap dev`.
+      bundling = config.command === 'build' && Boolean(config.build?.watch)
+      if (result.errors > 0 && config.command === 'build' && !bundling) {
+        throw new BuildFailedError(result)
+      }
+      process.env[MARKER] = `${process.pid}:${key}`
       // Warnings as well as errors, as `contentmap build` prints them: a
       // misspelt key warned under the CLI and was silent under `vite build`.
       // Every environment awaits the same build; one report is enough.
@@ -246,23 +296,33 @@ export function contentmap(options: ContentmapPluginOptions = {}): VitePluginLik
         session.reported = true
         report(config.logger, result)
       }
+      if (bundling) await watchContent(session, config.logger)
     },
 
     async configureServer(server: ViteServerLike) {
-      if (!enabled || !builder) return
+      const session = sessionKey === undefined ? undefined : sessions.get(sessionKey)
+      if (!enabled || !session) return
+      const { builder } = session
 
       // Vite already watches the project. A second watcher doubles the handles
       // and delivers two events per edit. Vite 8's is still chokidar-shaped,
       // but a host that is not gets our own rather than a crash.
-      const usable = ['on', 'off', 'add', 'unwatch'].every(
-        m => typeof (server.watcher as unknown as Record<string, unknown>)[m] === 'function'
+      const host = server.watcher as unknown as HostWatcher
+      const usable = (['on', 'off', 'add', 'unwatch'] as const).every(
+        m => typeof host[m] === 'function'
       )
-      const handle = await builder.watch(usable ? { watcher: server.watcher as never } : {})
+      session.watching ??= (async () => {
+        const relay = usable ? createRelay() : undefined
+        await builder.watch(relay ? { watcher: relay.watcher as never } : {})
+        return relay
+      })()
+      const relay = await session.watching
+      const detach = usable ? relay?.attach(host) : undefined
 
       // A late subscriber is replayed the first build, whose errors
       // configResolved already reported. Only rebuilds from here are news.
       let live = false
-      builder.on(event => {
+      const unsubscribe = builder.on(event => {
         if (event.type !== 'build:end') return
         if (live) report(server.config?.logger, event.result)
         if (event.result.errors === 0 && logging) {
@@ -276,26 +336,141 @@ export function contentmap(options: ContentmapPluginOptions = {}): VitePluginLik
       })
       live = true
 
-      const stop = () => void handle.close()
-      process.once('SIGINT', stop)
-      process.once('SIGTERM', stop)
+      servers.push({
+        environments: Object.values(server.environments ?? {}),
+        stop: () => {
+          detach?.()
+          unsubscribe()
+        }
+      })
     },
 
-    async buildEnd() {
-      // Reference-counted, because Vite 6+ runs a build per environment and so
-      // calls this more than once. Tearing the builder down on the first would
-      // abort work the remaining environments are still doing.
-      if (!held || !sessionKey) return
-      held = false
-      const session = sessions.get(sessionKey)
-      if (!session) return
-      session.refs -= 1
-      if (session.refs > 0) return
-      sessions.delete(sessionKey)
-      await session.builder.close()
+    async buildEnd(this: unknown) {
+      // In dev this is a server closing, and Vite says so once per environment
+      // of it. Vite 5 has no environments, and says so once.
+      const environment = (this as { environment?: unknown } | undefined)?.environment
+      const closing = servers.findIndex(
+        server => environment === undefined || server.environments.includes(environment)
+      )
+      if (closing !== -1) servers.splice(closing, 1)[0]!.stop()
+      // A restart starts the next server before it closes the last one. When
+      // the plugin was passed inline, both are served by this one instance.
+      if (servers.length > 0) return
+      // `vite build --watch` says so after every bundle, and `closeWatcher`
+      // when it is done.
+      if (bundling) return
+      await release()
+    },
+
+    async closeWatcher() {
+      bundling = false
+      await release()
     }
   }
   return plugin
+
+  async function release(): Promise<void> {
+    // Reference-counted, because Vite 6+ runs a build per environment and so
+    // calls this more than once. Tearing the builder down on the first would
+    // abort work the remaining environments are still doing.
+    if (!held || !sessionKey) return
+    held = false
+    const session = sessions.get(sessionKey)
+    if (!session) return
+    session.refs -= 1
+    if (session.refs > 0) return
+    sessions.delete(sessionKey)
+    await session.builder.close()
+  }
+}
+
+/**
+ * Rebuild content while `vite build --watch` runs.
+ *
+ * Vite watches the modules in the bundle, and the generated ones are among
+ * them, so writing those is what starts the next bundle. Nothing rewrote
+ * them: the first bundle closed the builder, and an edited post stayed as it
+ * was until the command was run again.
+ */
+async function watchContent(session: Session, logger: LoggerLike | undefined): Promise<void> {
+  session.watching ??= (async () => {
+    // A late subscriber is replayed the first build, reported already.
+    let live = false
+    session.builder.on(event => {
+      if (live && event.type === 'build:end') report(logger, event.result)
+    })
+    live = true
+    await session.builder.watch()
+    return undefined
+  })()
+  await session.watching
+}
+
+/** The part of Vite's watcher the builder uses. */
+interface HostWatcher {
+  on(event: 'all', listener: WatchListener): unknown
+  off(event: 'all', listener: WatchListener): unknown
+  add(paths: string | readonly string[]): unknown
+  unwatch(paths: string | readonly string[]): unknown
+}
+
+type WatchListener = (event: string, path: string) => void
+
+interface Relay {
+  /** What the builder is handed in place of a server's own watcher. */
+  watcher: HostWatcher
+  /** Take events from a server's watcher too, until the returned function is called. */
+  attach(host: HostWatcher): () => void
+}
+
+/**
+ * The watchers of every dev server showing this content, as one.
+ *
+ * The builder watches through one watcher for as long as it lives, and a
+ * server's does not live that long: Vite restarts the server when its config
+ * or an .env file changes, or on `r`, and closes the old watcher with it. The
+ * builder was left listening to the closed one, so after any restart content
+ * edits did nothing until `vite dev` was stopped and started again.
+ */
+function createRelay(): Relay {
+  const listeners = new Set<WatchListener>()
+  const hosts = new Set<HostWatcher>()
+  // Everything asked for so far, for the servers that attach later.
+  const watched = new Set<string>()
+  const forward: WatchListener = (event, path) => {
+    for (const listener of listeners) listener(event, path)
+  }
+  const watcher: HostWatcher = {
+    on(_event, listener) {
+      listeners.add(listener)
+      return watcher
+    },
+    off(_event, listener) {
+      listeners.delete(listener)
+      return watcher
+    },
+    add(paths) {
+      const added = typeof paths === 'string' ? [paths] : paths
+      for (const path of added) watched.add(path)
+      for (const host of hosts) host.add(added)
+      return watcher
+    },
+    // The builder never unwatches on a host's watcher: the host may be
+    // watching the same path for its own reasons.
+    unwatch: () => watcher
+  }
+  return {
+    watcher,
+    attach(host) {
+      hosts.add(host)
+      host.add([...watched])
+      host.on('all', forward)
+      return () => {
+        hosts.delete(host)
+        host.off('all', forward)
+      }
+    }
+  }
 }
 
 /**

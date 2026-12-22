@@ -114,7 +114,25 @@ export interface ImagePlaceholder {
 export interface MdxCompiler {
   name: string
   /** JavaScript function body, per @mdx-js/mdx `outputFormat: 'function-body'`. */
-  compile(input: RenderInput, options?: unknown): Promisable<string>
+  compile(input: RenderInput, options?: unknown, host?: MdxHost): Promisable<string>
+  /**
+   * What the document shows, as HTML, for `ctx.plain()`, `ctx.excerpt()`,
+   * `ctx.toc()` and `ctx.readingTime()` to read. Without it, or for a document
+   * it returns undefined for, they read what the `renderer` makes of the
+   * source.
+   */
+  toHtml?(input: RenderInput): Promisable<string | undefined>
+}
+
+/** What a build does for a document while its MDX is compiled. */
+export interface MdxHost {
+  /** Compile the document again when this file changes: a component it bundles. */
+  addWatchFile(path: string): void
+  /**
+   * Copy the file a relative URL refers to, and return where the page finds
+   * it. Undefined for a URL that is not a relative reference to an asset.
+   */
+  resolveAsset(url: string): Promise<{ src: string; width?: number; height?: number } | undefined>
 }
 
 export interface ImageProcessor {
@@ -492,6 +510,12 @@ export interface OutputOptions {
   assetsName?: string
   format?: EmitFormat
   types?: 'trampoline' | 'explicit' | false
+  /**
+   * Write a JSON Schema for each collection to `<dir>/json-schema/<name>.json`,
+   * for editors to complete and check data files with. Default true. Needs a
+   * validator that can describe itself: zod 4.2 and arktype 2.1.28 can.
+   */
+  jsonSchema?: boolean
   clean?: boolean
 }
 
@@ -603,6 +627,7 @@ export interface ResolvedOutput {
   assetsName: string
   format: EmitFormat
   types: 'trampoline' | 'explicit' | false
+  jsonSchema: boolean
   clean: boolean
 }
 

@@ -101,6 +101,51 @@ describe('html rewriting', () => {
     expect(html).toBe(input)
   })
 
+  it('leaves tags in comments, scripts and textareas alone', async () => {
+    for (const html of [
+      '<!-- <img src="a.png"> -->',
+      '<script>const s = \'<img src="a.png">\'</script>',
+      '<style>/* <img src="a.png"> */</style>',
+      '<textarea><img src="a.png"></textarea>'
+    ]) {
+      const result = await rewriteHtml(html, handlers)
+      expect(result).toEqual({ html, referenced: [] })
+    }
+    // What follows them is still rewritten, and so are their own attributes.
+    const { html } = await rewriteHtml(
+      '<script src="b.mp4">"<!--"</script><!-- x --><img src="a.png">',
+      handlers
+    )
+    expect(html).toBe(
+      '<script src="/out/b_mp4">"<!--"</script><!-- x --><img src="/out/a_png" width="10" height="20">'
+    )
+  })
+
+  it('decodes entities in a url, in decimal, hex or by name', async () => {
+    const seen: string[] = []
+    const spy = { resolve: async (url: string) => void seen.push(url) }
+    await rewriteHtml(
+      '<img src="a&#x26;b.png"><img src="a&#38;b.png"><img src="a&amp;lt;.png"><img srcset="caf&eacute;.png 1x">',
+      { resolve: async url => (await spy.resolve(url), undefined) }
+    )
+    expect(seen).toEqual(['a&b.png', 'a&b.png', 'a&lt;.png', 'caf\u00e9.png'])
+  })
+
+  it('keeps the commas of a data uri or a cdn path in a srcset', async () => {
+    const cdn = 'https://cdn.x/w_400,h_300/c.png'
+    const { html, referenced } = await rewriteHtml(
+      `<img srcset="data:image/png;base64,AAAA 1x, ${cdn}?a=1&amp;b=2 2x, a.png 3x">`,
+      handlers
+    )
+    expect(html).toBe(
+      `<img srcset="data:image/png;base64,AAAA 1x, ${cdn}?a=1&amp;b=2 2x, /out/a_png 3x">`
+    )
+    expect(referenced).toEqual(['/src/a.png'])
+    expect((await rewriteHtml('<img srcset="a.png,b.mp4 2x">', handlers)).html).toBe(
+      '<img srcset="/out/a_png, /out/b_mp4 2x">'
+    )
+  })
+
   it('reports every source path it referenced', async () => {
     const { referenced } = await rewriteHtml('<img src="a.png"><video src="b.mp4">', handlers)
     expect(referenced).toEqual(['/src/a.png', '/src/b.mp4'])
@@ -190,6 +235,32 @@ describe('asset pipeline', () => {
     expect(doc).toContain('format: "png"')
     // sharp is optional; when present we also get a thumbhash data URI.
     expect(doc).toMatch(/placeholder: "data:image\/png;base64,|aspectRatio/)
+  })
+
+  fixtureTest('makes a placeholder only for ctx.image()', async ({ fixture }) => {
+    // An image in a body is given its size and nothing more, yet each one was
+    // decoded for a placeholder that was then thrown away.
+    await fixture.write(
+      'contentmap.config.ts',
+      config(
+        COLLECTION(
+          'async (doc, ctx) => ({ title: doc.title, html: await ctx.markdown(), cover: await ctx.image("other.gif") })'
+        ) +
+          `\nconst counting = { name: 'counting', measure: () => ({ width: 4, height: 2, format: 'x' }), placeholder: (_, path) => { (globalThis.__placeholders ??= []).push(path.split('/').at(-1).split('\\\\').at(-1)); return undefined } }
+export default defineConfig({ collections: { posts }, renderer: markdown(), images: counting })`
+      )
+    )
+    await fixture.writeBytes('content/hero.png', PNG)
+    await fixture.writeBytes('content/other.gif', GIF)
+    await fixture.write('content/a.md', '---\ntitle: A\n---\n![h](hero.png)')
+
+    const global = globalThis as { __placeholders?: string[] }
+    delete global.__placeholders
+    const result = await createBuilder({ root: fixture.dir }).build()
+
+    expect(result.errors).toBe(0)
+    expect(global.__placeholders).toEqual(['other.gif'])
+    expect(await fixture.read('.contentmap/posts/a.js')).toContain('width=\\"4\\" height=\\"2\\"')
   })
 
   fixtureTest('ctx.image() without an image processor is an error', async ({ fixture }) => {
@@ -453,6 +524,16 @@ export default defineConfig({ collections: { posts }, renderer: markdown(), imag
     const doc = await readFile(join(fixture.dir, '.contentmap/posts/a.js'), 'utf8')
     // all three resolve to the same content-addressed name
     expect([...doc.matchAll(/hero-[0-9a-f]{8}\.png/g)]).toHaveLength(3)
+  })
+
+  fixtureTest('finds a file whose name needs escaping in a url', async ({ fixture }) => {
+    await fixture.write('contentmap.config.ts', cfg(RENDER))
+    await fixture.writeBytes('content/c# & 100%.png', PNG)
+    await fixture.write('content/a.md', '---\ntitle: A\n---\n![x](c%23%20%26%20100%25.png)')
+    const result = await createBuilder({ root: fixture.dir }).build()
+    expect(result.diagnostics).toEqual([])
+    const doc = await readFile(join(fixture.dir, '.contentmap/posts/a.js'), 'utf8')
+    expect(doc).toMatch(/c-100-[0-9a-f]{8}\.png/)
   })
 
   fixtureTest('leaves a malformed percent-escape alone', async ({ fixture }) => {

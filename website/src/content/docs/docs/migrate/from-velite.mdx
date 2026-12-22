@@ -32,22 +32,24 @@ Plain zod passes through with its chained methods: `s.string().max(99)` becomes 
 
 | Velite | In the schema | What to do |
 | --- | --- | --- |
-| `s.isodate()` | `z.coerce.date()` | Nothing, unless your code expects a string: Velite stored ISO strings, this gives a `Date`. `z.coerce.date().transform(d => d.toISOString())` keeps the string. |
+| `s.isodate()` | `z.coerce.date()` | Nothing, unless your code expects a string: Velite stored ISO strings, this gives a `Date`. `z.coerce.date().transform(d => d.toISOString())` keeps the string, and is what the codemod writes where a function is chained on it. |
 | `s.slug(...)` | `z.string().optional()` | Use `ctx.meta.slug` in the transform and drop the field, unless frontmatter sets it. |
 | `s.markdown()` | removed; `content: z.string()` added | Add `html: await ctx.markdown()` to the transform and `renderer: markdown()` from `@contentmap/markdown` to the config. |
 | `s.mdx()` | removed; `content: z.string()` added | Add `code: await ctx.mdx()` to the transform and `mdx: mdx({ minify: true })` from `@contentmap/mdx` to the config. |
 | `s.image()` | `z.string()` | Call `ctx.image(doc.cover)` in the transform and set `images: image()` from `@contentmap/image`. |
 | `s.file()` | `z.string()` | Copy it with `ctx.asset()` or `ctx.emitFile()` in the transform. |
 | `s.excerpt()` | removed | Add `excerpt: await ctx.excerpt()`. It takes the same `length` option. |
-| `s.toc()` | removed | Add `toc: await ctx.toc()`. It needs a markdown renderer on the config, even in an MDX collection, because it reads headings from the rendered body. |
+| `s.toc()` | removed | Add `toc: await ctx.toc()`. A Markdown collection needs a `renderer` on the config, and an MDX one the `mdx` compiler. |
 | `s.metadata()` | removed | Velite's metadata is reading time: add `metadata: await ctx.readingTime()`. |
-| `s.raw()` | `z.string()`, and `content: z.string()` added | The body reaches the schema as `content`, not under your field's name, so the field as written receives nothing and fails validation. Remove it from the schema and add `raw: ctx.body` to the transform. |
-| `s.path()` | `z.string().optional()` | Set it from `ctx.meta.path` in the transform. |
-| `s.unique()` | removed | No equivalent. Check uniqueness in a transform that reads `ctx.siblings()`, or in a test. |
+| `s.raw()` | removed; `raw: ctx.body` in the transform | Nothing. |
+| `s.path()` | `z.string().optional()` | Set it from `ctx.meta.path` in the transform. With a function chained on it, `s.path().transform(…)`, the codemod does that for you. |
+| `s.unique()` | `z.string()` | No equivalent. Check uniqueness in a transform that reads `ctx.siblings()`; the report has the line to add. |
 
-The helper replaces the whole field expression, so a chain on a helper is not carried over: `s.image().optional()` becomes `z.string()`, which is required. Re-add `.optional()` by hand where you had it.
+What is chained on a helper is kept: `s.image().optional()` becomes `z.string().optional()`. A `.transform()` or `.superRefine()` that reads `meta`, the file Velite passes it, is reported, because zod passes no such thing.
 
 A schema with `.transform()` or `.refine()` chained on the object is reported: contentmap runs `transform` on the collection, so move that logic there.
+
+Velite bundles zod 3, and a new project installs zod 4. Where the same call means something else there, the codemod writes what both read the same way: `s.record(value)` gets its key schema, and a date's default becomes a `Date`. A default on an object whose fields have defaults of their own is reported, since zod 4 no longer fills those in.
 
 ### Values with a different shape
 
@@ -94,7 +96,7 @@ export default defineConfig({
 })
 ```
 
-the codemod writes the schema, the policy and the output block, and reports the helpers:
+the codemod writes the schema, the policy and the output block, and reports the helpers. The `exclude` is there because Velite never reads a file whose name starts with an underscore:
 
 ```ts title="contentmap.config.ts"
 import { defineCollection, defineConfig } from 'contentmap'
@@ -105,6 +107,7 @@ const posts = defineCollection({
   typeName: 'Post',
   directory: 'content',
   include: 'posts/**/*.mdx',
+  exclude: '**/_*.*',
   schema: z.object({
     content: z.string(),
     title: z.string().max(99),

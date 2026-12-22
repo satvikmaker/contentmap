@@ -1,5 +1,15 @@
 # @contentmap/nuxt
 
+## 1.6.0
+
+### Patch Changes
+
+- Updated dependencies [be02807]
+- Updated dependencies [be02807]
+- Updated dependencies [be02807]
+- Updated dependencies [be02807]
+  - contentmap@1.6.0
+
 ## 1.5.0
 
 ### Patch Changes

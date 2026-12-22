@@ -1,11 +1,14 @@
 import { describe, expect, it, vi } from 'vitest'
 import { readFile, rm, writeFile } from 'node:fs/promises'
-import { join, resolve } from 'node:path'
+import { EventEmitter } from 'node:events'
+import { basename, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import type { FSWatcher } from 'chokidar'
 import { createBuilder } from '../src/builder.ts'
 import { resolveConfig } from '../src/config/resolve.ts'
-import { coveredByCollections } from '../src/watch/index.ts'
-import { fixtureTest } from './helpers.ts'
+import type { BuildResult } from '../src/types.ts'
+import { coveredByCollections, reportErrors, startWatch } from '../src/watch/index.ts'
+import { fixtureTest, type Fixture } from './helpers.ts'
 
 const SRC = pathToFileURL(resolve(import.meta.dirname, '../src/index.ts')).href
 
@@ -415,6 +418,47 @@ export default defineConfig({ collections: { news } })
     expect(await readFile(join(fixture.dir, '.contentmap/news/a.js'), 'utf8')).toContain('Two')
   })
 
+  fixtureTest('refetches every remote collection when none is named', async ({ fixture }) => {
+    await fixture.write(
+      'contentmap.config.ts',
+      `import { defineConfig, defineCollection, defineLoader } from ${JSON.stringify(SRC)}
+import { z } from 'zod'
+const remote = () => {
+  let fetches = 0
+  return defineCollection({
+    loader: defineLoader({
+      name: 'counted',
+      load: ctx => ({
+        fromCache: false,
+        records: [{ id: 'x', data: { n: ctx.forced ? ++fetches : fetches }, digest: String(fetches) }]
+      })
+    }),
+    schema: z.object({ n: z.number() })
+  })
+}
+export default defineConfig({ collections: { news: remote(), jobs: remote() } })
+`
+    )
+    const builder = createBuilder({ root: fixture.dir })
+    const warnings: string[] = []
+    builder.on(e => void (e.type === 'log' && e.level === 'warn' && warnings.push(e.message)))
+    const seen = () => ['news', 'jobs'].map(name => builder.documentsOf(name)[0]?.['n'])
+
+    // The first thing a server does may well be a refresh.
+    await builder.refreshContent()
+    expect(seen()).toEqual([1, 1])
+    await builder.build()
+    expect(seen()).toEqual([1, 1])
+    await builder.refreshContent()
+    expect(seen()).toEqual([2, 2])
+    await builder.refreshContent({ loaders: ['jobs'] })
+    expect(seen()).toEqual([2, 3])
+    expect(warnings).toEqual([])
+    await builder.refreshContent({ loaders: ['job'] })
+    expect(seen()).toEqual([2, 3])
+    expect(warnings).toEqual(['refreshContent: there is no collection "job". Did you mean "jobs"?'])
+  })
+
   fixtureTest('forwards its payload to the loader', async ({ fixture }) => {
     await fixture.write(
       'contentmap.config.ts',
@@ -647,6 +691,49 @@ export default defineConfig({ collections: { posts } })
     }
   })
 
+  fixtureTest('rebuilds a failed document when a file it named is mended', async ({ fixture }) => {
+    // What a document declared was kept with the document, and one whose
+    // transform throws is not kept: mending the file that broke it did
+    // nothing until the document itself was saved again.
+    await fixture.write('data/chart.json', '{ broken')
+    await fixture.write(
+      'contentmap.config.ts',
+      `import { defineConfig, defineCollection } from ${JSON.stringify(SRC)}
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { z } from 'zod'
+const posts = defineCollection({
+  name: 'posts', directory: 'content', include: '**/*.md',
+  schema: z.object({ title: z.string() }),
+  transform: (doc, ctx) => {
+    const path = join(dirname(ctx.sourcePath), '../data/chart.json')
+    ctx.addWatchFile(path)
+    return { title: doc.title, chart: JSON.parse(readFileSync(path, 'utf8')) }
+  }
+})
+export default defineConfig({ collections: { posts } })
+`
+    )
+    await fixture.write('content/a.md', '---\ntitle: A\n---\nx')
+
+    const builder = createBuilder({ root: fixture.dir, concurrency: 1 })
+    const activity = record(builder)
+    try {
+      expect((await builder.build()).errors).toBe(1)
+      const handle = await builder.watch({ debounce: 20 })
+      expect(handle.paths.some(p => p.endsWith('chart.json'))).toBe(true)
+
+      const touch = periodically(2_000)
+      await until(async () => {
+        await touch(() => writeFile(join(fixture.dir, 'data/chart.json'), '{ "bars": 3 }'))
+        const doc = await readFile(join(fixture.dir, '.contentmap/posts/a.js'), 'utf8')
+        expect(doc).toContain('bars: 3')
+      }, activity)
+    } finally {
+      await builder.close()
+    }
+  })
+
   fixtureTest('resolves a relative addWatchFile path against the document', async ({ fixture }) => {
     // meta.filePath is relative to the collection's directory. Resolving it
     // against the project root watched `posts/data.txt` for a document in
@@ -803,6 +890,89 @@ export default defineConfig({ collections: { posts } })
     } finally {
       await builder.close()
     }
+  })
+})
+
+describe('changes that arrive with a failure', () => {
+  /** startWatch on a watcher the test drives, recording what it is asked to do. */
+  const driven = async (
+    fixture: Fixture,
+    hooks: { rebuild?: () => Promise<unknown>; reload?: () => Promise<unknown> }
+  ) => {
+    await fixture.write('contentmap.config.ts', CONFIG)
+    const config = await resolveConfig({ root: fixture.dir })
+    const watcher = Object.assign(new EventEmitter(), { add: () => {}, unwatch: () => {} })
+    const rebuilt: string[][] = []
+    const warnings: string[] = []
+    const done = {} as BuildResult
+    const handle = await startWatch(
+      config,
+      {
+        logger: { info: () => {}, debug: () => {}, warn: message => void warnings.push(message) },
+        rebuild: async changed => {
+          rebuilt.push([...changed].map(path => basename(path)).sort())
+          await hooks.rebuild?.()
+          return done
+        },
+        reload: async () => (await hooks.reload?.()) as BuildResult | undefined
+      },
+      { watcher: watcher as unknown as FSWatcher, debounce: 1 }
+    )
+    const change = (...files: string[]): void => {
+      for (const file of files) watcher.emit('all', 'change', join(fixture.dir, file))
+    }
+    return { handle, rebuilt, warnings, change }
+  }
+
+  fixtureTest('are built with the next one when a rebuild throws', async ({ fixture }) => {
+    let fail = true
+    const { handle, rebuilt, warnings, change } = await driven(fixture, {
+      rebuild: async () => {
+        if (fail) throw new Error('Reference cycle')
+      }
+    })
+    change('content/a.md')
+    await until(() => expect(warnings).toEqual(['rebuild failed: Reference cycle']))
+    fail = false
+    change('content/b.md')
+    // `a.md` too: it changed, and no build has read it since.
+    await until(() => expect(rebuilt).toEqual([['a.md'], ['a.md', 'b.md']]))
+    change('content/c.md')
+    await until(() => expect(rebuilt.at(-1)).toEqual(['c.md']))
+    await handle.close()
+  })
+
+  fixtureTest('are built when the config beside them cannot be loaded', async ({ fixture }) => {
+    const { handle, rebuilt, change } = await driven(fixture, { reload: async () => undefined })
+    change('contentmap.config.ts', 'content/a.md')
+    await until(() => expect(rebuilt).toEqual([['a.md']]))
+    await handle.close()
+  })
+
+  fixtureTest('are left to the reload when it succeeds', async ({ fixture }) => {
+    const { handle, rebuilt, change } = await driven(fixture, { reload: async () => ({}) })
+    change('contentmap.config.ts', 'content/a.md')
+    await new Promise(r => setTimeout(r, 100))
+    change('content/b.md')
+    await until(() => expect(rebuilt).toEqual([['b.md']]))
+    await handle.close()
+  })
+})
+
+describe('an error from a running watcher', () => {
+  it('is a warning, once for each kind', () => {
+    const watcher = new EventEmitter()
+    const warnings: string[] = []
+    const logger = { info: () => {}, debug: () => {}, warn: (m: string) => void warnings.push(m) }
+    reportErrors(watcher as unknown as FSWatcher, logger)
+    const error = (code: string, path: string) =>
+      Object.assign(new Error(`${code}: watch '${path}'`), { code })
+    // Without a listener, emitting this throws.
+    watcher.emit('error', error('ENOSPC', '/a'))
+    watcher.emit('error', error('ENOSPC', '/b'))
+    watcher.emit('error', error('EACCES', '/c'))
+    expect(warnings).toHaveLength(2)
+    expect(warnings[0]).toContain("some changes may not be seen: ENOSPC: watch '/a'")
   })
 })
 

@@ -6,10 +6,12 @@
  * the two copies disagree, which is how the attribute bug below survived.
  */
 
+import { decodeEntities } from '../render/derive.ts'
+import { tagsOf } from '../render/html.ts'
+
 /** Attributes that address a resource. */
 const URL_ATTRIBUTES = ['src', 'href', 'poster', 'data-src'] as const
 
-const TAG = /<([a-zA-Z][a-zA-Z0-9-]*)((?:[^>"']|"[^"]*"|'[^']*')*?)(\/?)>/g
 const ATTRIBUTE = /([a-zA-Z_:][-a-zA-Z0-9_:.]*)\s*=\s*("([^"]*)"|'([^']*)'|([^\s"'>`]+))/g
 
 export interface RewriteResult {
@@ -44,15 +46,14 @@ export interface ResolvedAsset {
  */
 export async function rewriteHtml(html: string, handlers: RewriteHandlers): Promise<RewriteResult> {
   const referenced = new Set<string>()
-  const tags = [...html.matchAll(TAG)]
+  const tags = tagsOf(html)
   if (tags.length === 0) return { html, referenced: [] }
 
   const replacements: { start: number; end: number; text: string }[] = []
 
-  for (const tagMatch of tags) {
-    const tagName = (tagMatch[1] ?? '').toLowerCase()
-    const attrs = tagMatch[2] ?? ''
-    const attrsStart = tagMatch.index + 1 + (tagMatch[1] ?? '').length
+  for (const tag of tags) {
+    if (tag.closing || tag.name === '') continue
+    const { name: tagName, attributes: attrs, attributesStart: attrsStart } = tag
     const edits: { start: number; end: number; text: string }[] = []
     let width: number | undefined
     let height: number | undefined
@@ -86,7 +87,7 @@ export async function rewriteHtml(html: string, handlers: RewriteHandlers): Prom
       }
       if (!(URL_ATTRIBUTES as readonly string[]).includes(name)) continue
 
-      const resolved = await handlers.resolve(decodeAttr(raw), name, tagName)
+      const resolved = await handlers.resolve(decodeEntities(raw), name, tagName)
       if (!resolved) continue
       referenced.add(resolved.sourcePath)
       // Only this attribute is touched; its siblings keep their own URLs.
@@ -135,40 +136,34 @@ export async function rewriteHtml(html: string, handlers: RewriteHandlers): Prom
   return { html: out, referenced: [...referenced].sort() }
 }
 
+/**
+ * One candidate of a `srcset`: a URL, then its descriptor.
+ *
+ * A URL runs to the next space, commas included: a data: URI has one, and so
+ * do the paths of image CDNs (`w_400,h_300/a.png`). Split at every comma, the
+ * second half of such a path was looked for beside the document. Only a
+ * relative one ends at a comma, for `a.png,b.png`.
+ */
+const CANDIDATE = /((?:[a-z][a-z\d+.-]*:|\/)\S*[^\s,]|[^\s,]+)([^,]*)/gi
+
 /** `a.png 1x, b.png 2x` — each candidate resolved on its own. */
 async function rewriteSrcset(
   value: string,
   handlers: RewriteHandlers,
   referenced: Set<string>
 ): Promise<string> {
-  const parts = value.split(',')
   const out: string[] = []
   let changed = false
-  for (const part of parts) {
-    const trimmed = part.trim()
-    if (trimmed === '') continue
-    const space = trimmed.search(/\s/)
-    const url = space === -1 ? trimmed : trimmed.slice(0, space)
-    const descriptor = space === -1 ? '' : trimmed.slice(space)
-    const resolved = await handlers.resolve(decodeAttr(url), 'srcset', 'img')
+  // Decoded first, because the caller escapes the whole value again.
+  for (const [, url = '', descriptor = ''] of decodeEntities(value).matchAll(CANDIDATE)) {
+    const resolved = await handlers.resolve(url, 'srcset', 'img')
     if (resolved) {
       referenced.add(resolved.sourcePath)
-      out.push(resolved.src + descriptor)
       changed = true
-    } else {
-      out.push(trimmed)
     }
+    out.push((resolved?.src ?? url) + descriptor.trimEnd())
   }
   return changed ? out.join(', ') : value
-}
-
-function decodeAttr(value: string): string {
-  return value
-    .replace(/&amp;/g, '&')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
 }
 
 function escapeAttr(value: string): string {

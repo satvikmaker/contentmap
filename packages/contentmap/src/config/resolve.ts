@@ -6,6 +6,8 @@ import type {
   BuilderOptions,
   CollectionDefinition,
   EmitFormat,
+  OutputOptions,
+  Parser,
   ResolvedConfig,
   ResolvedOutput,
   SecretPatternPolicy,
@@ -14,6 +16,7 @@ import type {
   ResolvedCollection
 } from '../types.ts'
 import { DEFAULT_ASSET_EXTENSIONS } from '../assets/index.ts'
+import { parserNames } from '../parsers/index.ts'
 import { isIdentifier, isWithin, suggest } from '../utils/paths.ts'
 import { cacheKey } from '../utils/digest.ts'
 import { lockfileDigest, loadModule } from './load.ts'
@@ -31,7 +34,7 @@ export class ConfigError extends Error {
   }
 }
 
-const CONFIG_NAMES = [
+export const CONFIG_NAMES: readonly string[] = [
   'contentmap.config.ts',
   'contentmap.config.mts',
   'contentmap.config.js',
@@ -91,6 +94,8 @@ export async function resolveConfig(options: BuilderOptions = {}): Promise<Resol
 
   const base = user.root ? resolve(dirname(configPath), user.root) : dirname(configPath)
   const out = user.output ?? {}
+  warnUnknown(user, CONFIG_OPTIONS, 'The config')
+  warnUnknown(out, OUTPUT_OPTIONS, '`output`')
   const dir = resolve(base, options.outDir ?? out.dir ?? '.contentmap')
   const output: ResolvedOutput = {
     dir,
@@ -107,6 +112,7 @@ export async function resolveConfig(options: BuilderOptions = {}): Promise<Resol
       out.types === false
         ? false
         : oneOf('output.types', out.types ?? 'trampoline', TYPES, configPath),
+    jsonSchema: out.jsonSchema ?? true,
     clean: options.clean ?? out.clean ?? false
   }
 
@@ -128,7 +134,7 @@ export async function resolveConfig(options: BuilderOptions = {}): Promise<Resol
     )
   }
 
-  const collections = validateCollections(user.collections, base)
+  const collections = validateCollections(user.collections, base, user.parsers ?? [])
   await refuseOutputOver(output.dir, base, configPath, collections)
   const concurrency = countOption(
     'concurrency',
@@ -178,6 +184,72 @@ export const SEVERITIES: readonly Severity[] = ['fail', 'warn', 'skip', 'ignore'
 export const FORMATS: readonly EmitFormat[] = ['modules', 'bundle']
 const SECRET_PATTERN_POLICIES: readonly SecretPatternPolicy[] = ['fail', 'warn', 'ignore']
 const TYPES = ['trampoline', 'explicit'] as const
+
+// Typed by the interfaces, so an option added there and not here does not
+// compile.
+const CONFIG_OPTIONS: Record<keyof UserConfig, true> = {
+  collections: true,
+  root: true,
+  output: true,
+  parsers: true,
+  renderer: true,
+  images: true,
+  mdx: true,
+  assetExtensions: true,
+  concurrency: true,
+  readConcurrency: true,
+  onValidationError: true,
+  onUnknownField: true,
+  onSecretPattern: true,
+  afterBuild: true
+}
+const OUTPUT_OPTIONS: Record<keyof OutputOptions, true> = {
+  dir: true,
+  cacheDir: true,
+  assets: true,
+  assetsBase: true,
+  assetsName: true,
+  format: true,
+  types: true,
+  jsonSchema: true,
+  clean: true
+}
+const COLLECTION_OPTIONS: Record<keyof CollectionDefinition, true> = {
+  name: true,
+  loader: true,
+  directory: true,
+  include: true,
+  exclude: true,
+  parser: true,
+  schema: true,
+  single: true,
+  typeName: true,
+  index: true,
+  heavy: true,
+  transform: true,
+  sort: true,
+  draft: true,
+  format: true
+}
+
+/**
+ * Say so when an option does not exist.
+ *
+ * The types refuse one, but nothing checks types in a `.js` config, and
+ * loading a `.ts` one only strips them: `onValidationErrors: 'warn'` had no
+ * effect and no message. A warning, not an error, since a config with a key
+ * of its own has always built.
+ */
+function warnUnknown(given: object, known: Record<string, true>, where: string): void {
+  for (const option of Object.keys(given)) {
+    if (Object.hasOwn(known, option)) continue
+    const guess = suggest(option, Object.keys(known))
+    process.emitWarning(
+      `${where} has an option contentmap does not know, "${option}", which is ignored.${guess ? ` Did you mean "${guess}"?` : ''}`,
+      { type: 'ContentmapWarning', code: 'CM_UNKNOWN_OPTION' }
+    )
+  }
+}
 
 /**
  * Why `value` is not one of `allowed`, or undefined when it is.
@@ -377,7 +449,8 @@ export function collectionNameOf(ref: unknown): string | undefined {
  */
 function validateCollections(
   input: Record<string, CollectionDefinition>,
-  base: string
+  base: string,
+  parsers: readonly Parser[]
 ): Record<string, ResolvedCollection> {
   const out: Record<string, ResolvedCollection> = {}
   const typeNames = new Map<string, string>()
@@ -388,6 +461,7 @@ function validateCollections(
       throw new ConfigError(`Collection "${key}" is not a collection definition`)
     }
     const name = def.name ?? key
+    warnUnknown(def, COLLECTION_OPTIONS, `Collection "${name}"`)
     if (!isIdentifier(name)) {
       throw new ConfigError(
         `Collection name "${name}" is not a valid JavaScript identifier`,
@@ -425,6 +499,15 @@ function validateCollections(
       if (!def.include) {
         throw new ConfigError(`Collection "${name}" is missing \`include\``)
       }
+    }
+    if (typeof def.parser === 'string' && !parserNames(parsers).includes(def.parser)) {
+      const guess = suggest(def.parser, parserNames(parsers))
+      throw new ConfigError(
+        `Collection "${name}" uses an unknown parser "${def.parser}"`,
+        guess
+          ? `Did you mean "${guess}"?`
+          : `Use one of: ${parserNames(parsers).join(', ')}. Your own go in the config's \`parsers\`.`
+      )
     }
     const draft: unknown = def.draft
     if (draft !== undefined && typeof draft !== 'function') {
@@ -499,23 +582,16 @@ function isStandardSchema(value: unknown): boolean {
  * Words that are valid identifiers by regex but cannot be used as export
  * names, or would shadow something in the generated module.
  */
-const RESERVED = new Set([
-  'default',
-  'import',
-  'export',
-  'const',
-  'let',
-  'var',
-  'function',
-  'class',
-  'return',
-  'new',
-  'typeof',
-  'void',
-  'null',
-  'true',
-  'false',
-  'await',
-  'collection'
-])
-
+const RESERVED = new Set(
+  // Every reserved word of a module, which is strict code: `package` and
+  // `interface` are as unusable there as `case`. A name missing from this list
+  // built a module that no bundler could parse, and reported success.
+  (
+    'arguments await break case catch class const continue debugger default delete do else enum ' +
+    'eval export extends false finally for function if implements import in instanceof interface ' +
+    'let new null package private protected public return static super switch this throw true try ' +
+    'typeof undefined var void while with yield ' +
+    // What the generated module imports from contentmap/runtime.
+    'collection'
+  ).split(' ')
+)

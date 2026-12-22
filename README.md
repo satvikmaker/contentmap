@@ -227,13 +227,13 @@ Shipped:
 - [x] `afterBuild` for search indexes, feeds and tag counts
 - [x] Search indexes for Pagefind, Orama and MiniSearch
 - [x] A [documentation site](https://satvikmaker.github.io/contentmap/), with release notes for every version
+- [x] A JSON Schema per collection, so your editor completes YAML and JSON data files (1.6)
 
 Building now:
 
 - [ ] `@contentmap/git` — last-modified dates, authors and history from git
 - [ ] Feeds and sitemaps as ready-made `afterBuild` hooks
 - [ ] `llms.txt` generated from your collections
-- [ ] JSON Schema for frontmatter autocomplete in your editor
 
 The [roadmap](https://satvikmaker.github.io/contentmap/roadmap/) has what comes after. [Open an issue](https://github.com/satvikmaker/contentmap/issues) to move something up the list.
 

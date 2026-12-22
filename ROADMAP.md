@@ -15,7 +15,6 @@ Being built for the next minor release.
 - [ ] **`@contentmap/git`** — last-modified dates, authors and full history read from git, so "updated on" stops depending on frontmatter someone forgot to touch. Exposed as `ctx.git()`, cached by blob digest, and a shallow clone in CI is reported rather than silently producing wrong dates.
 - [ ] **Feeds and sitemaps** — RSS, Atom, JSON Feed and `sitemap.xml` from collections you already declared, as ready-made `afterBuild` hooks in a `@contentmap/feed` package. Each format validated against its spec in CI.
 - [ ] **llms.txt from your content** — `llms.txt` and `llms-full.txt` generated from your collections, respecting `select()` projections so you choose exactly which fields reach a model.
-- [ ] **Frontmatter autocomplete** — JSON Schema emitted for every collection, derived from the validator you already wrote, so VS Code and any YAML language server complete and check frontmatter as you type.
 
 ## Next
 
@@ -26,7 +25,7 @@ Committed, and starts once Now ships.
 - [ ] **Explicit `.d.ts` emission** — structural declarations as an alternative to the trampoline, for projects whose tooling cannot resolve the config type.
 - [ ] **Codemods for more tools** — `@contentmap/migrate` extended to Fumadocs MDX, Nuxt Content and Astro's content collections, whose configs declare collections and schemas the codemod can convert. Each converter with fixtures built in CI and a report of what needs a human.
 - [ ] **Responsive images** — AVIF and WebP variants and `srcset` generation in `@contentmap/image`, optional and sharp-backed, so a project that only wants dimensions keeps today's footprint.
-- [ ] **Stable ids and paths** — three behaviours that are wrong but that projects may rely on, changed together with upgrade notes: a data file holding a one-item array gives that document the file's own id, so adding a second item renames it from `authors` to `authors[0]`; `-c` resolves against the working directory while `-o` and `--cache-dir` resolve against the config's directory; and `ctx.emitFile()` returns an absolute machine path that can end up in output.
+- [ ] **Stable ids and paths** — four behaviours that are wrong but that projects may rely on, changed together with upgrade notes: a data file holding a one-item array gives that document the file's own id, so adding a second item renames it from `authors` to `authors[0]`; `-c` resolves against the working directory while `-o` and `--cache-dir` resolve against the config's directory; `ctx.emitFile()` returns an absolute machine path that can end up in output; and heading ids drop marks that change a word in Japanese, Hindi and other scripts, and the underscore in `snake_case`.
 - [ ] **Performance history for every release** — the pinned benchmark container already runs on a dedicated server and the website keeps every dated run; next is running it automatically for each release and failing on a regression.
 
 ## Later
@@ -43,6 +42,7 @@ Committed, not yet scheduled.
 
 A real use case exists; not yet committed to. Weigh in on any of these in an issue.
 
+- [ ] **Completion inside Markdown frontmatter** — what YAML and JSON data files have since 1.6. The JSON Schema for it is already written; VS Code's YAML extension does not look inside Markdown yet ([vscode-yaml#207](https://github.com/redhat-developer/vscode-yaml/issues/207)), so it needs that upstream or an extension of our own.
 - [ ] **Static query extraction** — scan application code for `select()` calls and emit exactly the projected shape, skipping the index entirely.
 - [ ] **An MCP server for your content** — `contentmap mcp` exposes your collections to AI agents as typed, queryable tools, through the same query API your app uses.
 - [ ] **Live collections** — request-time loaders with in-band errors, for content that cannot be built ahead of time.
@@ -71,6 +71,7 @@ A real use case exists; not yet committed to. Weigh in on any of these in an iss
 - [x] Build fails by default on a schema violation
 - [x] Severity policy: `fail | warn | skip | ignore`
 - [x] Unknown-field reporting with did-you-mean hints
+- [x] A JSON Schema per collection, for completion and checking of YAML and JSON files in an editor
 - [x] Unserializable values rejected at compile time
 - [x] `InferDoc` / `InferIndex` / `InferSchema` helpers
 - [x] `isolatedDeclarations` throughout

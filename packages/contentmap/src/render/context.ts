@@ -94,6 +94,8 @@ export interface ContextInput {
   resolveImage?: ImageResolver
   /** Compiles the body to a JavaScript function body. Undefined disables ctx.mdx(). */
   compileMdx?: (input: RenderInput, options?: unknown) => Promisable<string>
+  /** What an MDX body shows, as HTML. Undefined for a body that is not MDX. */
+  mdxToHtml?: (input: RenderInput) => Promisable<string | undefined>
   /** Rewrites relative URLs in rendered HTML. */
   rewrite?: (html: string) => Promise<string>
 }
@@ -129,6 +131,7 @@ export function createTransformContext(input: ContextInput): TransformContext {
   let htmlPromise: Promise<string> | undefined
   let plainPromise: Promise<string> | undefined
   let mdxPromise: Promise<string> | undefined
+  let mdxHtmlPromise: Promise<string | undefined> | undefined
   let headingsPromise: Promise<readonly Heading[]> | undefined
 
   const renderRaw = (rendererOptions?: unknown): Promise<string> => {
@@ -155,8 +158,29 @@ export function createTransformContext(input: ContextInput): TransformContext {
     return htmlPromise
   }
 
+  /**
+   * An MDX document as the page shows it, or undefined for any other.
+   *
+   * Undefined too for one that does not compile: `ctx.mdx()` reports what is
+   * wrong with it, and a document nobody compiles still has an excerpt, read
+   * from its source.
+   */
+  const shown = async (of: RenderInput): Promise<string | undefined> => {
+    try {
+      return await input.mdxToHtml?.(of)
+    } catch {
+      return undefined
+    }
+  }
+  const mdxHtml = (): Promise<string | undefined> => {
+    mdxHtmlPromise ??= shown(renderInput)
+    return mdxHtmlPromise
+  }
+
   const plain = (): Promise<string> => {
     plainPromise ??= (async () => {
+      const fromMdx = await mdxHtml()
+      if (fromMdx !== undefined) return htmlToPlain(fromMdx)
       if (renderer?.toPlain) return await renderer.toPlain(renderInput)
       if (renderer) return htmlToPlain(await raw())
       // Without a renderer, fall back to the raw body. Reading time and
@@ -168,6 +192,8 @@ export function createTransformContext(input: ContextInput): TransformContext {
 
   const headings = (): Promise<readonly Heading[]> => {
     headingsPromise ??= (async () => {
+      const fromMdx = await mdxHtml()
+      if (fromMdx !== undefined) return htmlToHeadings(fromMdx)
       if (renderer?.headings) return await renderer.headings(renderInput)
       if (!renderer) throw new MissingRendererError('ctx.toc()')
       return htmlToHeadings(await raw())
@@ -199,10 +225,9 @@ export function createTransformContext(input: ContextInput): TransformContext {
           // than the raw markdown that stripping tags off a source string
           // leaves behind (`**bold**`, backticks and all).
           const prefix = body.slice(0, cut)
-          const rendered = renderer
-            ? htmlToPlain(await renderer.toHtml({ body: prefix, path, meta }))
-            : htmlToPlain(prefix)
-          return rendered.trim()
+          const before = { body: prefix, path, meta }
+          const html = (await shown(before)) ?? (await renderer?.toHtml(before)) ?? prefix
+          return htmlToPlain(html).trim()
         }
       }
       return excerptOf(await plain(), options)
