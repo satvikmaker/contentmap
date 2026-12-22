@@ -124,7 +124,7 @@ public/_content
 - **Percent-encoded paths are decoded** to find the file, so `my%20photo.png` finds `my photo.png`. A malformed escape is left alone rather than failing the document.
 - **`<img>` gets its dimensions** when `images` is configured and the tag sets neither `width` nor `height`. That is what stops a page jumping as images arrive, and it happens for images inside the body, not only the cover.
 
-To turn the rewrite off for one call, use `ctx.markdown({ assets: false })`. The rewrite applies to `ctx.markdown()` output only: not to `ctx.mdx()`, whose output is JavaScript (see the [MDX limits](/contentmap/docs/packages/mdx/#limits-worth-knowing)), and not to HTML you assemble yourself. For a URL in any other field, call `ctx.asset()` on it.
+To turn the rewrite off for one call, use `ctx.markdown({ assets: false })`. `ctx.mdx()` does the same with [`mdx({ assets: true })`](/contentmap/docs/packages/mdx/#assets). HTML you assemble yourself is not rewritten. For a URL in any other field, call `ctx.asset()` on it.
 
 ### Which files count as assets
 

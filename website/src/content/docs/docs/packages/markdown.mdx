@@ -77,7 +77,7 @@ If you turn `headingIds` off, the HTML has no ids and headings written as HTML a
 marked does not sanitise. HTML written in a Markdown file, including `<script>` and inline event handlers such as `onclick`, reaches the output unchanged. That is what you want for a site whose authors are you and your team, and a hazard for anything else.
 
 <Aside type="caution">
-If the content comes from people you do not control (contributors, a CMS, user submissions), either render it with [`@contentmap/unified`](/contentmap/docs/packages/unified/), which drops raw HTML by default, or sanitise the output before it reaches a page. See [rendering on the page safely](/contentmap/docs/guides/rendering/#rendering-on-the-page-safely).
+If the content comes from people you do not control (contributors, a CMS, user submissions), either render it with [`@contentmap/unified`](/contentmap/docs/packages/unified/) and `rehype-sanitize`, or sanitise the output before it reaches a page. See [rendering on the page safely](/contentmap/docs/guides/rendering/#rendering-on-the-page-safely).
 </Aside>
 
 ## Per-call options
@@ -93,6 +93,6 @@ Passing any options bypasses the memo, so that call renders again. Neither optio
 
 - **You need remark or rehype plugins** (math, custom directives, `rehype-autolink-headings`, `rehype-pretty-code`). marked cannot run them. Use [`@contentmap/unified`](/contentmap/docs/packages/unified/).
 - **Your files are `.mdx` with JSX in them.** Use [`@contentmap/mdx`](/contentmap/docs/packages/mdx/). marked compiles none of it: components come out as raw tags, and `import`, `export` and `{expressions}` as literal text.
-- **You need untrusted HTML stripped.** Use unified, or sanitise.
+- **The content is not yours.** Use unified with `rehype-sanitize`, or sanitise the HTML.
 
 For everything else this is the right default. The [rendering guide](/contentmap/docs/guides/rendering/) compares the three in more detail.

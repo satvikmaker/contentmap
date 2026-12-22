@@ -40,7 +40,7 @@ A hook receives an `AfterBuildContext`:
 | `collections`              | The name of every collection in the build.                                                   |
 | `writeFile(path, content)` | Writes a string or `Uint8Array` relative to the project root and resolves to the absolute path. |
 | `root`                     | The project root: the directory the config resolves its paths against.                       |
-| `logger`                   | `info`, `warn` and `debug`. Printed by `contentmap dev` only.                                 |
+| `logger`                   | `info`, `warn` and `debug`. Printed by the CLI, `debug` with `--verbose`.                     |
 
 Pass the collection definition to `documents()` to keep its type: `ctx.documents(posts)` is typed with whatever the posts transform returns, plus `_meta`. A name works too (`ctx.documents('posts')`), typed loosely as `AnyDocument`. A collection that does not exist throws `Unknown collection`, with a did-you-mean hint.
 
@@ -190,4 +190,4 @@ A few things in it are deliberate:
 
 - **Relative paths are relative to the project root**, not the process's working directory. `ctx.root` is that directory, if another tool needs an absolute path.
 - **Do not write into the output directory.** Generated output is contentmap's; `contentmap clean` removes it. Write into your app's directories instead.
-- **Logger output is not printed by `contentmap build`.** Use it for progress in `contentmap dev`; throw for anything CI must see.
+- **A message does not fail a build.** `logger` prints to stderr, and framework integrations print only its warnings. Throw for anything that must stop a deploy.

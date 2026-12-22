@@ -160,7 +160,7 @@ All three take the same `collections`, `fields`, `store`, `out`, `id` and `filte
 
 **MiniSearch** loads one file, whole, on first search. After that, queries run in the page with no further requests. It suits up to a few hundred documents, and it is the only one of the three where a searchable body is not shipped at all.
 
-**Orama** has the same shape, one file loaded whole, and adds typed fields, facets and filters. Two things to know: it ships every field you index as well as every field you store, so indexing `content` ships the corpus; and every field needs a type, so arrays and numbers must be declared in `schema` and dates converted to strings first. Details on the [package page](/contentmap/docs/packages/search/#orama).
+**Orama** has the same shape, one file loaded whole, and adds typed fields, facets and filters. It ships the text of the fields you store, not of those you only index, and types each field from its values. Details on the [package page](/contentmap/docs/packages/search/#orama).
 
 **Pagefind** writes a chunked bundle, and the browser fetches only the chunks a query touches, plus a fragment for each result it displays. Nothing is loaded whole, which is why it scales to thousands of documents. The cost is a network request per query and per shown result, and its bundle includes a WebAssembly module. It also ships a ready-made search UI.
 

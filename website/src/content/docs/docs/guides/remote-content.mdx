@@ -272,7 +272,7 @@ const episodes = defineCollection({
 | `meta`           | A persisted string store (`get`, `set`, `delete`) for etags, cursors and sync tokens, saved with the snapshot. |
 | `digest(input)`  | The digest function contentmap uses, for a string or bytes.                                              |
 | `signal`         | An `AbortSignal` that fires when the builder is closed. Pass it to `fetch`.                              |
-| `logger`         | `info`, `warn` and `debug`, printed by `contentmap dev`.                                                 |
+| `logger`         | `info`, `warn` and `debug`, printed by the CLI with credentials redacted.                                |
 | `config`         | The resolved config.                                                                                     |
 
 A loader that throws, or returns anything but `{ records: [...] }`, fails the build with a `CM_LOADER` error naming the collection. The message is redacted as above, and a `hint` property on the error is printed with it.

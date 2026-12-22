@@ -58,7 +58,7 @@ This is what every tool in this space does: contentlayer's `body.code`, velite's
 
 An `import` from a package, `import { Chart } from 'my-charts'`, becomes an `import()` that runs when the page renders, and `run()` needs no `baseUrl` for it. An import of a file next to the document, `import { Note } from './note.js'`, fails the build: the compiled code would look for that file when the page renders, which is somewhere the content directory usually is not. Pass the component in with `<Content components={{ Note }} />`, import it from a package, or set `compat: 'mdx-bundler'`, which bundles imports at build time (see [Options](#options)).
 
-Images in an MDX body are not copied into the output yet: `![Cover](./cover.png)` keeps its relative URL, where the markdown renderers copy and rewrite it. Use a URL your site serves, or put the image in frontmatter and resolve it with `ctx.image()` or `ctx.asset()` in the transform.
+`mdx({ assets: true })` copies the images and other files a document refers to, as the markdown renderers do: `![Cover](./cover.png)` gets the public URL of the copy, with its width and height. Without it a relative URL stays as written.
 
 ## What it costs
 
@@ -80,6 +80,8 @@ mdx({
   remarkPlugins: [remarkGfm],
   rehypePlugins: [rehypeSlug],
   recmaPlugins: [],
+  format: 'mdx', // read .md files as MDX too
+  assets: true,
   development: process.env.NODE_ENV !== 'production',
   minify: true
 })

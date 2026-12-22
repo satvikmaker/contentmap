@@ -72,7 +72,7 @@ The warning is a build log message, which `contentmap build`, `contentmap dev` a
 <Aside type="caution" title="What actually ships depends on the engine">
 The separation keeps the body out of the payload with **MiniSearch** only. MiniSearch's index holds terms, not text.
 
-**Orama** keeps every inserted document and returns it with each hit, so everything in `fields` ships as well as everything in `store`. Indexing `content` with Orama ships the corpus, and no warning fires because `content` is not in `store`. Give Orama short fields, or accept the size.
+**Orama** returns the `store` fields with each hit too. A field only in `fields` is searchable and its text is not shipped, though the words in it are: see [below](#orama).
 
 **Pagefind** writes the searchable text of each document into a per-document fragment so it can build excerpts. A browser fetches a fragment only for a result it displays, so the corpus never arrives in one payload, but the text of every shown result does.
 </Aside>
@@ -137,6 +137,8 @@ Orama has no date type, so a `Date` is stored as its ISO string, and a `null` is
 
 Orama keeps every document it indexes and returns one with every hit, so left alone it would ship everything in `fields`, body included, and a sort copy of every string besides. The hook gives it a documents store that keeps only `id`, `collection` and the `store` fields, and marks the rest unsortable. A field only in `fields` is searchable and goes no further. Before 1.3.0 the whole body was written into the index twice.
 
+A search reads the fields you listed. `id` and `collection` are there to filter on (`where: { collection: 'posts' }`), to count by and in every hit, and are not searched: before 1.6.0 they were, so a query for `posts` matched every document in that collection. To find a document by its slug, add `_meta.path` to `fields`.
+
 ```ts title="Client"
 import { search } from '@orama/orama'
 import { restore } from '@orama/plugin-data-persistence'
@@ -196,7 +198,7 @@ Importing from a variable, with `/* @vite-ignore */` for Vite and `/* webpackIgn
 | | Ships | Body text in the payload | Good for |
 | --- | --- | --- | --- |
 | `miniSearch` | one JSON file, loaded whole | no, if `content` is only in `fields` | up to a few hundred documents |
-| `orama` | one JSON file, loaded whole | yes, for every field you index or store | the same size, with typed fields and facets |
+| `orama` | one JSON file, loaded whole | only for `store` | the same size, with typed fields and facets |
 | `pagefind` | a chunked bundle, fetched per query | per displayed result, in its fragment | thousands of documents |
 
 The [search guide](/contentmap/docs/guides/search/) builds one end to end, with a small search box and the trade-offs in more depth.

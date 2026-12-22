@@ -118,7 +118,7 @@ transform: async (post, ctx) => ({
 })
 ```
 
-- **`markdown(options?)`** renders the body with the configured `renderer` (`@contentmap/markdown`, `@contentmap/unified`, or your own; see [Rendering](/contentmap/docs/guides/rendering/)). Relative links to assets, such as `./diagram.png`, are rewritten to their copied, content-hashed URLs and the files are copied. Pass `{ assets: false }` to leave URLs as written. `renderer` in the options is handed to the renderer's `toHtml` as its second argument; the first-party renderers do not read it.
+- **`markdown(options?)`** renders the body with the configured `renderer` (`@contentmap/markdown`, `@contentmap/unified`, or your own; see [Rendering](/contentmap/docs/guides/rendering/)). Relative links to assets, such as `./diagram.png`, are rewritten to their copied, content-hashed URLs and the files are copied. Pass `{ assets: false }` to leave URLs as written. `renderer` in the options changes the renderer's own options for this call: `ctx.markdown({ renderer: { breaks: true } })`.
 - **`mdx(options?)`** compiles the body with the configured `mdx` compiler from [`@contentmap/mdx`](/contentmap/docs/packages/mdx/) and returns a JavaScript function body, a string, because that is what a build can put in a data module. Evaluate it with `run()` from `@mdx-js/mdx` and your framework's JSX runtime. Options are merged over the ones given to `mdx()` in the config.
 - **`plain()`** is the body as plain text with markup removed: the renderer's own `toPlain` if it has one, otherwise the rendered HTML with its tags stripped. An `.mdx` document is read [as compiled](/contentmap/docs/packages/mdx/#limits-worth-knowing), without its imports, when an `mdx` compiler is configured.
 - **`excerpt(options?)`** cuts at an explicit marker if the body contains one (`<!--more-->` by default; set `separator` to change it, or `false` to ignore markers) and returns everything before it as plain text, however long. Without a marker it cuts `plain()` to `length` characters (default 260), on a word boundary where there is one, trims trailing punctuation and appends `…`. Text already within `length` is returned whole.
@@ -210,7 +210,7 @@ transform: async (doc, ctx) => {
 
 It applies to file-based collections. In a collection with a `loader`, the call is currently ignored.
 
-**`logger`** has `info`, `warn` and `debug`. `contentmap dev` prints them (`debug` only with `--verbose`); `contentmap build`, `contentmap check` and the framework integrations do not, so a message that must reach a CI log should be an error instead.
+**`logger`** has `info`, `warn` and `debug`. The CLI prints them to stderr, `debug` only with `--verbose`; the framework integrations print warnings. None of them fails a build: throw for that.
 
 ## What needs what
 
