@@ -498,6 +498,23 @@ describe('cache codec', () => {
 })
 
 describe('sibling access', () => {
+  fixtureTest('works for a collection with a BigInt field', async ({ fixture }) => {
+    await fixture.write(
+      'contentmap.config.ts',
+      `${head}
+const posts = defineCollection({
+  directory: 'content/posts', include: '**/*.md', schema: z.object({ views: z.coerce.bigint() }),
+  transform: async (doc, ctx) => ({ views: doc.views, others: (await ctx.siblings()).length })
+})
+export default defineConfig({ collections: { posts } })`
+    )
+    await fixture.write('content/posts/a.md', '---\nviews: 1\n---\nx')
+    await fixture.write('content/posts/b.md', '---\nviews: 2\n---\nx')
+    const builder = createBuilder({ root: fixture.dir })
+    expect((await builder.build()).diagnostics).toEqual([])
+    expect(builder.documentsOf('posts').map(d => d['others'])).toEqual([1, 1])
+  })
+
   const SIBLINGS = `
 const posts = defineCollection({
   name: 'posts', directory: 'content/posts', include: '**/*.md',

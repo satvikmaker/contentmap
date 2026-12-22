@@ -36,13 +36,39 @@ export function cacheKeyOf(parts: Iterable<string>): string {
  * content-collections uses raw `JSON.stringify` and takes spurious misses.
  */
 export function stableStringify(value: unknown): string {
-  return JSON.stringify(value, (_key, val: unknown) => {
-    if (val === null || typeof val !== 'object' || Array.isArray(val)) return val
-    const proto: unknown = Object.getPrototypeOf(val)
-    if (proto !== Object.prototype && proto !== null) return val
-    const source = val as Record<string, unknown>
-    const sorted: Record<string, unknown> = {}
-    for (const k of Object.keys(source).sort()) setOwn(sorted, k, source[k])
-    return sorted
-  })
+  // `undefined` alone has no JSON, and JSON.stringify returns undefined for it.
+  return JSON.stringify(value, replaceForKey) ?? 'undefined'
+}
+
+/**
+ * What JSON would drop or refuse, written out so that different values stay
+ * different. `{}` stood for every Map, Set and RegExp, so two calls whose
+ * input differed only there shared a cache entry, and a BigInt threw. Values
+ * JSON can hold are untouched: their keys, and every stored entry, stay valid.
+ */
+function replaceForKey(this: unknown, key: string, val: unknown): unknown {
+  if (typeof val === 'bigint') return { $bigint: String(val) }
+  if (typeof val === 'number' && !Number.isFinite(val)) return { $number: String(val) }
+  if (val === null || typeof val !== 'object') return val
+  // A Buffer has already been through its own toJSON, one array item per byte.
+  const source = (this as Record<string, unknown>)[key]
+  if (ArrayBuffer.isView(source)) {
+    return {
+      $bytes: digest(new Uint8Array(source.buffer, source.byteOffset, source.byteLength)),
+      type: source.constructor.name
+    }
+  }
+  if (Array.isArray(val)) return val
+  if (val instanceof Map) return { $map: [...val] }
+  if (val instanceof Set) return { $set: [...val] }
+  if (val instanceof RegExp) return { $regexp: String(val) }
+  const proto: unknown = Object.getPrototypeOf(val)
+  if (proto !== Object.prototype && proto !== null) return val
+  return sortKeys(val as Record<string, unknown>)
+}
+
+function sortKeys(source: Record<string, unknown>): Record<string, unknown> {
+  const sorted: Record<string, unknown> = {}
+  for (const k of Object.keys(source).sort()) setOwn(sorted, k, source[k])
+  return sorted
 }

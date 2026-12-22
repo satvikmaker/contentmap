@@ -113,6 +113,43 @@ describe('writeFileAtomic', () => {
 })
 
 describe('stableStringify', () => {
+  it('tells apart values JSON writes alike, or cannot write', () => {
+    const different: unknown[] = [
+      undefined,
+      null,
+      Number.NaN,
+      Infinity,
+      1n,
+      2n,
+      {},
+      new Map([['k', 1]]),
+      new Map([['k', 2]]),
+      new Set([1]),
+      new Set([2]),
+      /a/,
+      /a/i,
+      Buffer.from('a'),
+      Buffer.from('b'),
+      new Uint8Array([97]),
+      new Float32Array([1])
+    ]
+    expect(new Set(different.map(v => stableStringify({ v: [v] }))).size).toBe(
+      // `undefined`, in an array, is JSON's null.
+      different.length - 1
+    )
+    expect(typeof stableStringify(undefined)).toBe('string')
+    // Sorted inside them too.
+    expect(stableStringify(new Map([['k', { b: 1, a: 2 }]]))).toBe(
+      stableStringify(new Map([['k', { a: 2, b: 1 }]]))
+    )
+  })
+
+  it('leaves what JSON can hold as it was, so stored cache keys stay valid', () => {
+    expect(stableStringify({ b: [1, 'x', null, true], a: new Date(0) })).toBe(
+      '{"a":"1970-01-01T00:00:00.000Z","b":[1,"x",null,true]}'
+    )
+  })
+
   it('is insensitive to key order', () => {
     expect(stableStringify({ b: 1, a: { d: 2, c: 3 } })).toBe(
       stableStringify({ a: { c: 3, d: 2 }, b: 1 })
