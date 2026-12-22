@@ -6,7 +6,7 @@ import { mapLimit } from '../src/utils/limit.ts'
 import { applySort } from '../src/builder.ts'
 import { writeFileAtomic } from '../src/utils/fd.ts'
 import { stableStringify } from '../src/utils/digest.ts'
-import { idFromPath, isIdentifier, isWithin, suggest } from '../src/utils/paths.ts'
+import { cacheFileName, idFromPath, isIdentifier, isWithin, suggest } from '../src/utils/paths.ts'
 import { splitFrontmatter, parseFrontmatterBlock } from '../src/parsers/frontmatter.ts'
 import { serialize, SerializeError, moduleNameFor } from '../src/write/serialize.ts'
 import { dotPath } from '../src/validate/standard.ts'
@@ -109,6 +109,14 @@ describe('writeFileAtomic', () => {
     } finally {
       await rm(dir, { recursive: true, force: true })
     }
+  })
+})
+
+describe('cacheFileName', () => {
+  it('gives every collection a file of its own', () => {
+    const names = ['posts', '$posts', '_posts', 'po$ts', 'po_ts']
+    expect(new Set(names.map(cacheFileName)).size).toBe(names.length)
+    expect(cacheFileName('posts')).toBe('posts')
   })
 })
 

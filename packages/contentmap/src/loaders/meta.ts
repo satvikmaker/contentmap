@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { decode, encode } from '../cache/codec.ts'
 import { screenForSecrets } from '../security/secrets.ts'
 import { readCacheFile, writeFileAtomic } from '../utils/fd.ts'
+import { cacheFileName } from '../utils/paths.ts'
 import type { LoadedRecord, MetaStore } from './types.ts'
 
 interface Persisted {
@@ -122,20 +123,16 @@ export class RemoteStore {
   /** Drop snapshots for collections that are no longer configured. */
   async pruneTo(names: readonly string[], dryRun = false): Promise<void> {
     if (dryRun) return
-    const keep = new Set(names.map(n => this.#basename(n)))
+    const keep = new Set(names.map(n => cacheFileName(n)))
+    for (const name of this.#loaded.keys()) if (!names.includes(name)) this.#loaded.delete(name)
     const present = await readdir(this.#dir).catch(() => [] as string[])
     for (const file of present) {
       if (!file.endsWith('.json') || keep.has(file.slice(0, -5))) continue
-      this.#loaded.delete(file.slice(0, -5))
       await rm(join(this.#dir, file), { force: true })
     }
   }
 
-  #basename(collection: string): string {
-    return collection.replace(/[^A-Za-z0-9_-]/g, '_')
-  }
-
   #file(collection: string): string {
-    return join(this.#dir, `${this.#basename(collection)}.json`)
+    return join(this.#dir, `${cacheFileName(collection)}.json`)
   }
 }

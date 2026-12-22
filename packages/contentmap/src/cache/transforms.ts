@@ -2,6 +2,7 @@ import { readdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { cacheKey, stableStringify } from '../utils/digest.ts'
 import { readCacheFile, writeFileAtomic } from '../utils/fd.ts'
+import { cacheFileName } from '../utils/paths.ts'
 import { decode, encode, unencodable } from './codec.ts'
 
 type DocumentCache = Record<string, unknown>
@@ -150,16 +151,12 @@ export class TransformCache {
    */
   async pruneTo(names: readonly string[], dryRun = false): Promise<void> {
     if (dryRun) return
-    const keep = new Set(names.map(n => this.#basename(n)))
+    const keep = new Set(names.map(n => cacheFileName(n)))
     const present = await readdir(this.#dir).catch(() => [] as string[])
     for (const file of present) {
       if (!file.endsWith('.json') || keep.has(file.slice(0, -5))) continue
       await rm(join(this.#dir, file), { force: true })
     }
-  }
-
-  #basename(collection: string): string {
-    return collection.replace(/[^A-Za-z0-9_-]/g, '_')
   }
 
   reset(): void {
@@ -168,6 +165,6 @@ export class TransformCache {
   }
 
   #file(collection: string): string {
-    return join(this.#dir, `${this.#basename(collection)}.json`)
+    return join(this.#dir, `${cacheFileName(collection)}.json`)
   }
 }

@@ -85,3 +85,14 @@ export function suggest(input: string, candidates: readonly string[]): string | 
 export function isIdentifier(name: string): boolean {
   return /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(name)
 }
+
+/**
+ * The name of a collection's cache file, without its extension.
+ *
+ * A collection name is an identifier, so `$` is the only character in it that
+ * is awkward in a filename. Replaced by `_`, it gave `$posts` and `_posts` one
+ * file, and each build of one threw away what the other had cached.
+ */
+export function cacheFileName(collection: string): string {
+  return collection.replaceAll('$', '%24')
+}
