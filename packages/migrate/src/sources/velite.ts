@@ -1,4 +1,5 @@
 import {
+  booleanOf,
   callsTo,
   declarationOf,
   entriesOf,
@@ -235,15 +236,35 @@ export function migrateVelite(file: ts.SourceFile): EmitPlan {
   // turned a green build red on one description three characters over its own
   // `.max(100)` — worth knowing, but not as a broken build on day one. `warn`
   // is what velite was already doing.
-  configProps.push("onValidationError: 'warn'")
-  notes.push({
-    kind: 'review',
-    subject: 'onValidationError',
-    message: 'velite treated schema violations as advice; contentmap fails the build',
-    hint:
-      "Set to 'warn' to keep velite's behaviour — the violation is reported and the document " +
-      "is kept. Remove it, or set 'fail', once the content is clean."
-  })
+  //
+  // Not with `strict: true`, which makes velite throw on the first violation.
+  // That is contentmap's own default, and `warn` would have published what
+  // both tools were there to stop.
+  const strict = configObject && prop(configObject, 'strict')
+  const isStrict = strict ? booleanOf(strict) : false
+  if (isStrict === true) {
+    notes.push({
+      kind: 'review',
+      subject: 'strict',
+      message:
+        'dropped — failing the build on a schema violation is what contentmap does by default'
+    })
+  } else {
+    if (strict && isStrict === undefined) {
+      context.carry.push(strict)
+      configProps.push(`onValidationError: (${text(strict)}) ? 'fail' : 'warn'`)
+    } else {
+      configProps.push("onValidationError: 'warn'")
+    }
+    notes.push({
+      kind: 'review',
+      subject: 'onValidationError',
+      message: 'velite treated schema violations as advice; contentmap fails the build',
+      hint:
+        "Set to 'warn' to keep velite's behaviour — the violation is reported and the document " +
+        "is kept. Remove it, or set 'fail', once the content is clean."
+    })
+  }
 
   // velite's output block maps onto contentmap's field for field, the
   // `[hash:6]` token included, so it is converted rather than reported. It was

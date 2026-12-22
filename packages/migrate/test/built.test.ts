@@ -247,3 +247,27 @@ export default defineConfig({
     expect(built.config).toContain("assetsBase: isProd ? 'https://cdn.example.com/' : '/static/'")
   })
 })
+
+describe('velite config options', () => {
+  const config = (strict: string) => `import { defineConfig, s } from 'velite'
+const isCI = process.env.VELITE_TEST_CI !== 'no'
+export default defineConfig({
+  strict: ${strict},
+  collections: {
+    posts: { name: 'Post', pattern: '*.md', schema: s.object({ title: s.string().max(3) }) }
+  }
+})
+`
+  const files = { 'content/a.md': '---\ntitle: Too long\n---\n' }
+
+  fixtureTest('a strict velite build still fails on a violation', async ({ fixture }) => {
+    // `strict` was never read, so a config that stopped the build on a schema
+    // violation became one that published it with a warning.
+    const literal = await migrateAndBuild(fixture, 'velite', config('true'), files)
+    expect(literal.errors, literal.report).toBe(1)
+    const computed = await migrateAndBuild(fixture, 'velite', config('isCI'), files)
+    expect(computed.errors, computed.report).toBe(1)
+    const lax = await migrateAndBuild(fixture, 'velite', config('false'), files)
+    expect(lax.errors, lax.report).toBe(0)
+  })
+})
