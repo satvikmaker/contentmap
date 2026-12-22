@@ -447,10 +447,13 @@ function carriedToZod(
   visit(file)
   let out = code
   for (const call of [...calls].reverse()) {
-    const helper = helperOf(call, context.s)!
-    out = out.slice(0, call.getStart()) + nestedSchema(HELPERS[helper]!) + out.slice(call.getEnd())
+    const replacement = replacementOf(call, context.s, false)
+    out = out.slice(0, call.getStart()) + replacement + out.slice(call.getEnd())
   }
-  for (const call of calls) report(helperOf(call, context.s)!, declaredName(call) ?? short(call))
+  for (const call of calls) {
+    if (staysString(call, context.s)) continue
+    report(helperOf(call, context.s)!, declaredName(call) ?? short(call))
+  }
   return context.toZod(out)
 }
 
@@ -595,6 +598,8 @@ function isCoercedDate(node: ts.Expression): boolean {
   let base = node
   while (ts.isCallExpression(base) && ts.isPropertyAccessExpression(base.expression)) {
     const { expression: target, name } = base.expression
+    // Whatever a `.transform()` returns is no longer the date.
+    if (name.text === 'transform' || name.text === 'pipe') return false
     if (name.text === 'date' && ts.isPropertyAccessExpression(target)) {
       return target.name.text === 'coerce'
     }
@@ -849,6 +854,39 @@ function nestedSchema(spec: Helper): string {
   return spec.nested ?? spec.schema ?? 'z.unknown()'
 }
 
+/**
+ * What a helper call becomes where it stands.
+ *
+ * `s.isodate().transform(d => d.slice(0, 10))` was written for the ISO string
+ * velite made of the date. Handed the `Date` that `s.isodate()` becomes
+ * otherwise, `d.slice` is not a function and the build stops.
+ */
+function replacementOf(call: ts.CallExpression, s: string, isField: boolean): string {
+  if (staysString(call, s)) return 'z.coerce.date().transform(date => date.toISOString())'
+  const spec = HELPERS[helperOf(call, s)!]!
+  return isField ? (spec.schema ?? '') : nestedSchema(spec)
+}
+
+function staysString(call: ts.CallExpression, s: string): boolean {
+  return helperOf(call, s) === 'isodate' && isReadFurther(call)
+}
+
+/** Whether a function further along the chain is handed the value of `call`. */
+function isReadFurther(call: ts.Expression): boolean {
+  let current: ts.Node = call
+  while (
+    ts.isPropertyAccessExpression(current.parent) &&
+    ts.isCallExpression(current.parent.parent) &&
+    current.parent.parent.expression === current.parent
+  ) {
+    if (['pipe', 'refine', 'superRefine', 'transform'].includes(current.parent.name.text)) {
+      return true
+    }
+    current = current.parent.parent
+  }
+  return false
+}
+
 interface HelperUse {
   helper: string
   /** Inside another schema — `s.array(s.image())` — rather than being the field itself. */
@@ -885,13 +923,15 @@ function replaceHelpers(value: ts.Expression, s: string): { code: string; uses: 
   let code = text(value)
   // From the end, so the earlier offsets stay valid.
   for (const call of [...calls].reverse()) {
-    const spec = HELPERS[helperOf(call, s)!]!
-    const replacement = call === base ? (spec.schema ?? '') : nestedSchema(spec)
+    const replacement = replacementOf(call, s, call === base)
     code = code.slice(0, call.getStart() - start) + replacement + code.slice(call.getEnd() - start)
   }
   return {
     code,
-    uses: calls.map(call => ({ helper: helperOf(call, s)!, nested: call !== base }))
+    // One that comes out exactly as velite had it needs no mention.
+    uses: calls
+      .filter(call => !staysString(call, s))
+      .map(call => ({ helper: helperOf(call, s)!, nested: call !== base }))
   }
 }
 

@@ -174,6 +174,41 @@ export default defineConfig({
     expect(note(built.result, 'tags.schema')?.hint).toContain('onUnknownField')
   })
 
+  fixtureTest(
+    'hands a chain on `s.isodate()` the string it was written for',
+    async ({ fixture }) => {
+      const built = await migrateAndBuild(
+        fixture,
+        'velite',
+        `import { defineConfig, s } from 'velite'
+const day = s.isodate().transform(d => d.slice(0, 10))
+export default defineConfig({
+  collections: {
+    posts: {
+      name: 'Post',
+      pattern: '*.md',
+      schema: s.object({
+        date: s.isodate().optional(),
+        day,
+        year: s.isodate().refine(d => d.startsWith('20'), 'too old').transform(d => d.slice(0, 4)),
+        seen: s.array(s.isodate().transform(d => d.length))
+      })
+    }
+  }
+})
+`,
+        {
+          'content/a.md':
+            '---\ndate: 2024-05-06\nday: 2024-05-06\nyear: 2024-05-06\nseen: [2024-05-06]\n---\n'
+        }
+      )
+      expect(built.errors, built.report).toBe(0)
+      expect(built.documents('posts')).toMatchObject([
+        { date: new Date('2024-05-06'), day: '2024-05-06', year: '2024', seen: [24] }
+      ])
+    }
+  )
+
   it('says when a custom schema reads what only velite passes', () => {
     // The recipe velite's own documentation gives for a last-modified field.
     // zod passes no `meta`, so it stopped the first build, unannounced.
