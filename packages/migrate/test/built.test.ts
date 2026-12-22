@@ -643,6 +643,34 @@ export default defineConfig({
     expect(told.map(n => n.collection)).toEqual(['posts', 'notes'])
   })
 
+  fixtureTest('keeps a destructured document when the context is added', async ({ fixture }) => {
+    const built = await migrateAndBuild(
+      fixture,
+      'content-collections',
+      `import { defineCollection, defineConfig } from '@content-collections/core'
+import { z } from 'zod'
+const schema = z.object({ title: z.string(), content: z.string() })
+const posts = defineCollection({
+  name: 'posts', directory: 'content', include: '*.md', schema,
+  transform: ({ content, ...post }) => ({ ...post, size: content.length, slug: post._meta.path })
+})
+const notes = defineCollection({
+  name: 'notes', directory: 'content', include: '*.md', schema,
+  transform({ content, ...note }) {
+    return { ...note, size: content.length, slug: note._meta.path }
+  }
+})
+export default defineConfig({ content: [posts, notes] })
+`,
+      { 'content/a.md': '---\ntitle: A\n---\nBody\n' }
+    )
+    expect(built.errors, built.report).toBe(0)
+    for (const collection of ['posts', 'notes']) {
+      expect(built.documents(collection)).toMatchObject([{ title: 'A', size: 4, slug: 'a' }])
+      expect(built.documents(collection)[0]).not.toHaveProperty('content')
+    }
+  })
+
   fixtureTest('reads `_meta.extension` without the dot, as it was', async ({ fixture }) => {
     const built = await migrateAndBuild(
       fixture,

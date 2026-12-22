@@ -680,7 +680,9 @@ function contextFor(node: ts.Expression): ContextUse {
   // No context at all, which is how most of these are written: the context is
   // rarely needed until `_meta` moves onto it.
   const first = fn.parameters[0]
-  const name = first && ts.isIdentifier(first.name) ? first.name.text : 'doc'
+  // `({ content, ...post }) => … post._meta …` keeps its pattern. Named `doc`
+  // like a function with no parameter at all, it lost `content` and `post`.
+  const name = !first ? 'doc' : ts.isIdentifier(first.name) ? first.name.text : first.getText()
   return {
     expression: 'ctx.meta',
     declare: source => {
