@@ -482,4 +482,36 @@ export default makeSource({
     )
     expect(out).toEqual(['My Site', 1, 2])
   })
+
+  fixtureTest('content-collections’ singleton finds its file', async ({ fixture }) => {
+    // `defineSingleton` takes `filePath`, not a directory and a pattern. It
+    // was not read, so the config was refused for having neither.
+    const out = await written(
+      fixture,
+      'content-collections',
+      `import { writeFileSync } from 'node:fs'
+import { defineConfig, defineSingleton } from '@content-collections/core'
+import { z } from 'zod'
+const DIR = 'content'
+const site = defineSingleton({
+  name: 'site',
+  filePath: './content/site.yaml',
+  parser: 'yaml',
+  schema: z.object({ name: z.string() }),
+  onSuccess: doc => {
+    writeFileSync('OUT', JSON.stringify(doc.name))
+  }
+})
+const computed = defineSingleton({
+  name: 'computed',
+  filePath: \`\${DIR}/site.yaml\`,
+  parser: 'yaml',
+  optional: true,
+  schema: z.object({ name: z.string() })
+})
+export default defineConfig({ content: [site, computed] })
+`
+    )
+    expect(out).toBe('My Site')
+  })
 })

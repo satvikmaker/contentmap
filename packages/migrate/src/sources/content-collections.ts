@@ -1,4 +1,6 @@
+import { posix } from 'node:path'
 import {
+  booleanOf,
   callsTo,
   elementsOf,
   parse,
@@ -91,7 +93,7 @@ export function migrateContentCollections(file: ts.SourceFile): EmitPlan {
     if (parser !== undefined) plan.parser = parser
     const typeName = stringOf(prop(object, 'typeName'))
     if (typeName !== undefined) plan.typeName = typeName
-    if (single) plan.single = true
+    if (single) singleton(plan, object, notes, carry)
 
     const schema = prop(object, 'schema')
     if (schema) {
@@ -734,6 +736,37 @@ function renamed(node: ts.Node, from: string, to: string): string | undefined {
     code = code.slice(0, spot.getStart() - start) + to + code.slice(spot.getEnd() - start)
   }
   return code
+}
+
+/**
+ * A singleton names its one file, `filePath`, where a collection has a
+ * directory and a pattern. contentmap has only the second form, and the
+ * config was refused without it.
+ */
+function singleton(
+  plan: CollectionPlan,
+  object: ts.ObjectLiteralExpression,
+  notes: Note[],
+  carry: ts.Node[]
+): void {
+  plan.single = true
+  const filePath = prop(object, 'filePath')
+  if (filePath) {
+    const path = stringOf(filePath)
+    plan.directory = path === undefined ? '.' : posix.dirname(posix.normalize(path))
+    plan.include = path === undefined ? { code: text(filePath) } : posix.basename(path)
+    carry.push(filePath)
+  }
+  const optional = prop(object, 'optional')
+  if (optional && booleanOf(optional) !== false) {
+    notes.push({
+      kind: 'manual',
+      collection: plan.key,
+      subject: 'optional',
+      message: 'has no equivalent: a `single` collection fails the build when its file is missing',
+      hint: 'If the file can be missing, remove `single: true` and read the first document, if any.'
+    })
+  }
 }
 
 /** `defineSingleton(...)` means one document, which contentmap spells `single`. */
