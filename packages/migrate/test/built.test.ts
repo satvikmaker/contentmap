@@ -1,4 +1,4 @@
-import { describe, expect } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { createBuilder, formatDiagnostics } from '../../contentmap/src/index.ts'
 import { fixtureTest, type Fixture } from '../../contentmap/test/helpers.ts'
 import { migrate, type MigrationResult, type Note, type SourceTool } from '../src/index.ts'
@@ -171,6 +171,40 @@ export default defineConfig({
     // contentmap validates with the rest of the document.
     expect(built.documents('tags')).toMatchObject([{ title: 'C' }])
     expect(note(built.result, 'tags.schema')?.hint).toContain('onUnknownField')
+  })
+
+  it('says when a custom schema reads what only velite passes', () => {
+    // The recipe velite's own documentation gives for a last-modified field.
+    // zod passes no `meta`, so it stopped the first build, unannounced.
+    const result = migrate(
+      `import { defineConfig, s } from 'velite'
+const timestamp = () =>
+  s
+    .custom<string | undefined>(i => i === undefined || typeof i === 'string')
+    .transform<string>(async (value, { meta, addIssue }) => value ?? meta.path)
+export default defineConfig({
+  collections: {
+    posts: {
+      name: 'Post',
+      pattern: '*.md',
+      schema: s.object({
+        modified: timestamp(),
+        length: s.any().transform((_, ctx) => ctx.meta.content.length),
+        title: s.string().superRefine((value, ctx) => {
+          if (value === '') ctx.addIssue({ code: 'custom', message: 'empty' })
+        })
+      })
+    }
+  }
+})
+`,
+      'velite'
+    )
+    expect(note(result, 'timestamp')).toMatchObject({ kind: 'manual' })
+    expect(note(result, 'timestamp')?.message).toContain('`meta`')
+    expect(note(result, 'posts.length')).toMatchObject({ kind: 'manual' })
+    // `addIssue` zod does have.
+    expect(note(result, 'posts.title')).toBeUndefined()
   })
 })
 

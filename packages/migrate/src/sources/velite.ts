@@ -15,7 +15,7 @@ import {
   unwrap,
   type Entry
 } from '../ts.ts'
-import { isBoundWithin, isReference } from '../carry.ts'
+import { isBoundWithin, isReference, topLevelBindings } from '../carry.ts'
 import { propertyKey, type CollectionPlan, type ConfigProp, type EmitPlan } from '../emit.ts'
 import { afterBuildValue, objectLiteral, type HookSource } from '../hook.ts'
 import type { Note } from '../types.ts'
@@ -401,8 +401,10 @@ export function migrateVelite(file: ts.SourceFile): EmitPlan {
     // report and install is added as they are rewritten.
     vocabulary: {
       names: new Set([s]),
-      rewrite: code =>
-        carriedToZod(code, context, (helper, where) => {
+      rewrite: code => {
+        const declaration = parse(code)
+        reportVeliteOnly(declaration, { subject: declaredIn(declaration) }, notes)
+        return carriedToZod(code, context, (helper, where) => {
           const spec = HELPERS[helper]!
           notes.push({
             kind: spec.kind,
@@ -412,6 +414,7 @@ export function migrateVelite(file: ts.SourceFile): EmitPlan {
           })
           if (spec.install && !install.includes(spec.install)) install.push(spec.install)
         })
+      }
     }
   }
 }
@@ -506,6 +509,65 @@ function schemaToZod(code: string, s: string): string {
   return out
 }
 
+/**
+ * What a schema does that velite's `s` made possible and zod does not, said
+ * where it is found.
+ *
+ * velite hands `.transform()` and `.superRefine()` the file being read, as
+ * `meta`; its own documentation builds a `timestamp()` helper on it. zod
+ * passes no such thing, so the moved code stopped the build on the first
+ * document, reading `path` of undefined, with nothing in the report about it.
+ */
+function reportVeliteOnly(
+  root: ts.Node,
+  note: Pick<Note, 'collection' | 'subject'>,
+  notes: Note[]
+): void {
+  const visit = (node: ts.Node): void => {
+    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
+      const callback = node.arguments.find(readsMeta)
+      if (callback) {
+        notes.push({
+          kind: 'manual',
+          ...note,
+          message: `its \`.${node.expression.name.text}()\` reads \`meta\`, the file velite passes it, which zod does not`,
+          hint:
+            "As it stands the build fails on it. Move it to the collection's `transform`, where " +
+            '`ctx.meta` names the file and `ctx.body` is its text.'
+        })
+      }
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(root)
+}
+
+/** Whether a function takes `meta` from its second parameter, either way of writing it. */
+function readsMeta(node: ts.Expression): boolean {
+  const fn = unwrap(node)
+  if (!fn || !(ts.isArrowFunction(fn) || ts.isFunctionExpression(fn))) return false
+  const second = fn.parameters[1]?.name
+  if (!second) return false
+  if (ts.isObjectBindingPattern(second)) {
+    return second.elements.some(
+      element => (element.propertyName ?? element.name).getText() === 'meta'
+    )
+  }
+  let found = false
+  const visit = (child: ts.Node): void => {
+    if (
+      ts.isPropertyAccessExpression(child) &&
+      child.name.text === 'meta' &&
+      child.expression.getText() === second.getText()
+    ) {
+      found = true
+    }
+    ts.forEachChild(child, visit)
+  }
+  visit(fn.body)
+  return found
+}
+
 /** Whether a method chain starts at `z.coerce.date()`, which `s.isodate()` has become. */
 function isCoercedDate(node: ts.Expression): boolean {
   let base = node
@@ -517,6 +579,12 @@ function isCoercedDate(node: ts.Expression): boolean {
     base = target
   }
   return false
+}
+
+/** The name a carried declaration gives, for the report. */
+function declaredIn(file: ts.SourceFile): string {
+  const [name] = topLevelBindings(file).keys()
+  return name ?? short(file)
 }
 
 /** The top-level name a node is declared under, `gallery` in `const gallery = …`. */
@@ -567,6 +635,7 @@ function translateSchema(
         message: 'is not a plain `s.object({ … })`, so it was carried over unchanged',
         hint: 'Check it validates what velite did; its helpers were replaced as they are inside a field.'
       })
+      reportVeliteOnly(schema, { collection: key, subject: 'schema' }, notes)
       // Helpers replaced in place, as in a field, rather than renamed to zod
       // methods that do not exist.
       plan.schema = carriedToZod(text(schema), context, helper => {
@@ -653,6 +722,7 @@ function translateSchema(
     }
     // Plain zod, with any helpers inside it already replaced:
     // `s.string().max(99)` is `z.string().max(99)`.
+    reportVeliteOnly(value, { collection: key, subject: name }, notes)
     plan.fields.push({ name, expression: context.toZod(code) })
     context.carry.push(value)
   }
