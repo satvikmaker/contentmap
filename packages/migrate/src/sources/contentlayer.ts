@@ -606,10 +606,22 @@ function elementType(
   // `of: [Image, Video]` is a list mixing nested types, told apart by `type`.
   const mixed = resolveArray(file, of)
   if (mixed) {
-    const members = elementsOf(file, mixed, () => undefined).map(member => {
+    const lost = (node: ts.Node): string => {
+      sink.notes.push({
+        kind: 'manual',
+        collection: sink.key,
+        subject: name,
+        message: `\`${short(node)}\` could not be followed to a nested type, so the list accepts anything`,
+        hint: 'Give that member its shape as a `z.object({ … })`.'
+      })
+      return 'z.unknown()'
+    }
+    const spreads: string[] = []
+    const members = elementsOf(file, mixed, node => void spreads.push(lost(node))).map(member => {
       const object = resolveObject(file, member)
-      return object ? nestedObject(file, object, sink, name, true) : 'z.unknown()'
+      return object ? nestedObject(file, object, sink, name, true) : lost(member)
     })
+    members.push(...spreads)
     return members.length === 1 ? (members[0] ?? 'z.unknown()') : `z.union([${members.join(', ')}])`
   }
 
@@ -628,7 +640,20 @@ function nestedObject(
   name: string,
   discriminated: boolean
 ): string {
-  const fieldsObject = resolveObject(file, prop(type, 'fields'))
+  const fieldsExpr = prop(type, 'fields')
+  const fieldsObject = resolveObject(file, fieldsExpr)
+  if (fieldsExpr && !fieldsObject) {
+    // An empty `z.object({})` drops everything it is given, so the whole
+    // value was gone from every document and nothing had failed.
+    sink.notes.push({
+      kind: 'manual',
+      collection: sink.key,
+      subject: name,
+      message: `\`${short(fieldsExpr)}\` could not be followed to the nested type's fields, so it accepts anything`,
+      hint: 'Inline its shape as a `z.object({ … })`.'
+    })
+    return 'z.unknown()'
+  }
   const fields = fieldsObject ? translateFields(file, fieldsObject, sink, `${name}.`) : []
   const typeName = stringOf(prop(type, 'name'))
   // In a mixed list contentlayer reads `type` to tell the members apart, so the

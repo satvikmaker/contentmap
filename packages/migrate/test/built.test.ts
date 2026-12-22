@@ -621,4 +621,51 @@ export default makeSource({ contentDirPath: 'content', documentTypes: [Post] })
       expect(built.documents('posts')).toMatchObject([{ alts: ['Cat in Post'], paths: ['Cata'] }])
     }
   )
+
+  fixtureTest('keeps the data of a nested type it cannot follow', async ({ fixture }) => {
+    // Fields imported from another file became `z.object({})`, which strips
+    // what it is given: `cta` was `{}` on every page, and the report silent.
+    await fixture.write(
+      'fields.mjs',
+      "export const cta = { label: { type: 'string' } }\nexport const more = []\n"
+    )
+    const built = await migrateAndBuild(
+      fixture,
+      'contentlayer2',
+      `import { defineDocumentType, defineNestedType, makeSource } from 'contentlayer2/source-files'
+import { cta, more, Quote } from './fields.mjs'
+const Cta = defineNestedType(() => ({ name: 'Cta', fields: cta }))
+const Image = defineNestedType(() => ({ name: 'Image', fields: { src: { type: 'string', required: true } } }))
+const Page = defineDocumentType(() => ({
+  name: 'Page',
+  filePathPattern: '*.md',
+  contentType: 'data',
+  fields: {
+    cta: { type: 'nested', of: Cta },
+    blocks: { type: 'list', of: [Image, Quote, ...more] }
+  }
+}))
+export default makeSource({ contentDirPath: 'content', documentTypes: [Page] })
+`,
+      {
+        'content/a.md':
+          '---\ncta: { label: Buy }\nblocks: [{ type: Image, src: /a.png }, { type: Quote, text: Hi }]\n---\n'
+      }
+    )
+    expect(built.errors, built.report).toBe(0)
+    expect(built.documents('pages')).toMatchObject([
+      {
+        cta: { label: 'Buy' },
+        blocks: [
+          { type: 'Image', src: '/a.png' },
+          { type: 'Quote', text: 'Hi' }
+        ]
+      }
+    ])
+    expect(note(built.result, 'pages.cta')).toMatchObject({ kind: 'manual' })
+    const blocks = built.result.notes.filter(n => n.subject === 'blocks').map(n => n.message)
+    expect(blocks).toHaveLength(2)
+    expect(blocks.join()).toContain('`Quote`')
+    expect(blocks.join()).toContain('`...more`')
+  })
 })
