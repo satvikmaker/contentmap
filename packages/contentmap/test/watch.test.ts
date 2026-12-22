@@ -7,7 +7,7 @@ import type { FSWatcher } from 'chokidar'
 import { createBuilder } from '../src/builder.ts'
 import { resolveConfig } from '../src/config/resolve.ts'
 import type { BuildResult } from '../src/types.ts'
-import { coveredByCollections, startWatch } from '../src/watch/index.ts'
+import { coveredByCollections, reportErrors, startWatch } from '../src/watch/index.ts'
 import { fixtureTest, type Fixture } from './helpers.ts'
 
 const SRC = pathToFileURL(resolve(import.meta.dirname, '../src/index.ts')).href
@@ -913,6 +913,23 @@ describe('changes that arrive with a failure', () => {
     change('content/b.md')
     await until(() => expect(rebuilt).toEqual([['b.md']]))
     await handle.close()
+  })
+})
+
+describe('an error from a running watcher', () => {
+  it('is a warning, once for each kind', () => {
+    const watcher = new EventEmitter()
+    const warnings: string[] = []
+    const logger = { info: () => {}, debug: () => {}, warn: (m: string) => void warnings.push(m) }
+    reportErrors(watcher as unknown as FSWatcher, logger)
+    const error = (code: string, path: string) =>
+      Object.assign(new Error(`${code}: watch '${path}'`), { code })
+    // Without a listener, emitting this throws.
+    watcher.emit('error', error('ENOSPC', '/a'))
+    watcher.emit('error', error('ENOSPC', '/b'))
+    watcher.emit('error', error('EACCES', '/c'))
+    expect(warnings).toHaveLength(2)
+    expect(warnings[0]).toContain("some changes may not be seen: ENOSPC: watch '/a'")
   })
 })
 

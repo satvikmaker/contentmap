@@ -118,6 +118,7 @@ export async function startWatch(
       watcher.once('ready', onReady)
       watcher.once('error', onError)
     })
+    reportErrors(watcher, hooks.logger)
   }
 
   let pendingPaths = new Set<string>()
@@ -250,6 +251,28 @@ export async function startWatch(
       return [...current].sort()
     }
   }
+}
+
+/**
+ * Log a running watcher's errors.
+ *
+ * An `error` event nobody listens to is thrown, so a folder without read
+ * permission, or one file more than the system lets a process watch, ended
+ * `contentmap dev`. Once per kind: running out of watches reports each file.
+ *
+ * Exported for its test.
+ */
+export function reportErrors(watcher: Pick<FSWatcher, 'on'>, logger: Logger): void {
+  const reported = new Set<string>()
+  watcher.on('error', (error: unknown) => {
+    const { code, message } = error as { code?: unknown; message?: unknown }
+    const kind = String(code ?? message)
+    if (reported.has(kind)) return
+    reported.add(kind)
+    logger.warn(
+      `the file watcher reported an error, so some changes may not be seen: ${String(message ?? error)}`
+    )
+  })
 }
 
 function collectWatchPaths(config: ResolvedConfig): string[] {
