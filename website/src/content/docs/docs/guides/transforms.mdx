@@ -181,7 +181,7 @@ transform: (post, ctx) => {
 
 To keep drafts out of production, use the collection's [`draft`](/contentmap/docs/guides/drafts/) option instead. It shows them in dev, and it does not validate one that is being left out.
 
-**`cache(input, fn, options?)`** runs `fn` once and stores the result on disk under the cache directory. Later builds, including fresh processes, reuse it until `input` or the config changes. Values round-trip through a structured codec, so a cached `Date` is still a `Date` on a warm build. Make `input` everything the result depends on, and use `key` to tell apart two computations over the same input:
+**`cache(input, fn, options?)`** runs `fn` once and stores the result on disk under the cache directory. Later builds, including fresh processes, reuse it until `input` or the config changes. Values round-trip through a structured codec, so a cached `Date` is still a `Date` on a warm build. Make `input` everything the result depends on, and use `key` to name the computation when a document has more than one over the same input:
 
 ```ts
 transform: async (post, ctx) => {

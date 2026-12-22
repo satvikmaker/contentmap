@@ -274,6 +274,7 @@ These stop the build before anything is read. Each comes with a hint, and the CL
 | `Collection "x" sets both loader and directory/include` | A collection has two sources |
 | `Collection "x" is missing directory` (or `include`) | A file collection without one |
 | `Collection "x" has no Standard Schema in schema` | `schema` is missing or not a Standard Schema |
+| `Collection "x" uses an unknown parser "p"` | `parser` names neither a built-in parser nor one in `parsers` |
 | `Collection "x" has a draft that is not a function` | `draft` takes a function: `draft: doc => doc.draft` |
 | `drafts must be true or false, got "false"` | An environment variable is a string. Compare it: `process.env.PREVIEW === 'true'` |
 | `Collections "a" and "b" both produce the type name "T"` | Set `typeName` on one |

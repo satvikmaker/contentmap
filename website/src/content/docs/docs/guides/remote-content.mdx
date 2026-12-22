@@ -191,7 +191,7 @@ await builder.build()
 await builder.refreshContent({ loaders: ['releases'], context: { id: 'contentmap@1.2.1' } })
 ```
 
-`refreshContent()` runs a build in which the collections named in `loaders` are loaded with `forced: true`, which tells `http()` to ignore a `{ seconds }` window. Without `loaders`, no collection is forced, and the build revalidates the way any other would. `context` reaches every loader as `refreshContext`, so a custom loader can refetch one entry instead of the whole collection; `http()` itself ignores it.
+`refreshContent()` runs a build in which the collections named in `loaders` are loaded with `forced: true`, which tells `http()` to ignore a `{ seconds }` window. Without `loaders`, every collection that has a loader is. A name that is not a collection logs a warning. `context` reaches every loader as `refreshContext`, so a custom loader can refetch one entry instead of the whole collection; `http()` itself ignores it.
 
 ## Writing a loader: `defineLoader`
 
@@ -254,7 +254,7 @@ const episodes = defineCollection({
 - **`id`**: stable and unique within the collection.
 - **`data`**: the fields to validate.
 - **`body`** (optional): prose for `ctx.body` and `content`, as with `http()`.
-- **`digest`**: a digest of the record's payload. A later build in the same process reuses a record whose digest is unchanged instead of transforming it again, so derive it from everything that affects the output, and nothing that changes on every fetch.
+- **`digest`**: a digest of the record's payload. A later build in the same process reuses a record whose digest is unchanged instead of transforming it again, so derive it from everything that affects the output, and nothing that changes on every fetch. A record without one gets a digest of its `data` and `body`.
 
 `fromCache` is informational; the build decides what changed from the digests.
 
@@ -264,7 +264,7 @@ const episodes = defineCollection({
 | ---------------- | -------------------------------------------------------------------------------------------------------- |
 | `collection`     | The collection's name.                                                                                   |
 | `frozen`         | `true` under `--frozen`. Your loader must honour it: serve the snapshot or throw, and never fetch.       |
-| `forced`         | `true` when `refreshContent()` named this collection. Ignore any freshness window.                      |
+| `forced`         | `true` when `refreshContent()` asked for this collection, by name or by naming none. Ignore any freshness window. |
 | `refreshContext` | The `context` passed to `refreshContent()`, if any.                                                      |
 | `snapshot()`     | The records from the last `save()`, or `undefined` if there are none.                                    |
 | `save(records)`  | Records a successful load. Written to the cache at the end of the build (not under `check`), and screened for credentials. |
@@ -275,7 +275,7 @@ const episodes = defineCollection({
 | `logger`         | `info`, `warn` and `debug`, printed by `contentmap dev`.                                                 |
 | `config`         | The resolved config.                                                                                     |
 
-A loader that throws fails the build with a `CM_LOADER` error naming the collection. The message is redacted as above, and a `hint` property on the error is printed with it.
+A loader that throws, or returns anything but `{ records: [...] }`, fails the build with a `CM_LOADER` error naming the collection. The message is redacted as above, and a `hint` property on the error is printed with it.
 
 ### Documents from a loader
 

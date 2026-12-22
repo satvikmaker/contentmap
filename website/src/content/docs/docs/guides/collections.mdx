@@ -64,7 +64,7 @@ Each file is parsed according to its extension:
 
 Frontmatter can be YAML between `---` lines, TOML between `+++` lines, or JSON between `;;;` lines. The body is trimmed and handed to your schema as `content`. Declare `content: z.string()` to keep it in the document; leave it out and it is dropped without a warning, while `ctx.body` still holds it for your transform.
 
-Dispatch is per file, so one collection can mix `.md` and `.yaml` files and each is parsed correctly. An extension with no parser is a `CM_PARSE` error naming the file.
+Dispatch is per file, so one collection can mix `.md` and `.yaml` files and each is parsed correctly. An extension with no parser is a `CM_PARSE` error naming the file. A byte-order mark at the start of a file is ignored.
 
 ### `parser`
 
