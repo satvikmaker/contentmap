@@ -849,6 +849,48 @@ export default defineConfig({ collections: { pages } })
     expect(titles.join('\n')).toContain('"lower"')
   })
 
+  fixtureTest('a document whose id is "index" keeps its own module', async ({ fixture }) => {
+    // Both it and the collection's index were written to index.js.
+    await fixture.write(
+      'contentmap.config.ts',
+      `import { defineConfig, defineCollection, defineLoader } from ${JSON.stringify(SRC)}
+import { z } from 'zod'
+const schema = z.object({ title: z.string() })
+const pages = defineCollection({ directory: 'content', include: '**/*.md', schema })
+const cms = defineCollection({
+  schema,
+  loader: defineLoader({
+    name: 'cms',
+    load: () => ({
+      fromCache: false,
+      records: ['index', 'Index'].map(id => ({ id, data: { title: id }, digest: id }))
+    })
+  })
+})
+export default defineConfig({ collections: { pages, cms } })
+`
+    )
+    await fixture.write('content/index/index.md', '---\ntitle: Home\n---\n')
+    await fixture.write('content/about.md', '---\ntitle: About\n---\n')
+    expect((await createBuilder({ root: fixture.dir }).build()).errors).toBe(0)
+
+    const { pages, cms } = await importGenerated(fixture)
+    expect(pages.ids()).toEqual(['about', 'index'])
+    expect((await pages.load('index')).title).toBe('Home')
+    expect((await cms.load('index')).title).toBe('index')
+    expect((await cms.load('Index')).title).toBe('Index')
+  })
+
+  it('stays under the length a filesystem allows', () => {
+    const deep = (page: string) =>
+      [...Array.from({ length: 6 }, (_, i) => `a-descriptively-named-section-of-the-docs-${i}`), page].join('/')
+    const name = moduleNameFor(deep('one'))
+    expect(name.length).toBeLessThan(220)
+    expect(name).not.toBe(moduleNameFor(deep('two')))
+    // Names that already fitted keep the file they have.
+    expect(moduleNameFor('guides/getting-started')).toBe('guides__getting-started')
+  })
+
   it('is stable for the same id', () => {
     // The filename is referenced from the index, so it has to be a pure
     // function of the id and not of anything about this build.

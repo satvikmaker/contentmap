@@ -331,7 +331,11 @@ function unserializable(
  */
 function caseSafeModuleNames(ids: readonly string[]): Map<string, string> {
   const out = new Map<string, string>()
-  const claimed = new Map<string, string>()
+  // `index.js` is the collection's own module. A document with the id "index",
+  // from a loader or from `index/index.md`, wrote its module there too, and
+  // whichever was written last won: the document vanished from the output, or
+  // the collection did.
+  const claimed = new Map<string, string>([['index', '']])
   for (const id of [...ids].sort()) {
     let mod = moduleNameFor(id)
     const owner = claimed.get(mod.toLowerCase())

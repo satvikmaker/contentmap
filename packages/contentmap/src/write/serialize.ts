@@ -142,6 +142,15 @@ export function moduleNameFor(id: string): string {
   const flattened = id.replaceAll('/', '__')
   const safe = flattened.replace(/[^A-Za-z0-9._-]+/g, '__')
   const prefixed = /^[0-9]/.test(safe) ? `_${safe}` : safe || '_index'
-  if (safe === flattened) return prefixed
-  return `${prefixed}-${digest(id).slice(0, 8)}`
+  const short = prefixed.slice(0, MAX_MODULE_NAME)
+  if (safe === flattened && short === prefixed) return prefixed
+  return `${short}-${digest(id).slice(0, 8)}`
 }
+
+/**
+ * Filesystems stop at 255 bytes for one name. An id is a whole path, so a few
+ * nested directories with descriptive names pass that, and the build failed on
+ * a temporary file's ENAMETOOLONG. Short of 255 by the digest, the extension
+ * and the suffix a write adds before its rename.
+ */
+const MAX_MODULE_NAME = 200
