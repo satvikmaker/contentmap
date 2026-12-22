@@ -290,7 +290,7 @@ For drafts, use the collection's [`draft`](/contentmap/docs/guides/drafts/) opti
 emitFile(name: string, content: string | Uint8Array): Promise<string>
 ```
 
-Writes a file to `<output.dir>/files/<name>` and returns its absolute path. For build artefacts that belong beside the generated modules. The returned path is machine-specific; do not store it in the document. Use [`afterBuild`](/contentmap/docs/guides/after-build/) for files that need every document, and `asset()` for files that need a public URL.
+Writes a file to `<output.dir>/files/<name>` and returns its absolute path. For build artefacts that belong beside the generated modules. The returned path is machine-specific; do not store it in the document. Put the document's id in the name: when two documents write different content to one name, only one file is kept, and the build warns. Use [`afterBuild`](/contentmap/docs/guides/after-build/) for files that need every document, and `asset()` for files that need a public URL.
 
 ### addWatchFile
 

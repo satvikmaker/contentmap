@@ -568,6 +568,33 @@ export default defineConfig({ collections: { posts } })`)
     await expect(stat(join(fixture.dir, 'escaped.txt'))).rejects.toThrow()
   })
 
+  fixtureTest('warns when two documents write one name', async ({ fixture }) => {
+    // Whichever was built last won, and that can change from build to build.
+    const emitting = (name: string, content: string) =>
+      config(
+        POSTS(`transform: async (doc, ctx) => {
+          await ctx.emitFile(${name}, ${content})
+          return { title: doc.title }
+        },`)
+      )
+    await fixture.write('content/a.md', '---\ntitle: A\n---\nx')
+    await fixture.write('content/b.md', '---\ntitle: B\n---\nx')
+    const warnings = async (name: string, content: string) => {
+      await fixture.write('contentmap.config.ts', emitting(name, content))
+      const builder = createBuilder({ root: fixture.dir })
+      const out: string[] = []
+      builder.on(e => void (e.type === 'log' && e.level === 'warn' && out.push(e.message)))
+      expect((await builder.build()).errors).toBe(0)
+      return out
+    }
+    expect(await warnings(`'card.txt'`, 'doc.title')).toEqual([
+      expect.stringMatching(/ctx\.emitFile\("card\.txt"\) is written by both "[ab]" in posts and "[ab]" in posts/)
+    ])
+    // The same content twice is one file, and an id in the name makes two.
+    expect(await warnings(`'card.txt'`, `'same'`)).toEqual([])
+    expect(await warnings('ctx.meta.id', 'doc.title')).toEqual([])
+  })
+
   fixtureTest('still writes nested names inside it', async ({ fixture }) => {
     await fixture.write(
       'contentmap.config.ts',

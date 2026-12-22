@@ -144,6 +144,8 @@ export class Builder {
   /** Per-document reference and watch records, harvested after each transform. */
   #refsFor = new Map<string, { collection: string; id: string; digest: string }[]>()
   #watchFor = new Map<string, string[]>()
+  /** What `ctx.emitFile()` wrote this build, and which document asked. */
+  #emittedFiles = new Map<string, { by: string; digest: string }>()
   /**
    * Diagnostics each source produced when it was last processed, per
    * collection and keyed by file, so a reused source reports them again.
@@ -281,6 +283,7 @@ export class Builder {
     for (const k of Object.keys(this.phases)) delete this.phases[k]
     this.#scanned = 0
     this.#assets.reset()
+    this.#emittedFiles.clear()
     this.#built.clear()
     this.#inFlight.clear()
     this.#waits.clear()
@@ -1648,6 +1651,17 @@ export class Builder {
         if (target === files || !isWithin(files, target)) {
           throw new EmitOutsideError(name, files)
         }
+        // Documents are built side by side, so of two that write one name,
+        // either may be last: the file could differ from build to build.
+        const digest = digestOf(content)
+        const by = `"${documentMeta.id}" in ${collection.name}`
+        const other = this.#emittedFiles.get(target)
+        if (other !== undefined && other.by !== by && other.digest !== digest) {
+          this.#logger.warn(
+            `ctx.emitFile("${name}") is written by both ${other.by} and ${by}, with different content. Only one of them is kept: put the document's id in the name.`
+          )
+        }
+        this.#emittedFiles.set(target, { by, digest })
         if (!config.dryRun) {
           await mkdir(dirname(target), { recursive: true })
           await writeFile(target, content)

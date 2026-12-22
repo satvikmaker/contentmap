@@ -279,4 +279,4 @@ A loader that throws fails the build with a `CM_LOADER` error naming the collect
 
 ### Documents from a loader
 
-A record has no file, so its `_meta` is built from the loader and the id: `filePath` is `<loader name>:<id>` (which is what diagnostics print), `path` is the id, and `slug` is its last `/` segment. `ctx.sourcePath` is `undefined`, and `ctx.addWatchFile()` is ignored. Records are sorted by id before the collection's own `sort` runs, so output is reproducible whatever order the source returned them in.
+A record has no file, so its `_meta` is built from the loader and the id: `filePath` is `<loader name>:<id>` (which is what diagnostics print), `path` is the id, and `slug` is its last `/` segment. `ctx.sourcePath` is `undefined`, and `ctx.addWatchFile()` resolves a relative path against the project root. Records are sorted by id before the collection's own `sort` runs, so output is reproducible whatever order the source returned them in.
