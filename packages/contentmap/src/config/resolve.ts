@@ -33,7 +33,7 @@ export class ConfigError extends Error {
   }
 }
 
-const CONFIG_NAMES = [
+export const CONFIG_NAMES: readonly string[] = [
   'contentmap.config.ts',
   'contentmap.config.mts',
   'contentmap.config.js',
