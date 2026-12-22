@@ -177,12 +177,13 @@ export function migrateVelite(file: ts.SourceFile): EmitPlan {
   const notes: Note[] = []
   const collections: CollectionPlan[] = []
   const s = schemaName(file)
+  const defineSchema = importedAs(file, 'defineSchema')
   const context: Context = {
     notes,
     carry: [],
     install: new Set(),
     s,
-    toZod: code => schemaToZod(code, s)
+    toZod: code => schemaToZod(code, s, defineSchema)
   }
 
   // `defineConfig` only adds types, and velite loads a plain object as well.
@@ -414,7 +415,12 @@ export function migrateVelite(file: ts.SourceFile): EmitPlan {
     // config that threw on load. Carried after this returns, so what they
     // report and install is added as they are rewritten.
     vocabulary: {
-      names: new Set([s]),
+      names: new Set([
+        s,
+        ...(defineSchema === undefined ? [] : [defineSchema]),
+        // Beside `s`, `z` is zod there and zod here.
+        ...(importedAs(file, 'z') === 'z' ? ['z'] : [])
+      ]),
       rewrite: code => {
         const declaration = parse(code)
         reportVeliteOnly(declaration, { subject: declaredIn(declaration) }, notes)
@@ -476,7 +482,7 @@ function carriedToZod(
  * velite's `s` is zod 3, and the zod a new project installs is 4. Where the
  * same call means something else there, it is written the way both read it.
  */
-function schemaToZod(code: string, s: string): string {
+function schemaToZod(code: string, s: string, defineSchema: string | undefined): string {
   const file = parse(code)
   const edits: { start: number; end: number; text: string }[] = []
   const insert = (at: number, text: string): void => void edits.push({ start: at, end: at, text })
@@ -493,6 +499,15 @@ function schemaToZod(code: string, s: string): string {
         end: node.getEnd(),
         text: shorthand ? `${s}: z` : 'z'
       })
+    }
+    // `defineSchema(() => s.enum([…]))` returns the function it is given, so
+    // what is in the parentheses is all of it.
+    if (
+      ts.isCallExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      node.expression.text === defineSchema
+    ) {
+      edits.push({ start: node.expression.getStart(), end: node.expression.getEnd(), text: '' })
     }
     if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
       const { expression: target, name } = node.expression
@@ -636,8 +651,16 @@ function declaredName(node: ts.Node): string | undefined {
   return undefined
 }
 
-/** The name `s` was imported under: `import { s } from 'velite'`, or an alias. */
+/**
+ * The name `s` was imported under: `import { s } from 'velite'`, or an alias.
+ * velite exports its plain zod as well, as `z`, which some configs use alone.
+ */
 function schemaName(file: ts.SourceFile): string {
+  return importedAs(file, 's') ?? importedAs(file, 'z') ?? 's'
+}
+
+/** The local name of one of velite's exports, if the config imports it. */
+function importedAs(file: ts.SourceFile, exportName: string): string | undefined {
   for (const statement of file.statements) {
     if (!ts.isImportDeclaration(statement)) continue
     if (!ts.isStringLiteral(statement.moduleSpecifier)) continue
@@ -645,10 +668,10 @@ function schemaName(file: ts.SourceFile): string {
     const named = statement.importClause?.namedBindings
     if (!named || !ts.isNamedImports(named)) continue
     for (const element of named.elements) {
-      if ((element.propertyName ?? element.name).getText() === 's') return element.name.text
+      if ((element.propertyName ?? element.name).getText() === exportName) return element.name.text
     }
   }
-  return 's'
+  return undefined
 }
 
 /**

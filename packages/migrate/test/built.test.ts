@@ -243,6 +243,28 @@ export default defineConfig({
     expect(note(built.result, 'posts.slug (s.path)')?.message).toContain('filled in transform')
   })
 
+  fixtureTest('knows velite’s own `z` and `defineSchema`', async ({ fixture }) => {
+    // `z` was reported as something the new config lacks, beside its import
+    // of zod, and `defineSchema`, the documented way to share a schema, threw
+    // on load. It only returns its argument.
+    const built = await migrateAndBuild(
+      fixture,
+      'velite',
+      `import { defineConfig, defineSchema, z } from 'velite'
+const icon = defineSchema(() => z.enum(['x', 'y']))
+export default defineConfig({
+  collections: {
+    posts: { name: 'Post', pattern: '*.md', schema: z.object({ icon: icon().optional() }) }
+  }
+})
+`,
+      { 'content/a.md': '---\nicon: x\n---\n' }
+    )
+    expect(built.errors, built.report).toBe(0)
+    expect(built.documents('posts')).toMatchObject([{ icon: 'x' }])
+    expect(built.result.notes.map(n => n.subject)).toEqual(['exclude', 'onValidationError'])
+  })
+
   it('says when a custom schema reads what only velite passes', () => {
     // The recipe velite's own documentation gives for a last-modified field.
     // zod passes no `meta`, so it stopped the first build, unannounced.
