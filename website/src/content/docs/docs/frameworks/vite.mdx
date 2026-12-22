@@ -67,24 +67,22 @@ export default defineConfig({
 })
 ```
 
-SvelteKit generates `compilerOptions.paths` from `kit.alias` and warns if you set `paths` in `tsconfig.json` yourself, so put the alias in `svelte.config.js`:
+SvelteKit generates `compilerOptions.paths` from its `alias` option and warns if you set `paths` in `tsconfig.json` yourself, so put the alias there. SvelteKit 3 takes its options in the plugin call:
 
-```js title="svelte.config.js" {5-7}
-import adapter from '@sveltejs/adapter-auto'
-
-export default {
-  kit: {
-    adapter: adapter(),
-    alias: {
-      'contentmap/generated': '.contentmap'
-    }
-  }
-}
+```ts title="vite.config.ts" {3-5}
+  plugins: [
+    contentmap(),
+    sveltekit({
+      alias: { 'contentmap/generated': '.contentmap' }
+    })
+  ]
 ```
 
-SvelteKit evaluates its Vite config twice, and sets its own `server.fs.allow` list. The plugin shares one build across both evaluations, and adds the output directory to that list rather than replacing it, which would make the dev server refuse SvelteKit's own files.
+SvelteKit 2 takes the same option as `kit.alias` in `svelte.config.js`, a file SvelteKit 3 refuses to build with.
 
-Recent SvelteKit documentation marks `kit.alias` as deprecated in favour of `package.json` subpath imports. `contentmap/generated` is not a subpath import, so keep `kit.alias` for as long as your SvelteKit version supports it.
+SvelteKit marks `alias` as deprecated in favour of `package.json` subpath imports. `contentmap/generated` is not a subpath import, so keep `alias` for as long as your SvelteKit version supports it.
+
+SvelteKit loads its Vite config several times, some of them in worker threads, and sets its own `server.fs.allow` list. The plugin builds content once for all of them, and adds the output directory to that list rather than replacing it, which would make the dev server refuse SvelteKit's own files. Before 1.6.0 a SvelteKit 3 build built the content, and ran `afterBuild`, three times.
 
 </TabItem>
 <TabItem label="SolidStart">

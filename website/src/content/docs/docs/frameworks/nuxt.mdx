@@ -121,5 +121,5 @@ The default export is the module itself, a function, which is what `modules: ['@
 
 ## Caveats
 
-- **`watch` is not limited to dev.** With the default `watch: true`, the module starts its watcher under `nuxt build` too, and closes it when Nuxt fires `close` at the end of the build. If you build content separately, set `watch: false`.
+- **`watch` is for `nuxt dev`.** `nuxt build` builds content once and starts no watcher, whatever `watch` is set to.
 - **Without the module**, run `contentmap build && nuxt build`, add the alias yourself in `nuxt.config.ts`, and add the paths for the app and for Nitro.
