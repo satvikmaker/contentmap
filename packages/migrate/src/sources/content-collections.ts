@@ -223,7 +223,12 @@ export function migrateContentCollections(file: ts.SourceFile): EmitPlan {
       // `transform: transform(doc) { … }` — a config that did not parse.
       // Applied after `declare`, whose offsets all sit past the method name.
       const asValue = methodAsFunction(node, declared)
-      const rewritten = uses ? asValue.replace(own, context.expression) : asValue
+      // `md` there and `.md` here, so the dot comes off where the value is read.
+      const rewritten = uses
+        ? asValue
+            .replace(new RegExp(`${own.source}\\.extension\\b`, 'g'), `${context.expression}.extension.slice(1)`)
+            .replace(own, context.expression)
+        : asValue
       plan.transform = rewritten
       if (rewritten !== original || adapted.changes.includes('meta')) {
         notes.push({
@@ -231,7 +236,10 @@ export function migrateContentCollections(file: ts.SourceFile): EmitPlan {
           collection: key,
           subject: 'transform',
           message: '`_meta` was moved from the document onto the context',
-          hint: 'The field names are identical; only the owner changed.'
+          hint:
+            'The field names are identical, and so are the values but for two: `extension` has its dot ' +
+            "here (`.md`, not `md`), and the `path` of an `index` file at the top of the directory is `''`, " +
+            "not `'index'`."
         })
       }
       // A transform written elsewhere and named here is carried over as it

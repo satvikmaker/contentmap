@@ -565,4 +565,30 @@ export default defineConfig({
     const told = result.notes.filter(n => n.message.includes('does not declare `content`'))
     expect(told.map(n => n.collection)).toEqual(['posts', 'notes'])
   })
+
+  fixtureTest('reads `_meta.extension` without the dot, as it was', async ({ fixture }) => {
+    const built = await migrateAndBuild(
+      fixture,
+      'content-collections',
+      `import { defineCollection, defineConfig } from '@content-collections/core'
+import { z } from 'zod'
+const posts = defineCollection({
+  name: 'posts', directory: 'content', include: '*.{md,mdx}',
+  schema: z.object({ title: z.string() }),
+  transform: doc => ({ ...doc, mdx: doc._meta.extension === 'mdx', file: doc._meta.fileName })
+})
+export default defineConfig({ content: [posts] })
+`,
+      { 'content/a.md': '---\ntitle: A\n---\n', 'content/b.mdx': '---\ntitle: B\n---\n' }
+    )
+    expect(built.errors, built.report).toBe(0)
+    expect(built.documents('posts')).toMatchObject([
+      { mdx: false, file: 'a.md' },
+      { mdx: true, file: 'b.mdx' }
+    ])
+    // Two values differ, and code that has `_meta` whole is not rewritten.
+    const hint = built.result.notes.find(n => n.message.startsWith('`_meta` was moved'))?.hint
+    expect(hint).toContain('`extension`')
+    expect(hint).toContain('`index`')
+  })
 })
