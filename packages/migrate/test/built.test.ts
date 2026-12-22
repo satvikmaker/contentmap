@@ -668,4 +668,39 @@ export default makeSource({ contentDirPath: 'content', documentTypes: [Page] })
     expect(blocks.join()).toContain('`Quote`')
     expect(blocks.join()).toContain('`...more`')
   })
+
+  fixtureTest('tells a mixed list apart by the field the config names', async ({ fixture }) => {
+    // `typeFieldName` renames it for the whole config and `typeField` for one
+    // list. The schema asked for `type` regardless, so no such list validated.
+    const built = await migrateAndBuild(
+      fixture,
+      'contentlayer2',
+      `import { defineDocumentType, defineNestedType, makeSource } from 'contentlayer2/source-files'
+const Image = defineNestedType(() => ({ name: 'Image', fields: { src: { type: 'string', required: true } } }))
+const Video = defineNestedType(() => ({ name: 'Video', fields: { url: { type: 'string', required: true } } }))
+const Page = defineDocumentType(() => ({
+  name: 'Page',
+  filePathPattern: '*.md',
+  contentType: 'data',
+  fields: {
+    media: { type: 'list', of: [Image, Video] },
+    blocks: { type: 'list', of: [Image, Video], typeField: 'block' }
+  }
+}))
+export default makeSource({
+  contentDirPath: 'content',
+  documentTypes: [Page],
+  fieldOptions: { typeFieldName: 'kind', bodyFieldName: 'body' }
+})
+`,
+      {
+        'content/a.md':
+          '---\nmedia: [{ kind: Image, src: /a.png }]\nblocks: [{ block: Video, url: /b.mp4 }]\n---\n'
+      }
+    )
+    expect(built.errors, built.report).toBe(0)
+    expect(built.documents('pages')).toMatchObject([
+      { media: [{ kind: 'Image', src: '/a.png' }], blocks: [{ block: 'Video', url: '/b.mp4' }] }
+    ])
+  })
 })

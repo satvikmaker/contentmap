@@ -154,6 +154,8 @@ interface Sink {
   install: Set<string>
   /** The document type being translated, to recognise a reference to itself. */
   self?: ts.ObjectLiteralExpression
+  /** What `fieldOptions.typeFieldName` calls the field naming an object's type. */
+  typeField: string
 }
 
 /** Names the generated transform declares, kept clear of the user's own. */
@@ -225,7 +227,7 @@ export function migrateContentlayer(file: ts.SourceFile): EmitPlan {
     const plan: CollectionPlan = { key, name: key, typeName, directory: contentDir, fields: [] }
     const single = booleanOf(prop(object, 'isSingleton')) === true
     exported.push({ name: exportName(typeName, single), key, single })
-    const sink: Sink = { key, notes, carry, install, self: object }
+    const sink: Sink = { key, notes, carry, install, self: object, typeField }
 
     const pattern = prop(object, 'filePathPattern')
     const include = stringOf(pattern)
@@ -501,10 +503,10 @@ function fieldType(
       return 'z.string()'
     }
     case 'list':
-      return `z.array(${elementType(file, prop(def, 'of'), sink, name)})`
+      return `z.array(${elementType(file, def, sink, name)})`
     case 'nested': {
       const of = resolveObject(file, prop(def, 'of'))
-      if (of) return nestedObject(file, of, sink, name, false)
+      if (of) return nestedObject(file, of, sink, name)
       sink.notes.push({
         kind: 'manual',
         collection: sink.key,
@@ -587,10 +589,11 @@ function fieldType(
 /** The element type of a `list`, which may be a field, a nested type, or several. */
 function elementType(
   file: ts.SourceFile,
-  of: ts.Expression | undefined,
+  list: ts.ObjectLiteralExpression,
   sink: Sink,
   name: string
 ): string {
+  const of = prop(list, 'of')
   const report = (message: string): string => {
     sink.notes.push({
       kind: 'review',
@@ -603,9 +606,11 @@ function elementType(
   }
   if (!of) return report('list element type is missing, so it became z.array(z.unknown())')
 
-  // `of: [Image, Video]` is a list mixing nested types, told apart by `type`.
+  // `of: [Image, Video]` is a list mixing nested types, told apart by `type`,
+  // or by the field that `typeField` or `fieldOptions.typeFieldName` names.
   const mixed = resolveArray(file, of)
   if (mixed) {
+    const typeField = stringOf(prop(list, 'typeField')) ?? sink.typeField
     const lost = (node: ts.Node): string => {
       sink.notes.push({
         kind: 'manual',
@@ -619,7 +624,7 @@ function elementType(
     const spreads: string[] = []
     const members = elementsOf(file, mixed, node => void spreads.push(lost(node))).map(member => {
       const object = resolveObject(file, member)
-      return object ? nestedObject(file, object, sink, name, true) : lost(member)
+      return object ? nestedObject(file, object, sink, name, typeField) : lost(member)
     })
     members.push(...spreads)
     return members.length === 1 ? (members[0] ?? 'z.unknown()') : `z.union([${members.join(', ')}])`
@@ -629,7 +634,7 @@ function elementType(
   if (!object)
     return report('list element type was not a plain object, so it became z.array(z.unknown())')
   // A nested type named directly — `of: Tag` — rather than a field definition.
-  if (prop(object, 'fields') !== undefined) return nestedObject(file, object, sink, name, false)
+  if (prop(object, 'fields') !== undefined) return nestedObject(file, object, sink, name)
   return fieldType(file, object, sink, `${name}[]`)
 }
 
@@ -638,7 +643,8 @@ function nestedObject(
   type: ts.ObjectLiteralExpression,
   sink: Sink,
   name: string,
-  discriminated: boolean
+  /** In a mixed list, the field that says which member this is. */
+  typeField?: string
 ): string {
   const fieldsExpr = prop(type, 'fields')
   const fieldsObject = resolveObject(file, fieldsExpr)
@@ -656,10 +662,10 @@ function nestedObject(
   }
   const fields = fieldsObject ? translateFields(file, fieldsObject, sink, `${name}.`) : []
   const typeName = stringOf(prop(type, 'name'))
-  // In a mixed list contentlayer reads `type` to tell the members apart, so the
+  // In a mixed list contentlayer reads it to tell the members apart, so the
   // frontmatter already carries it and the schema has to accept it.
-  if (discriminated && typeName !== undefined) {
-    fields.unshift({ name: 'type', expression: `z.literal(${literal(typeName)})` })
+  if (typeField !== undefined && typeName !== undefined) {
+    fields.unshift({ name: typeField, expression: `z.literal(${literal(typeName)})` })
   }
   if (fields.length === 0) return 'z.object({})'
   const inline = `z.object({ ${fields.map(f => `${propertyKey(f.name)}: ${f.expression}`).join(', ')} })`
