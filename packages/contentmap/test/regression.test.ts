@@ -623,6 +623,47 @@ export default defineConfig({ collections: { rows, summary } })`)
   )
 })
 
+describe('builds that overlap', () => {
+  fixtureTest('wait for each other, and each sees the whole project', async ({ fixture }) => {
+    await fixture.write(
+      'contentmap.config.ts',
+      config(`
+const posts = defineCollection({
+  directory: 'content', include: '**/*.md', schema: z.object({ title: z.string() }),
+  transform: async (doc, ctx) => {
+    await new Promise(r => setTimeout(r, 5))
+    return { title: doc.title, image: await ctx.asset('./logo.svg') }
+  }
+})
+export default defineConfig({ collections: { posts } })`)
+    )
+    for (let i = 0; i < 40; i++) await fixture.write(`content/${i}.md`, `---\ntitle: P${i}\n---\n`)
+    await fixture.write('content/logo.svg', '<svg/>')
+
+    const builder = createBuilder({ root: fixture.dir, concurrency: 4 })
+    const events: string[] = []
+    builder.on(e => void (e.type.startsWith('build:') && events.push(e.type)))
+    const results = await Promise.all([builder.build(), builder.build(), builder.build()])
+
+    // The second reset the first one's state while it ran.
+    expect(events).toEqual(Array(3).fill(['build:start', 'build:end']).flat())
+    expect(results.map(r => [r.documents, r.errors])).toEqual(Array(3).fill([40, 0]))
+    expect(results.map(r => r.cacheHits)).toEqual([0, 40, 40])
+    expect(await readdir(join(fixture.dir, 'public/_content'))).toHaveLength(1)
+  })
+
+  fixtureTest('one that throws does not stop the next', async ({ fixture }) => {
+    const broken = createBuilder({ root: fixture.dir })
+    const first = broken.build()
+    const second = broken.build().catch((e: Error) => e.name)
+    await expect(first).rejects.toThrow(/No contentmap config/)
+    expect(await second).toBe('ConfigError')
+    await fixture.write('contentmap.config.ts', config(POSTS()))
+    await fixture.write('content/a.md', '---\ntitle: A\n---\nx')
+    expect((await broken.build()).documents).toBe(1)
+  })
+})
+
 describe('field suggestions', () => {
   const SCHEMA = `
 const posts = defineCollection({

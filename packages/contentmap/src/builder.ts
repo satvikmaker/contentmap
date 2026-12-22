@@ -180,6 +180,8 @@ export class Builder {
   #cleaned = false
   /** Aborted on close; replaced per build so a closed builder can be reused. */
   #abort = new AbortController()
+  /** Settles when the last build asked for so far has. */
+  #turn: Promise<void> = Promise.resolve()
   #logger: Logger = {
     info: message => this.#emit({ type: 'log', level: 'info', message }),
     warn: message => this.#emit({ type: 'log', level: 'warn', message }),
@@ -243,7 +245,28 @@ export class Builder {
     })
   }
 
+  /**
+   * Build once.
+   *
+   * Calls made while a build is running wait for it. They share everything
+   * the builder holds, and it was all reset under the running build: a CMS
+   * webhook arriving during a watch rebuild could empty its results half way
+   * through, and remove the assets it had just registered.
+   */
   async build(options: BuildOptions = {}): Promise<BuildResult> {
+    return await this.#exclusive(() => this.#build(options))
+  }
+
+  #exclusive<T>(run: () => Promise<T>): Promise<T> {
+    const mine = this.#turn.then(run)
+    this.#turn = mine.then(
+      () => undefined,
+      () => undefined
+    )
+    return mine
+  }
+
+  async #build(options: BuildOptions): Promise<BuildResult> {
     const started = performance.now()
     // Relative paths from the watcher are matched per collection, so store
     // them absolute and narrow later.
@@ -406,25 +429,28 @@ export class Builder {
           const relative = this.#toRelative(changed, this.#config ?? config)
           return await this.build(external ? {} : { changed: relative })
         },
-        reload: async () => {
-          const previous = this.#config
-          try {
-            await this.resolve()
-          } catch (error) {
-            // Keep serving the last good output: a config saved mid-edit is
-            // usually a syntax error that the next keystroke fixes.
-            this.#config = previous
-            this.#logger.warn(
-              `config reload failed, keeping the previous one: ${(error as Error).message}`
-            )
-            return undefined
-          }
-          this.#resetCaches()
-          const result = await this.build()
-          // A new collection brings a directory nobody was watching yet.
-          this.#watchHandle?.sync(this.#config!, this.#extraWatched.keys())
-          return result
-        }
+        // One turn for all of it: another build must not run between the new
+        // config and the caches made for the old one being dropped.
+        reload: () =>
+          this.#exclusive(async () => {
+            const previous = this.#config
+            try {
+              await this.resolve()
+            } catch (error) {
+              // Keep serving the last good output: a config saved mid-edit is
+              // usually a syntax error that the next keystroke fixes.
+              this.#config = previous
+              this.#logger.warn(
+                `config reload failed, keeping the previous one: ${(error as Error).message}`
+              )
+              return undefined
+            }
+            this.#resetCaches()
+            const result = await this.#build({})
+            // A new collection brings a directory nobody was watching yet.
+            this.#watchHandle?.sync(this.#config!, this.#extraWatched.keys())
+            return result
+          })
       },
       options
     )
