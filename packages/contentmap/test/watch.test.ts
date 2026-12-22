@@ -691,6 +691,49 @@ export default defineConfig({ collections: { posts } })
     }
   })
 
+  fixtureTest('rebuilds a failed document when a file it named is mended', async ({ fixture }) => {
+    // What a document declared was kept with the document, and one whose
+    // transform throws is not kept: mending the file that broke it did
+    // nothing until the document itself was saved again.
+    await fixture.write('data/chart.json', '{ broken')
+    await fixture.write(
+      'contentmap.config.ts',
+      `import { defineConfig, defineCollection } from ${JSON.stringify(SRC)}
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { z } from 'zod'
+const posts = defineCollection({
+  name: 'posts', directory: 'content', include: '**/*.md',
+  schema: z.object({ title: z.string() }),
+  transform: (doc, ctx) => {
+    const path = join(dirname(ctx.sourcePath), '../data/chart.json')
+    ctx.addWatchFile(path)
+    return { title: doc.title, chart: JSON.parse(readFileSync(path, 'utf8')) }
+  }
+})
+export default defineConfig({ collections: { posts } })
+`
+    )
+    await fixture.write('content/a.md', '---\ntitle: A\n---\nx')
+
+    const builder = createBuilder({ root: fixture.dir, concurrency: 1 })
+    const activity = record(builder)
+    try {
+      expect((await builder.build()).errors).toBe(1)
+      const handle = await builder.watch({ debounce: 20 })
+      expect(handle.paths.some(p => p.endsWith('chart.json'))).toBe(true)
+
+      const touch = periodically(2_000)
+      await until(async () => {
+        await touch(() => writeFile(join(fixture.dir, 'data/chart.json'), '{ "bars": 3 }'))
+        const doc = await readFile(join(fixture.dir, '.contentmap/posts/a.js'), 'utf8')
+        expect(doc).toContain('bars: 3')
+      }, activity)
+    } finally {
+      await builder.close()
+    }
+  })
+
   fixtureTest('resolves a relative addWatchFile path against the document', async ({ fixture }) => {
     // meta.filePath is relative to the collection's directory. Resolving it
     // against the project root watched `posts/data.txt` for a document in

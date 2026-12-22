@@ -140,6 +140,8 @@ export class Builder {
   #scanned = 0
   /** Absolute path -> collections whose documents asked to watch it. */
   #extraWatched = new Map<string, Set<string>>()
+  /** Files declared by documents this build could not transform, with a collection. */
+  #failedWatch = new Map<string, string>()
   /** Per-document reference and watch records, harvested after each transform. */
   #refsFor = new Map<string, { collection: string; id: string; digest: string }[]>()
   #watchFor = new Map<string, string[]>()
@@ -283,6 +285,7 @@ export class Builder {
     this.#scanned = 0
     this.#assets.reset()
     this.#emittedFiles.clear()
+    this.#failedWatch.clear()
     this.#built.clear()
     this.#inFlight.clear()
     this.#waits.clear()
@@ -583,6 +586,24 @@ export class Builder {
         }
       }
     }
+    for (const [path, name] of this.#failedWatch) {
+      if (!unwatched(path)) continue
+      const owners = this.#extraWatched.get(path)
+      if (owners) owners.add(name)
+      else this.#extraWatched.set(path, new Set([name]))
+    }
+  }
+
+  /**
+   * The transform failed or skipped the document, so no entry will carry what
+   * it recorded. The files it declared are still watched: one of them is often
+   * the reason, and mending it did nothing until the document was saved too.
+   */
+  #forgetFailed(collection: string, id: string): void {
+    const key = refKey(collection, id)
+    for (const path of this.#watchFor.get(key) ?? []) this.#failedWatch.set(path, collection)
+    this.#refsFor.delete(key)
+    this.#watchFor.delete(key)
   }
 
   /** Did the change touch a file some transform declared? */
@@ -1410,9 +1431,7 @@ export class Builder {
         stack
       )
       if (transformed === undefined) {
-        const failed = refKey(collection.name, record.id)
-        this.#refsFor.delete(failed)
-        this.#watchFor.delete(failed)
+        this.#forgetFailed(collection.name, record.id)
         return undefined
       }
       data = transformed
@@ -2068,10 +2087,7 @@ export class Builder {
           stack
         )
         if (transformed === undefined) {
-          // The transform failed or skipped, so nothing will harvest these.
-          const failed = refKey(collection.name, pending.id)
-          this.#refsFor.delete(failed)
-          this.#watchFor.delete(failed)
+          this.#forgetFailed(collection.name, pending.id)
           continue
         }
         data = transformed
