@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises'
 import { basename, dirname } from 'node:path'
 import { compile } from '@mdx-js/mdx'
 import type { MdxCompiler, MdxHost, RenderInput } from 'contentmap'
+import { copyAssets } from './assets.ts'
 import { textAsHtml } from './text.ts'
 
 export interface MdxOptions {
@@ -18,6 +19,14 @@ export interface MdxOptions {
    * that keeps its components in `.md` files.
    */
   format?: 'detect' | 'mdx' | 'md'
+  /**
+   * Copy the files a document refers to with a relative URL, as
+   * `ctx.markdown()` does: `![](./cover.png)` becomes the public URL of the
+   * copy, with the image's width and height. HTML elements only, whether
+   * written as Markdown or as `<img src="./cover.png" />`. Default false,
+   * which leaves every URL as written.
+   */
+  assets?: boolean
   /**
    * Development build: adds source positions so errors point at the `.mdx`
    * file rather than at generated code.
@@ -102,8 +111,13 @@ export function mdx(options: MdxOptions = {}): MdxCompiler {
     },
     async compile(input: RenderInput, callOptions?: unknown, host?: MdxHost): Promise<string> {
       const merged = { ...options, ...(callOptions as MdxOptions | undefined) }
-      const { body, imports, awaits, program } =
-        callOptions === undefined ? await once(input) : await read(input, merged)
+      // Files are copied only for a document whose code is used, so one read
+      // for its text alone is a separate compile.
+      const copying = merged.assets === true && host !== undefined
+      const reading =
+        callOptions === undefined && !copying ? once(input) : read(input, merged, host)
+      if (callOptions === undefined) known.set(input, reading)
+      const { body, imports, awaits, program } = await reading
       // getMDXComponent calls the code and uses what it returns, so nothing
       // in it can be waited for. Without this the build passed and every
       // renderer, run() included, threw a SyntaxError from the wrapper.
@@ -141,7 +155,7 @@ interface Read {
   program: () => Promise<string>
 }
 
-async function read(input: RenderInput, options: MdxOptions): Promise<Read> {
+async function read(input: RenderInput, options: MdxOptions, host?: MdxHost): Promise<Read> {
   const imports: Import[] = []
   const awaits: (number | undefined)[] = []
   let html = ''
@@ -161,7 +175,11 @@ async function read(input: RenderInput, options: MdxOptions): Promise<Read> {
     development: options.development ?? false,
     ...(options.remarkPlugins ? { remarkPlugins: options.remarkPlugins as never } : {}),
     // Last, so ours also see what a user's plugin added.
-    rehypePlugins: [...(options.rehypePlugins ?? []), ...last] as never,
+    rehypePlugins: [
+      ...(options.rehypePlugins ?? []),
+      ...(options.assets && host ? [copyAssets(host)] : []),
+      ...last
+    ] as never,
     ...(options.recmaPlugins ? { recmaPlugins: options.recmaPlugins as never } : {})
   })
   // The path is passed so plugins and error messages can name the real

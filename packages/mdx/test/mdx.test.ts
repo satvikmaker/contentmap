@@ -124,6 +124,48 @@ Last <span id="x" aria-hidden="true">icon</span>words.
   })
 })
 
+describe('assets', () => {
+  const host = {
+    asked: [] as string[],
+    addWatchFile() {},
+    async resolveAsset(url: string) {
+      host.asked.push(url)
+      return url.startsWith('./') ? { src: `/_content/${url.slice(2)}`, width: 4, height: 2 } : undefined
+    }
+  }
+  const BODY = `![cover](./a.png)
+
+<img src="./b.png" width="10" />
+
+<video poster="./c.png">
+  <source src="./d.mp4" />
+</video>
+
+[pdf](./e.pdf), [page](/about), <Figure src="./f.png" /> and <img src={'./g.png'} />
+`
+
+  it('points HTML elements at the copies, and leaves components alone', async () => {
+    host.asked = []
+    const code = await mdx({ assets: true }).compile(input(BODY), undefined, host)
+
+    expect(host.asked.sort()).toEqual(['./a.png', './b.png', './c.png', './d.mp4', './e.pdf', '/about'])
+    expect(code).toMatch(/src: "\/_content\/a\.png",\s+alt: "cover",\s+width: "4",\s+height: "2"/)
+    // An image given a size of its own keeps it.
+    expect(code).toMatch(/src: "\/_content\/b\.png",\s+width: "10"\s*\}/)
+    expect(code).toContain('poster: "/_content/c.png"')
+    expect(code).toContain('href: "/_content/e.pdf"')
+    expect(code).toContain('src: "./f.png"')
+    expect(code).toContain("src: './g.png'")
+  })
+
+  it('copies nothing unless asked to, or for the text alone', async () => {
+    host.asked = []
+    expect(await mdx().compile(input(BODY), undefined, host)).toContain('src: "./a.png"')
+    await mdx({ assets: true }).toHtml!(input(BODY))
+    expect(host.asked).toEqual([])
+  })
+})
+
 describe('mdx compiler', () => {
   it('emits a function body, not a program', async () => {
     // A build can write data, and a component does not exist until a JSX
@@ -408,7 +450,9 @@ describe("compat: 'mdx-bundler' with imports", () => {
     await fixture.write('node_modules/pkg/index.js', "module.exports = 'p'\n")
     const compile = async () => {
       const watched: string[] = []
-      const host = { addWatchFile: (file: string) => void watched.push(file) }
+      const host = { addWatchFile: (file: string) => void watched.push(file),
+        resolveAsset: async () => undefined
+      }
       const failed = await Promise.resolve(
         mdx({ compat: 'mdx-bundler' }).compile({ ...input(source), path }, undefined, host)
       ).then(

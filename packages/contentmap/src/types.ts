@@ -128,6 +128,13 @@ export interface MdxCompiler {
 export interface MdxHost {
   /** Compile the document again when this file changes: a component it bundles. */
   addWatchFile(path: string): void
+  /**
+   * Copy the file a relative URL refers to, and return where the page finds
+   * it. Undefined for a URL that is not a relative reference to an asset.
+   */
+  resolveAsset(
+    url: string
+  ): Promise<{ src: string; width?: number; height?: number } | undefined>
 }
 
 export interface ImageProcessor {

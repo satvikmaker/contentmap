@@ -1783,6 +1783,37 @@ export class Builder {
         : { image, sourcePath }
     }
 
+    /** What a URL in a body becomes, for `ctx.markdown()` and `ctx.mdx()`. */
+    const rewriteUrl = async (url: string): Promise<ResolvedAsset | undefined> => {
+      try {
+        const ext = extname(splitUrl(url).path).toLowerCase()
+        if (isImageExtension(ext) && config.images) {
+          // An `<img>` in a body gets its size and no more, and making
+          // a placeholder means decoding the whole image.
+          const found = await measured(url, false)
+          if (!found) return undefined
+          const { src, width, height } = found.image
+          return {
+            src,
+            sourcePath: found.sourcePath,
+            ...(width > 0 ? { width, height } : {})
+          }
+        }
+        const registered = await register(url)
+        return registered
+          ? { src: registered.src, sourcePath: registered.sourcePath }
+          : undefined
+      } catch (error) {
+        if (error instanceof OutsideRootError) {
+          this.#logger.warn(
+            `${documentMeta.filePath}: ignoring "${error.url}" — outside the project root`
+          )
+          return undefined
+        }
+        throw error
+      }
+    }
+
     return {
       resolveAsset: async url => {
         const registered = await register(url)
@@ -1802,41 +1833,14 @@ export class Builder {
         ? {}
         : {
             compileMdx: (input: RenderInput, options?: unknown) =>
-              mdxCompiler.compile(input, options, { addWatchFile: services.addWatchFile }),
+              mdxCompiler.compile(input, options, {
+                addWatchFile: services.addWatchFile,
+                resolveAsset: rewriteUrl
+              }),
             mdxToHtml: (input: RenderInput) => mdxCompiler.toHtml?.(input)
           }),
       rewrite: async html => {
-        const result = await rewriteHtml(html, {
-          resolve: async (url): Promise<ResolvedAsset | undefined> => {
-            try {
-              const ext = extname(splitUrl(url).path).toLowerCase()
-              if (isImageExtension(ext) && config.images) {
-                // An `<img>` in a body gets its size and no more, and making
-                // a placeholder means decoding the whole image.
-                const found = await measured(url, false)
-                if (!found) return undefined
-                const { src, width, height } = found.image
-                return {
-                  src,
-                  sourcePath: found.sourcePath,
-                  ...(width > 0 ? { width, height } : {})
-                }
-              }
-              const registered = await register(url)
-              return registered
-                ? { src: registered.src, sourcePath: registered.sourcePath }
-                : undefined
-            } catch (error) {
-              if (error instanceof OutsideRootError) {
-                this.#logger.warn(
-                  `${documentMeta.filePath}: ignoring "${error.url}" — outside the project root`
-                )
-                return undefined
-              }
-              throw error
-            }
-          }
-        })
+        const result = await rewriteHtml(html, { resolve: rewriteUrl })
         return result.html
       }
     }

@@ -115,6 +115,7 @@ mdx({
   rehypePlugins: [rehypeSlug, [rehypeAutolinkHeadings, { behavior: 'wrap' }]],
   recmaPlugins: [],
   format: 'detect',
+  assets: true,
   development: false,
   compat: 'mdx-bundler',
   minify: true
@@ -127,9 +128,16 @@ mdx({
 | `rehypePlugins` | none | rehype plugins, run on the HTML tree. |
 | `recmaPlugins` | none | recma plugins, run on the generated JavaScript tree. |
 | `format` | `'detect'` | `'detect'` reads a `.md` file as plain Markdown, where JSX is dropped, and any other as MDX. `'mdx'` reads every document as MDX, for components kept in `.md` files. |
+| `assets` | `false` | Copies the files a document refers to with a relative URL, and points it at the copies. |
 | `development` | `false` | Adds source positions, so a runtime error points at the `.mdx` file rather than at generated code. |
 | `compat` | none | `'mdx-bundler'` makes the output also run under mdx-bundler's `getMDXComponent`. |
 | `minify` | `false` | Minifies the compiled output with esbuild, which must be installed. |
+
+### `assets`
+
+With `assets: true`, a relative URL to an image or another [asset](/contentmap/docs/guides/images-and-assets/) works as it does in Markdown. The file is copied to `output.assets` under a content-hashed name, the compiled page has its public URL, and an `<img>` gets its `width` and `height` when an [`images`](/contentmap/docs/packages/image/) processor is configured. Changing the image rebuilds the page, and a file that does not exist fails the document.
+
+It applies to HTML elements, whether written as `![](./cover.png)` or `<img src="./cover.png" />`. A prop of your own component, `<Figure src="./cover.png" />`, and a URL in an expression are left as written, and so is `srcSet`.
 
 ### `development`
 
@@ -190,7 +198,7 @@ Calling `ctx.mdx()` with no `mdx` compiler configured fails the document with `N
 
 ## Limits worth knowing
 
-- **Relative images in an MDX body are not copied.** `ctx.markdown()` rewrites asset URLs in its HTML; `ctx.mdx()` produces JavaScript, and nothing rewrites it. `![](./cover.png)` stays `./cover.png`. Use [`ctx.image()`](/contentmap/docs/guides/images-and-assets/) for images named in frontmatter, put body images under `public/` and reference them with a rooted path, or import them in the MDX and let your bundler handle them.
+- **Relative images in an MDX body are copied only when you ask.** Set [`assets: true`](#assets) for what `ctx.markdown()` always does. Without it `![](./cover.png)` stays `./cover.png`, for sites that resolve it themselves.
 - **A value only the page knows is not in the contents list.** `ctx.toc()`, `ctx.plain()`, `ctx.excerpt()` and `ctx.readingTime()` read an `.mdx` document as compiled, after your plugins: no `import` or `export` lines, and the ids `rehype-slug` gave. An expression is worked out when the page renders, so `## Version {v}` is listed as `Version`, and text that a component writes itself is left out. They use the plugins from the config, not those of a `ctx.mdx({ … })` call. Before 1.6.0 they read the source through the `renderer`.
 - **Highlighting** comes from a rehype plugin in `rehypePlugins`, such as `@shikijs/rehype` or `rehype-pretty-code`. [`@contentmap/shiki`](/contentmap/docs/packages/shiki/) is for `@contentmap/markdown` only.
 
