@@ -1,5 +1,19 @@
 # @contentmap/unified
 
+## 1.6.0
+
+### Patch Changes
+
+- be02807: - **image:** a photo with an EXIF rotation gets the width, height and placeholder a browser shows, instead of its sides swapped.
+  - **markdown:** heading ids no longer depend on which page finished first when an extension is async, and an extension's own heading renderer is used.
+  - **markdown, unified:** options changed between two `ctx.markdown({ renderer })` calls are noticed.
+  - **shiki:** a fence's language matches in any case (` ```JSON `), and ` ```ansi ` is rendered.
+- Updated dependencies [be02807]
+- Updated dependencies [be02807]
+- Updated dependencies [be02807]
+- Updated dependencies [be02807]
+  - contentmap@1.6.0
+
 ## 1.5.0
 
 ### Patch Changes
