@@ -469,9 +469,24 @@ export class Builder {
    * collection. Astro has this and nothing else in this space does.
    */
   async refreshContent(options: RefreshOptions = {}): Promise<BuildResult> {
-    return await this.build({
-      ...(options.loaders === undefined ? {} : { forceLoaders: new Set(options.loaders) }),
-      ...(options.context === undefined ? {} : { refreshContext: options.context })
+    return await this.#exclusive(async () => {
+      const config = this.#config ?? (await this.resolve())
+      const known = Object.keys(config.collections)
+      // No list means every collection. It used to mean none: the build ran,
+      // each loader was still inside its revalidate window, and a webhook
+      // that asked for a refresh was answered with the content it had.
+      const forced = new Set(options.loaders ?? known)
+      for (const name of forced) {
+        if (known.includes(name)) continue
+        const guess = suggest(name, known)
+        this.#logger.warn(
+          `refreshContent: there is no collection "${name}"${guess ? `. Did you mean "${guess}"?` : ''}`
+        )
+      }
+      return await this.#build({
+        forceLoaders: forced,
+        ...(options.context === undefined ? {} : { refreshContext: options.context })
+      })
     })
   }
 

@@ -415,6 +415,47 @@ export default defineConfig({ collections: { news } })
     expect(await readFile(join(fixture.dir, '.contentmap/news/a.js'), 'utf8')).toContain('Two')
   })
 
+  fixtureTest('refetches every remote collection when none is named', async ({ fixture }) => {
+    await fixture.write(
+      'contentmap.config.ts',
+      `import { defineConfig, defineCollection, defineLoader } from ${JSON.stringify(SRC)}
+import { z } from 'zod'
+const remote = () => {
+  let fetches = 0
+  return defineCollection({
+    loader: defineLoader({
+      name: 'counted',
+      load: ctx => ({
+        fromCache: false,
+        records: [{ id: 'x', data: { n: ctx.forced ? ++fetches : fetches }, digest: String(fetches) }]
+      })
+    }),
+    schema: z.object({ n: z.number() })
+  })
+}
+export default defineConfig({ collections: { news: remote(), jobs: remote() } })
+`
+    )
+    const builder = createBuilder({ root: fixture.dir })
+    const warnings: string[] = []
+    builder.on(e => void (e.type === 'log' && e.level === 'warn' && warnings.push(e.message)))
+    const seen = () => ['news', 'jobs'].map(name => builder.documentsOf(name)[0]?.['n'])
+
+    // The first thing a server does may well be a refresh.
+    await builder.refreshContent()
+    expect(seen()).toEqual([1, 1])
+    await builder.build()
+    expect(seen()).toEqual([1, 1])
+    await builder.refreshContent()
+    expect(seen()).toEqual([2, 2])
+    await builder.refreshContent({ loaders: ['jobs'] })
+    expect(seen()).toEqual([2, 3])
+    expect(warnings).toEqual([])
+    await builder.refreshContent({ loaders: ['job'] })
+    expect(seen()).toEqual([2, 3])
+    expect(warnings).toEqual(['refreshContent: there is no collection "job". Did you mean "jobs"?'])
+  })
+
   fixtureTest('forwards its payload to the loader', async ({ fixture }) => {
     await fixture.write(
       'contentmap.config.ts',
