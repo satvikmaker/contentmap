@@ -447,6 +447,48 @@ export default defineConfig({
     ])
   })
 
+  fixtureTest('removes the pages an earlier build indexed', async ({ fixture }) => {
+    // Pagefind names a page's file after its content, so an edited, deleted
+    // or unpublished page left its old file in the public directory for good,
+    // with its whole text in it: a draft indexed by `contentmap dev` went out
+    // with the next deploy from that checkout.
+    await fixture.write(
+      'contentmap.config.ts',
+      `import { defineConfig, defineCollection } from ${JSON.stringify(CORE)}
+import { pagefind } from ${JSON.stringify(SEARCH)}
+import { z } from 'zod'
+const posts = defineCollection({
+  directory: 'content', include: '**/*.md',
+  schema: z.object({ title: z.string(), draft: z.boolean().default(false), content: z.string() }),
+  draft: post => post.draft
+})
+export default defineConfig({
+  collections: { posts },
+  afterBuild: pagefind({ collections: [posts], fields: ['title', 'content'], store: ['title'], filters: ['title'], out: 'public/pagefind' })
+})
+`
+    )
+    await fixture.write('content/a.md', `---\ntitle: Estuary\n---\n${PROSE}`)
+    await fixture.write('content/b.md', '---\ntitle: Launch\ndraft: true\n---\nnot announced yet')
+    await createBuilder({ root: fixture.dir, drafts: true }).build()
+
+    const bundle = join(fixture.dir, 'public/pagefind')
+    expect((await fragments(bundle)).map(record => record.url)).toEqual(['/a', '/b'])
+    // Files Pagefind did not make are not ours to delete, wherever they are.
+    await fixture.write('public/pagefind/notes.txt', 'mine')
+    await fixture.write('public/pagefind/fragment/notes.txt', 'mine')
+
+    await createBuilder({ root: fixture.dir }).build()
+
+    const { readdir } = await import('node:fs/promises')
+    const left = await readdir(bundle, { recursive: true })
+    const made = (kind: string) => left.filter(name => name.endsWith(kind)).length
+    expect([made('.pf_fragment'), made('.pf_index'), made('.pf_filter'), made('.pf_meta')]).toEqual(
+      [1, 1, 1, 1]
+    )
+    expect(left.filter(name => name.endsWith('notes.txt'))).toHaveLength(2)
+  })
+
   fixtureTest('coerces metadata Pagefind would otherwise reject', async ({ fixture }) => {
     // meta is strictly flat strings there, and frontmatter is full of numbers
     // and dates. Unguarded, Pagefind does not skip the record: the service

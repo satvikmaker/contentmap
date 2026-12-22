@@ -1,4 +1,5 @@
-import { posix } from 'node:path'
+import { readdir, rm } from 'node:fs/promises'
+import { join, posix, resolve } from 'node:path'
 import type { AfterBuildContext, AfterBuildHook, AnyDocument } from 'contentmap'
 import { collect, optional, read, type IndexOptions, type Row } from './core.ts'
 
@@ -97,6 +98,10 @@ export function pagefind(options: PagefindOptions): AfterBuildHook {
       for (const file of files) {
         await ctx.writeFile(posix.join(options.out, file.path), file.content)
       }
+      // After the new ones are in place, and never when Pagefind gave none.
+      if (files.length > 0) {
+        await removeStale(resolve(ctx.root, options.out), new Set(files.map(file => file.path)))
+      }
       ctx.logger.info(
         `pagefind: indexed ${owners.size} document(s) into ${files.length} file(s) under ${options.out}`
       )
@@ -104,6 +109,27 @@ export function pagefind(options: PagefindOptions): AfterBuildHook {
       // Always: the binary is a child process, and in watch mode a leaked one
       // per rebuild adds up fast.
       await pf.close()
+    }
+  }
+}
+
+/**
+ * Delete the files of an earlier bundle that this one does not have.
+ *
+ * Pagefind names a file by its content, and a page's fragment holds its whole
+ * text. Nothing links to the old one of a page that was edited, deleted or
+ * made a draft, but `out` is a public directory, so it would be deployed with
+ * the rest. Only names Pagefind makes, where it puts them: the directory may
+ * hold files of someone else's.
+ */
+async function removeStale(out: string, bundle: ReadonlySet<string>): Promise<void> {
+  const current = new Set([...bundle].map(path => path.replaceAll('\\', '/')))
+  for (const folder of ['', 'fragment', 'index', 'filter']) {
+    const names = await readdir(join(out, folder)).catch(() => [])
+    for (const name of names) {
+      if (!/\.pf_(fragment|index|filter|meta)$/.test(name)) continue
+      if (current.has(posix.join(folder, name))) continue
+      await rm(join(out, folder, name), { force: true })
     }
   }
 }
