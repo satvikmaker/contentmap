@@ -187,14 +187,18 @@ const REPLACED = [
 ]
 
 async function projectPackages(root: string): Promise<{ adapter?: string; remove: string[] }> {
-  const manifest = await readFile(join(root, 'package.json'), 'utf8').then(
-    text =>
-      JSON.parse(text) as {
-        dependencies?: Record<string, string>
-        devDependencies?: Record<string, string>
-      },
-    () => undefined
-  )
+  const manifest = await readFile(join(root, 'package.json'), 'utf8')
+    .then(
+      text =>
+        // npm reads past a byte order mark, which JSON.parse does not.
+        JSON.parse(text.replace(/^\uFEFF/, '')) as {
+          dependencies?: Record<string, string>
+          devDependencies?: Record<string, string>
+        } | null
+    )
+    // None there, or not JSON. The config is written by now, and this only
+    // words the advice under it, so it is no reason to end in a stack trace.
+    .catch(() => undefined)
   if (!manifest) return { remove: [] }
   const deps = { ...manifest.dependencies, ...manifest.devDependencies }
   const adapter = ADAPTERS.find(([name]) => deps[name] !== undefined)?.[1]

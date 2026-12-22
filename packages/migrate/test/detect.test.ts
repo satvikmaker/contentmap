@@ -300,6 +300,23 @@ export default makeSource({ contentDirPath: 'content', documentTypes: [Post] })
     expect(await fixture.read('NOTES.md')).toContain('# Migrating from velite')
   })
 
+  fixtureTest('finishes whatever package.json holds', async ({ fixture }) => {
+    // Read last, to word the install line. One that did not parse ended the
+    // run in a stack trace, with the config already written.
+    await fixture.write('velite.config.ts', VELITE)
+    const manifest = JSON.stringify({ dependencies: { velite: '1', next: '16' } })
+
+    await fixture.write('package.json', `\uFEFF${manifest}`)
+    const marked = await cli(['--root', fixture.dir])
+    expect(marked.code).toBe(0)
+    expect(marked.out).toContain('npm rm velite')
+
+    await fixture.write('package.json', '{ "dependencies": {')
+    const broken = await cli(['--root', fixture.dir, '--force'])
+    expect(broken.code).toBe(0)
+    expect(broken.out).toContain('npx contentmap build')
+  })
+
   fixtureTest('rejects an unknown flag rather than ignoring it', async ({ fixture }) => {
     const { code, err } = await cli(['--root', fixture.dir, '--nonsense'])
     expect(code).toBe(1)
