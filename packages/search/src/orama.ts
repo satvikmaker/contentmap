@@ -3,6 +3,7 @@ import {
   collect,
   optional,
   record,
+  RESERVED,
   warnOnCorpus,
   warnOnReserved,
   type IndexOptions
@@ -26,6 +27,7 @@ interface OramaModule {
     sort: { unsortableProperties: string[] }
     components: {
       documentsStore: DocumentsStore
+      index: SearchIndex
       getDocumentProperties(
         document: Record<string, unknown>,
         paths: readonly string[]
@@ -33,7 +35,13 @@ interface OramaModule {
     }
   }): unknown
   insertMultiple(db: unknown, documents: readonly Record<string, unknown>[]): unknown
-  components: { documentsStore: { createDocumentsStore(): DocumentsStore } }
+  components: {
+    documentsStore: { createDocumentsStore(): DocumentsStore }
+    index: { createIndex(): SearchIndex }
+  }
+}
+interface SearchIndex {
+  save(index: unknown): { searchableProperties: string[] }
 }
 interface DocumentsStore {
   store(...args: unknown[]): unknown
@@ -99,6 +107,21 @@ export function orama(options: OramaOptions): AfterBuildHook {
       }
     }
 
+    // A search with no `properties` reads this list, and the client gets it
+    // from the file. `id` and `collection` are declared to be filtered on;
+    // searched, they matched the collection's name in every document.
+    const index = components.index.createIndex()
+    const searched: SearchIndex = {
+      ...index,
+      save: data => {
+        const saved = index.save(data)
+        const searchableProperties = saved.searchableProperties.filter(
+          field => !RESERVED.includes(field)
+        )
+        return { ...saved, searchableProperties }
+      }
+    }
+
     // create() is synchronous in Orama 3 and returned a promise before it;
     // awaiting covers both without pinning a major.
     const db = await create({
@@ -106,6 +129,7 @@ export function orama(options: OramaOptions): AfterBuildHook {
       sort: { unsortableProperties: Object.keys(declared).filter(field => !kept.has(field)) },
       components: {
         documentsStore,
+        index: searched,
         // Orama splits `_meta.path` at the dot and looks for a `_meta` object.
         // A record is flat, with `_meta.path` as a key, so every dotted field
         // was missing and went unindexed. Read by name instead.

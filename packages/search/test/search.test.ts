@@ -275,6 +275,31 @@ describe('orama', () => {
     ])
   })
 
+  fixtureTest('searches the fields asked for, not the id and collection', async ({ fixture }) => {
+    // The hook declares both so they can be filtered on, and Orama searches
+    // everything declared as text. Every id starts with the collection's
+    // name, so a visitor typing "posts" was given every post there is.
+    await seed(
+      fixture,
+      `orama({ collections: [posts], fields: ['title', 'content'], store: ['title'], out: 'public/orama.json' })`
+    )
+    await fixture.write('content/c.md', '---\ntitle: Fences\n---\nhow to set the posts')
+    await createBuilder({ root: fixture.dir }).build()
+
+    const { restore } = await import('@orama/plugin-data-persistence')
+    const { search } = await import('@orama/orama')
+    const db = await restore('json', await fixture.read('public/orama.json'))
+    const ids = async (query: object) =>
+      (await search(db, query as never)).hits.map(hit => hit.id).sort()
+
+    expect(await ids({ term: 'posts' })).toEqual(['posts/c'])
+    // Still there to filter, group and count by.
+    expect(await ids({ term: 'pelican', where: { collection: 'posts' } })).toEqual(['posts/a'])
+    expect(await ids({ term: 'pelican', where: { collection: 'notes' } })).toEqual([])
+    const { facets } = await search(db, { term: '', facets: { collection: {} } } as never)
+    expect(facets?.['collection']?.values).toEqual({ posts: 3 })
+  })
+
   fixtureTest('searches a dotted field', async ({ fixture }) => {
     // Orama reads `author.name` as a path into the document. The hook hands
     // it a flat record with a key of that name, so it found nothing there and
