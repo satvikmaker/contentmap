@@ -160,6 +160,16 @@ describe('per-call options', () => {
     expect(html).toContain('<br>')
   })
 
+  it('sees an options object that changed since the last call', async () => {
+    // The instance was remembered by the object alone, so one object changed
+    // from document to document kept rendering as it had for the first.
+    const renderer = { breaks: true }
+    const c = withRenderer('one\ntwo')
+    expect(await c.markdown({ renderer })).toBe('<p>one<br>two</p>\n')
+    renderer.breaks = false
+    expect(await c.markdown({ renderer })).toBe('<p>one\ntwo</p>\n')
+  })
+
   it('refuses something that is not options', async () => {
     // In an async function, as a transform is: marked renders synchronously,
     // so the error leaves ctx.markdown() as a throw, not a rejection.

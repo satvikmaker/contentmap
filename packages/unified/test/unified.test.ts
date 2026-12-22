@@ -51,6 +51,16 @@ describe('per-call options', () => {
     expect(html).toContain('<h2>One</h2>')
   })
 
+  it('sees an options object that changed since the last call', async () => {
+    // The pipeline was remembered by the object alone, so one object changed
+    // from document to document kept rendering as it had for the first.
+    const renderer = { gfm: true }
+    const c = ctx('~~gone~~')
+    expect(await c.markdown({ renderer })).toBe('<p><del>gone</del></p>')
+    renderer.gfm = false
+    expect(await c.markdown({ renderer })).toBe('<p>~~gone~~</p>')
+  })
+
   it('refuses something that is not options', async () => {
     await expect(ctx('# A').markdown({ renderer: ['headingIds'] })).rejects.toThrow(
       /takes unifiedRenderer\(\) options/
