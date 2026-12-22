@@ -592,3 +592,33 @@ export default defineConfig({ content: [posts] })
     expect(hint).toContain('`index`')
   })
 })
+
+describe('contentlayer', () => {
+  fixtureTest(
+    'a resolver with its own `doc` inside still reads the document',
+    async ({ fixture }) => {
+      // The document parameter is renamed to `doc` when a resolver is inlined,
+      // and here an inner function already had that name.
+      const built = await migrateAndBuild(
+        fixture,
+        'contentlayer2',
+        `import { defineDocumentType, makeSource } from 'contentlayer2/source-files'
+const Post = defineDocumentType(() => ({
+  name: 'Post',
+  filePathPattern: '*.md',
+  contentType: 'data',
+  fields: { title: { type: 'string', required: true }, media: { type: 'json' } },
+  computedFields: {
+    alts: { type: 'json', resolve: post => post.media.map(doc => \`\${doc.title} in \${post.title}\`) },
+    paths: { type: 'json', resolve: post => post.media.map(ctx => ctx.title + post._raw.flattenedPath) }
+  }
+}))
+export default makeSource({ contentDirPath: 'content', documentTypes: [Post] })
+`,
+        { 'content/a.md': '---\ntitle: Post\nmedia: [{ title: Cat }]\n---\n' }
+      )
+      expect(built.errors, built.report).toBe(0)
+      expect(built.documents('posts')).toMatchObject([{ alts: ['Cat in Post'], paths: ['Cata'] }])
+    }
+  )
+})

@@ -156,8 +156,13 @@ export function isBoundWithin(id: ts.Identifier, root: ts.Node): boolean {
   // would never meet the root, reach the file, find the top-level declaration,
   // and call a reference to it local — so it was never carried.
   if (id === root) return false
-  for (let scope: ts.Node | undefined = id.parent; scope; scope = scope.parent) {
-    if (declares(scope, id.text)) return true
+  return isNameBound(id.text, id.parent, root)
+}
+
+/** Whether `name`, written at `at`, would mean something declared inside `root`. */
+export function isNameBound(name: string, at: ts.Node, root: ts.Node): boolean {
+  for (let scope: ts.Node | undefined = at; scope; scope = scope.parent) {
+    if (declares(scope, name)) return true
     if (scope === root) return false
   }
   return false

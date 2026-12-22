@@ -1,5 +1,5 @@
 import { pluralize, singularize } from 'inflection'
-import { isBoundWithin, isReference, topLevelBindings } from '../carry.ts'
+import { isBoundWithin, isNameBound, isReference, topLevelBindings } from '../carry.ts'
 import {
   propertyKey,
   reindent,
@@ -828,6 +828,11 @@ function rewriteDocument(
         top = top.parent
       }
       const replace = (depth: number, replacement: string, description?: string): void => {
+        // `post => post.media.map(doc => doc.src + post.title)`: written `doc`
+        // here, `post` would be the inner function's own, and the title of a
+        // picture went out in place of the post's. Called as written instead.
+        const name = /^[\w$]+/.exec(replacement)?.[0]
+        if (name !== undefined && isNameBound(name, node, expr)) whole = true
         let target: ts.Node = node
         for (let i = 0; i < depth; i++) target = target.parent
         edits.push({ start: target.getStart() - base, end: target.getEnd() - base, replacement })
