@@ -1,5 +1,6 @@
 export {
   DEFAULT_ASSET_EXTENSIONS,
+  decodePath,
   expandTemplate,
   isImageExtension,
   isRelativeUrl,

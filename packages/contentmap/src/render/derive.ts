@@ -13,28 +13,55 @@ const TAG = /<[^>]+>/g
 const HEADING = /<h([1-6])(\s[^>]*)?>([\s\S]*?)<\/h\1>/gi
 const ID_ATTR = /\bid\s*=\s*["']([^"']*)["']/i
 
-const ENTITIES: Record<string, string> = {
-  amp: '&',
-  lt: '<',
-  gt: '>',
-  quot: '"',
-  apos: "'",
-  nbsp: ' ',
-  hellip: '\u2026',
-  mdash: '\u2014',
-  ndash: '\u2013'
-}
+/** Characters 160 to 255, in order, by the names HTML gives them. */
+const LATIN_1 =
+  'nbsp iexcl cent pound curren yen brvbar sect uml copy ordf laquo not shy reg macr ' +
+  'deg plusmn sup2 sup3 acute micro para middot cedil sup1 ordm raquo frac14 frac12 frac34 iquest ' +
+  'Agrave Aacute Acirc Atilde Auml Aring AElig Ccedil Egrave Eacute Ecirc Euml Igrave Iacute Icirc Iuml ' +
+  'ETH Ntilde Ograve Oacute Ocirc Otilde Ouml times Oslash Ugrave Uacute Ucirc Uuml Yacute THORN szlig ' +
+  'agrave aacute acirc atilde auml aring aelig ccedil egrave eacute ecirc euml igrave iacute icirc iuml ' +
+  'eth ntilde ograve oacute ocirc otilde ouml divide oslash ugrave uacute ucirc uuml yacute thorn yuml'
+
+const ENTITIES = new Map<string, string>([
+  ...LATIN_1.split(' ').map((name, i): [string, string] => [name, String.fromCharCode(160 + i)]),
+  ['amp', '&'],
+  ['lt', '<'],
+  ['gt', '>'],
+  ['quot', '"'],
+  ['apos', "'"],
+  ['nbsp', ' '],
+  ['hellip', '\u2026'],
+  ['mdash', '\u2014'],
+  ['ndash', '\u2013'],
+  ['lsquo', '\u2018'],
+  ['rsquo', '\u2019'],
+  ['sbquo', '\u201a'],
+  ['ldquo', '\u201c'],
+  ['rdquo', '\u201d'],
+  ['bdquo', '\u201e'],
+  ['lsaquo', '\u2039'],
+  ['rsaquo', '\u203a'],
+  ['bull', '\u2022'],
+  ['trade', '\u2122'],
+  ['euro', '\u20ac'],
+  ['larr', '\u2190'],
+  ['uarr', '\u2191'],
+  ['rarr', '\u2192'],
+  ['darr', '\u2193']
+])
 
 export function decodeEntities(text: string): string {
-  return text.replace(/&(#x?[0-9a-f]+|[a-z]+);/gi, (whole, body: string) => {
+  return text.replace(/&(#x[0-9a-f]+|#\d+|[a-z][a-z\d]*);/gi, (whole, body: string) => {
     if (body.startsWith('#')) {
-      const code =
-        body[1] === 'x' || body[1] === 'X'
-          ? Number.parseInt(body.slice(2), 16)
-          : Number.parseInt(body.slice(1), 10)
-      return Number.isFinite(code) ? String.fromCodePoint(code) : whole
+      const hex = body[1] === 'x' || body[1] === 'X'
+      const code = Number.parseInt(body.slice(hex ? 2 : 1), hex ? 16 : 10)
+      // What a browser shows for a number that is no character.
+      // `String.fromCodePoint` throws for one past the end of Unicode.
+      if (code === 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) return '\ufffd'
+      return String.fromCodePoint(code)
     }
-    return ENTITIES[body.toLowerCase()] ?? whole
+    // As written first: `&Eacute;` and `&eacute;` are different letters.
+    return ENTITIES.get(body) ?? ENTITIES.get(body.toLowerCase()) ?? whole
   })
 }
 

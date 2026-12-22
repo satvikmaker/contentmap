@@ -15,6 +15,7 @@ import { createTransformContext, isSkipSignal } from './render/index.ts'
 import {
   AssetNameCollisionError,
   AssetStore,
+  decodePath,
   isImageExtension,
   isRelativeUrl,
   rewriteHtml,
@@ -1663,12 +1664,8 @@ export class Builder {
 
       // A malformed percent-escape is not an asset reference; leaving the URL
       // alone beats failing the document over it.
-      let decoded: string
-      try {
-        decoded = decodeURI(rawPath)
-      } catch {
-        return undefined
-      }
+      const decoded = decodePath(rawPath)
+      if (decoded === undefined) return undefined
 
       const sourcePath = resolve(base, decoded)
       // Content must not reach outside the project. `../../../etc/x.png` would
@@ -1694,26 +1691,30 @@ export class Builder {
       })
     }
 
-    const measure = async (url: string): Promise<Image | undefined> => {
+    const measure = async (url: string): Promise<Image | undefined> =>
+      (await measured(url))?.image
+
+    const measured = async (
+      url: string
+    ): Promise<{ image: Image; sourcePath: string } | undefined> => {
       const registered = await register(url)
       if (!registered) return undefined
+      const { sourcePath } = registered
       const processor = config.images
-      const measured = processor
-        ? await processor.measure(registered.buffer, registered.sourcePath)
-        : undefined
-      const base = {
+      const size = processor ? await processor.measure(registered.buffer, sourcePath) : undefined
+      const image = {
         src: registered.src,
         size: registered.size,
-        width: measured?.width ?? 0,
-        height: measured?.height ?? 0,
-        format: measured?.format ?? extname(registered.sourcePath).slice(1),
-        aspectRatio: measured && measured.height > 0 ? measured.width / measured.height : 0
+        width: size?.width ?? 0,
+        height: size?.height ?? 0,
+        format: size?.format ?? extname(sourcePath).slice(1),
+        aspectRatio: size && size.height > 0 ? size.width / size.height : 0
       }
-      if (!processor?.placeholder || !measured) return base
-      const placeholder = await processor.placeholder(registered.buffer, registered.sourcePath)
+      if (!processor?.placeholder || !size) return { image, sourcePath }
+      const placeholder = await processor.placeholder(registered.buffer, sourcePath)
       return placeholder
-        ? { ...base, placeholder: placeholder.dataUri, color: placeholder.color }
-        : base
+        ? { image: { ...image, placeholder: placeholder.dataUri, color: placeholder.color }, sourcePath }
+        : { image, sourcePath }
     }
 
     return {
@@ -1743,12 +1744,13 @@ export class Builder {
             try {
               const ext = extname(splitUrl(url).path).toLowerCase()
               if (isImageExtension(ext) && config.images) {
-                const measured = await measure(url)
-                if (!measured) return undefined
+                const found = await measured(url)
+                if (!found) return undefined
+                const { src, width, height } = found.image
                 return {
-                  src: measured.src,
-                  sourcePath: resolve(base, decodeURI(splitUrl(url).path)),
-                  ...(measured.width > 0 ? { width: measured.width, height: measured.height } : {})
+                  src,
+                  sourcePath: found.sourcePath,
+                  ...(width > 0 ? { width, height } : {})
                 }
               }
               const registered = await register(url)

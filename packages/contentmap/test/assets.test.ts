@@ -101,6 +101,51 @@ describe('html rewriting', () => {
     expect(html).toBe(input)
   })
 
+  it('leaves tags in comments, scripts and textareas alone', async () => {
+    for (const html of [
+      '<!-- <img src="a.png"> -->',
+      '<script>const s = \'<img src="a.png">\'</script>',
+      '<style>/* <img src="a.png"> */</style>',
+      '<textarea><img src="a.png"></textarea>'
+    ]) {
+      const result = await rewriteHtml(html, handlers)
+      expect(result).toEqual({ html, referenced: [] })
+    }
+    // What follows them is still rewritten, and so are their own attributes.
+    const { html } = await rewriteHtml(
+      '<script src="b.mp4">"<!--"</script><!-- x --><img src="a.png">',
+      handlers
+    )
+    expect(html).toBe(
+      '<script src="/out/b_mp4">"<!--"</script><!-- x --><img src="/out/a_png" width="10" height="20">'
+    )
+  })
+
+  it('decodes entities in a url, in decimal, hex or by name', async () => {
+    const seen: string[] = []
+    const spy = { resolve: async (url: string) => void seen.push(url) }
+    await rewriteHtml(
+      '<img src="a&#x26;b.png"><img src="a&#38;b.png"><img src="a&amp;lt;.png"><img srcset="caf&eacute;.png 1x">',
+      { resolve: async url => (await spy.resolve(url), undefined) }
+    )
+    expect(seen).toEqual(['a&b.png', 'a&b.png', 'a&lt;.png', 'caf\u00e9.png'])
+  })
+
+  it('keeps the commas of a data uri or a cdn path in a srcset', async () => {
+    const cdn = 'https://cdn.x/w_400,h_300/c.png'
+    const { html, referenced } = await rewriteHtml(
+      `<img srcset="data:image/png;base64,AAAA 1x, ${cdn}?a=1&amp;b=2 2x, a.png 3x">`,
+      handlers
+    )
+    expect(html).toBe(
+      `<img srcset="data:image/png;base64,AAAA 1x, ${cdn}?a=1&amp;b=2 2x, /out/a_png 3x">`
+    )
+    expect(referenced).toEqual(['/src/a.png'])
+    expect((await rewriteHtml('<img srcset="a.png,b.mp4 2x">', handlers)).html).toBe(
+      '<img srcset="/out/a_png, /out/b_mp4 2x">'
+    )
+  })
+
   it('reports every source path it referenced', async () => {
     const { referenced } = await rewriteHtml('<img src="a.png"><video src="b.mp4">', handlers)
     expect(referenced).toEqual(['/src/a.png', '/src/b.mp4'])
@@ -453,6 +498,16 @@ export default defineConfig({ collections: { posts }, renderer: markdown(), imag
     const doc = await readFile(join(fixture.dir, '.contentmap/posts/a.js'), 'utf8')
     // all three resolve to the same content-addressed name
     expect([...doc.matchAll(/hero-[0-9a-f]{8}\.png/g)]).toHaveLength(3)
+  })
+
+  fixtureTest('finds a file whose name needs escaping in a url', async ({ fixture }) => {
+    await fixture.write('contentmap.config.ts', cfg(RENDER))
+    await fixture.writeBytes('content/c# & 100%.png', PNG)
+    await fixture.write('content/a.md', '---\ntitle: A\n---\n![x](c%23%20%26%20100%25.png)')
+    const result = await createBuilder({ root: fixture.dir }).build()
+    expect(result.diagnostics).toEqual([])
+    const doc = await readFile(join(fixture.dir, '.contentmap/posts/a.js'), 'utf8')
+    expect(doc).toMatch(/c-100-[0-9a-f]{8}\.png/)
   })
 
   fixtureTest('leaves a malformed percent-escape alone', async ({ fixture }) => {

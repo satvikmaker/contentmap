@@ -96,6 +96,22 @@ export function splitUrl(url: string): SplitUrl {
 }
 
 /**
+ * The file path a URL's path names, or undefined when its escapes are
+ * malformed.
+ *
+ * `decodeURI` keeps the escapes of characters that mean something in a URL, so
+ * `c%23.svg`, the only way to write a file called `c#.svg`, was looked for
+ * under its escaped name.
+ */
+export function decodePath(path: string): string | undefined {
+  try {
+    return decodeURIComponent(path)
+  } catch {
+    return undefined
+  }
+}
+
+/**
  * Expand `[name]-[hash:8].[ext]` against a source path and its content digest.
  *
  * Content-addressed so the URL is immutable and cacheable forever, and so two
