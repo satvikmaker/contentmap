@@ -393,6 +393,16 @@ export default defineConfig({ collections: { a } })`)({ fixture })
     ).rejects.toThrow(/reserved/)
   })
 
+  fixtureTest('rejects every word no module can export by that name', async ({ fixture }) => {
+    for (const name of ['case', 'enum', 'eval', 'interface', 'package', 'this', 'yield']) {
+      await expect(
+        bad(`
+const a = defineCollection({ directory: 'content', include: '*.md', schema: z.object({ t: z.string() }) })
+export default defineConfig({ collections: { ${name}: a } })`)({ fixture })
+      ).rejects.toThrow(`"${name}" is reserved`)
+    }
+  })
+
   fixtureTest('rejects a field listed in both index and heavy', async ({ fixture }) => {
     await expect(
       bad(`
@@ -900,6 +910,37 @@ export default defineConfig({ collections: { pages, cms } })
   it('never starts with a digit', () => {
     expect(moduleNameFor('2024-review')).toMatch(/^[_A-Za-z]/)
     expect(moduleNameFor('2024 review')).toMatch(/^[_A-Za-z]/)
+  })
+})
+
+describe('collections named like something in the generated module', () => {
+  fixtureTest('export under their own name, and load', async ({ fixture }) => {
+    // `const index` and `const modules` were each declared twice: the build
+    // passed, and the application failed to parse the module.
+    const names = ['index', 'modules', 'Date', 'queries']
+    await fixture.write(
+      'contentmap.config.ts',
+      config(`
+const entry = () => defineCollection({
+  directory: 'content', include: '**/*.md', schema: z.object({ title: z.string(), on: z.coerce.date() })
+})
+export default defineConfig({ collections: { ${names.map(n => `${n}: entry()`).join(', ')} } })`)
+    )
+    await fixture.write('content/a.md', '---\ntitle: A\non: 2026-01-02\n---\nx')
+    expect((await createBuilder({ root: fixture.dir }).build()).errors).toBe(0)
+
+    const generated = await importGenerated(fixture)
+    for (const name of names) {
+      expect(generated[name].all()[0].on, name).toEqual(new Date('2026-01-02'))
+      expect((await generated[name].load('a')).title, name).toBe('A')
+    }
+
+    // The collection `queries` declares the type `Query`, so the import of
+    // that name has to make way.
+    const dts = await readFile(join(fixture.dir, '.contentmap/index.d.ts'), 'utf8')
+    expect(dts).toContain("import type { InferDoc, InferIndex, Query as Query_ } from 'contentmap'")
+    expect(dts).toContain('export type Query = InferDoc<typeof __config, "queries">')
+    expect(dts).toContain('export declare const queries: Query_<Query, keyof QueryIndex>')
   })
 })
 

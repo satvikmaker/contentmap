@@ -499,23 +499,16 @@ function isStandardSchema(value: unknown): boolean {
  * Words that are valid identifiers by regex but cannot be used as export
  * names, or would shadow something in the generated module.
  */
-const RESERVED = new Set([
-  'default',
-  'import',
-  'export',
-  'const',
-  'let',
-  'var',
-  'function',
-  'class',
-  'return',
-  'new',
-  'typeof',
-  'void',
-  'null',
-  'true',
-  'false',
-  'await',
-  'collection'
-])
-
+const RESERVED = new Set(
+  // Every reserved word of a module, which is strict code: `package` and
+  // `interface` are as unusable there as `case`. A name missing from this list
+  // built a module that no bundler could parse, and reported success.
+  (
+    'arguments await break case catch class const continue debugger default delete do else enum ' +
+    'eval export extends false finally for function if implements import in instanceof interface ' +
+    'let new null package private protected public return static super switch this throw true try ' +
+    'typeof undefined var void while with yield ' +
+    // What the generated module imports from contentmap/runtime.
+    'collection'
+  ).split(' ')
+)

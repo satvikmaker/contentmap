@@ -177,8 +177,8 @@ export async function emitCollection({
         diagnostics.add(unserializable(error, doc, collection))
       }
     }
-    const source =
-      `${BANNER}export const ${collection.name} = ${body}\n` + `export default ${collection.name}\n`
+    const local = localName(collection.name)
+    const source = `${BANNER}${exported(collection.name, local, body)}export default ${local}\n`
     await emit(join(dir, 'index.js'), source, stats)
     await removeOrphans(dir, present, new Set(), stats)
     return
@@ -286,16 +286,40 @@ export async function emitCollection({
   // exposes the SAME Query object. Handing back a bare array here — as the
   // first cut did — would make the emitted `.d.ts` lie about the runtime shape
   // the moment a collection opted into bundling.
+  const local = localName(collection.name)
   const parts = [
     BANNER,
     `import { collection } from 'contentmap/runtime'\n\n`,
     `const index = [\n${indexRows.join(',\n')}\n]\n\n`,
     `const modules = {\n${loaders.join(',\n')}\n}\n\n`,
-    `export const ${collection.name} = collection(index, modules)\n`,
-    `export default ${collection.name}\n`
+    exported(collection.name, local, 'collection(index, modules)'),
+    `export default ${local}\n`
   ]
   await emit(join(dir, 'index.js'), parts.join(''), stats)
   await removeOrphans(dir, present, expected, stats)
+}
+
+/**
+ * Names a generated module already uses: its own two constants, and the
+ * constructors documents are written with.
+ */
+const USED_IN_MODULE = new Set(['index', 'modules', 'Date', 'Map', 'Number', 'Set', 'URL'])
+
+/**
+ * What a collection is called inside its own module.
+ *
+ * Its name, unless the module uses that for something else: `index` and
+ * `modules` were declared twice, a SyntaxError in the application after a
+ * build that reported success.
+ */
+function localName(name: string): string {
+  return USED_IN_MODULE.has(name) ? `${name}_` : name
+}
+
+function exported(name: string, local: string, value: string): string {
+  return name === local
+    ? `export const ${name} = ${value}\n`
+    : `const ${local} = ${value}\nexport { ${local} as ${name} }\n`
 }
 
 /** The diagnostic for a document that cannot be written as JavaScript. */
@@ -400,19 +424,28 @@ export async function emitTypes(config: ResolvedConfig, stats: EmitStats): Promi
 
   const rel = toPosix(relative(config.output.dir, config.configPath))
   const spec = rel.startsWith('.') ? rel : `./${rel}`
+  const declared = new Set(Object.values(config.collections).map(def => def.typeName ?? ''))
+  // A collection `queries` declares the type `Query`, which an import of that
+  // name collides with: every collection in the file was typed by the wrong
+  // one, or by neither.
+  const helper = (name: string): string =>
+    declared.has(name) || declared.has(name.replace(/Index$/, '')) ? `${name}_` : name
+  const [InferDoc, InferIndex, Query] = [helper('InferDoc'), helper('InferIndex'), helper('Query')]
+  const imported = ['InferDoc', 'InferIndex', 'Query'].map(name =>
+    helper(name) === name ? name : `${name} as ${helper(name)}`
+  )
   const lines = [
     BANNER,
     `import type __config from ${JSON.stringify(spec)}\n`,
-    `import type { InferDoc, InferIndex, Query } from 'contentmap'\n\n`
+    `import type { ${imported.join(', ')} } from 'contentmap'\n\n`
   ]
-  const declared = new Set(Object.values(config.collections).map(def => def.typeName ?? ''))
   for (const [name, def] of Object.entries(config.collections)) {
     const type = def.typeName ?? name
     // The config key, not the name: the type is read out of the config, where
     // `collections: { blog: defineCollection({ name: 'articles' }) }` has no
     // "articles". Looking that up typed the whole collection `never`.
     const key = JSON.stringify(def.key)
-    lines.push(`export type ${type} = InferDoc<typeof __config, ${key}>\n`)
+    lines.push(`export type ${type} = ${InferDoc}<typeof __config, ${key}>\n`)
     // Before 1.3.0 some names were singularised wrongly — `releases` became
     // `Releas`. Code written against the old name keeps compiling.
     const legacy = legacyPascalSingular(name)
@@ -433,13 +466,13 @@ export async function emitTypes(config: ResolvedConfig, stats: EmitStats): Promi
       lines.push(`export type ${type}Index = ${type}\n`)
       if (legacyIndex) lines.push(deprecatedAlias(`${legacy}Index`, `${type}Index`, name))
       lines.push(
-        `export declare const ${name}: Query<${type}, keyof ${type}, keyof ${type}, ${type}['_meta']>\n\n`
+        `export declare const ${name}: ${Query}<${type}, keyof ${type}, keyof ${type}, ${type}['_meta']>\n\n`
       )
       continue
     }
-    lines.push(`export type ${type}Index = InferIndex<typeof __config, ${key}>\n`)
+    lines.push(`export type ${type}Index = ${InferIndex}<typeof __config, ${key}>\n`)
     if (legacyIndex) lines.push(deprecatedAlias(`${legacy}Index`, `${type}Index`, name))
-    lines.push(`export declare const ${name}: Query<${type}, keyof ${type}Index>\n\n`)
+    lines.push(`export declare const ${name}: ${Query}<${type}, keyof ${type}Index>\n\n`)
   }
   lines.push('export {}\n')
   await emit(join(config.output.dir, 'index.d.ts'), lines.join(''), stats)
