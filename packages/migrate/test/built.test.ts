@@ -414,6 +414,43 @@ export default defineConfig({
   })
 })
 
+describe('configs written without the usual call', () => {
+  fixtureTest('reads a velite config exported as a plain object', async ({ fixture }) => {
+    const built = await migrateAndBuild(
+      fixture,
+      'velite',
+      `import { s, type UserConfig } from 'velite'
+export default {
+  root: 'docs',
+  collections: { posts: { name: 'Post', pattern: '*.md', schema: s.object({ title: s.string() }) } }
+} satisfies UserConfig
+`,
+      { 'docs/a.md': '---\ntitle: A\n---\n' }
+    )
+    expect(built.errors, built.report).toBe(0)
+    expect(built.documents('posts').map(doc => doc['title'])).toEqual(['A'])
+  })
+
+  it('says when it found no collection at all', () => {
+    // An empty config and a report whose only note was about validation.
+    for (const [tool, source] of [
+      ['velite', "import { defineConfig } from 'velite'\nexport default defineConfig(options)"],
+      [
+        'contentlayer2',
+        "import { makeSource } from 'contentlayer2/source-files'\nexport default makeSource(options)"
+      ],
+      [
+        'content-collections',
+        "import { defineConfig } from '@content-collections/core'\nexport default defineConfig(options)"
+      ]
+    ] as const) {
+      const result = migrate(`import { options } from './options'\n${source}\n`, tool)
+      expect(result.collections, tool).toEqual([])
+      expect(note(result, 'collections'), tool).toMatchObject({ kind: 'manual' })
+    }
+  })
+})
+
 describe('singletons', () => {
   const files = {
     'content/site.yaml': 'name: My Site\n',

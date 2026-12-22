@@ -171,8 +171,9 @@ export function migrateVelite(file: ts.SourceFile): EmitPlan {
     toZod: code => schemaToZod(code, s)
   }
 
+  // `defineConfig` only adds types, and velite loads a plain object as well.
   const configCall = callsTo(file, 'defineConfig')[0]
-  const configObject = configCall ? resolveObject(file, configCall.arguments[0]) : undefined
+  const configObject = resolveObject(file, configCall ? configCall.arguments[0] : exported(file))
   const rootExpr = configObject && prop(configObject, 'root')
   const root = stringOf(rootExpr) ?? (rootExpr ? { code: text(rootExpr) } : 'content')
   if (rootExpr) context.carry.push(rootExpr)
@@ -578,6 +579,11 @@ function isCoercedDate(node: ts.Expression): boolean {
     base = target
   }
   return false
+}
+
+/** What the config exports by default. */
+function exported(file: ts.SourceFile): ts.Expression | undefined {
+  return file.statements.find(ts.isExportAssignment)?.expression
 }
 
 /** The name a carried declaration gives, for the report. */

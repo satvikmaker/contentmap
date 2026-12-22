@@ -69,6 +69,18 @@ export function migrate(
   const crlf = source.includes('\r\n')
   const file = parse(crlf ? source.replace(/\r\n/g, '\n') : source, fileName)
   const plan = TRANSLATORS[tool](file)
+  // `defineConfig(options)` with the options in another file reads as nothing
+  // at all, and the report had one note in it, about something else.
+  if (plan.collections.length === 0) {
+    plan.notes.push({
+      kind: 'manual',
+      subject: 'collections',
+      message: 'none were found, so the generated config is empty',
+      hint:
+        'Only this one file is read. If the collections, or the options they are part of, are ' +
+        'imported from another, move them into it and run this again.'
+    })
+  }
   const bindings = topLevelBindings(file)
   const isToolModule = (module: string): boolean => TOOL_MODULES[tool].test(module)
   const from = dirname(resolve(fileName ?? 'config.ts'))
