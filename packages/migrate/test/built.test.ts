@@ -223,4 +223,27 @@ export default defineConfig({ content: [posts] })
     expect(built.errors, built.report).toBe(0)
     expect(built.documents('posts').map(doc => doc['title'])).toEqual(['A'])
   })
+
+  fixtureTest('brings along what the velite output block refers to', async ({ fixture }) => {
+    const built = await migrateAndBuild(
+      fixture,
+      'velite',
+      `import { defineConfig, s } from 'velite'
+const isProd = process.env.NODE_ENV === 'production'
+const ASSETS = 'public/static'
+export default defineConfig({
+  output: {
+    data: '.velite',
+    assets: ASSETS,
+    base: isProd ? 'https://cdn.example.com/' : '/static/',
+    clean: !isProd
+  },
+  collections: { posts: { name: 'Post', pattern: '*.md', schema: s.object({ title: s.string() }) } }
+})
+`,
+      { 'content/a.md': '---\ntitle: A\n---\n' }
+    )
+    expect(built.errors, built.report).toBe(0)
+    expect(built.config).toContain("assetsBase: isProd ? 'https://cdn.example.com/' : '/static/'")
+  })
 })

@@ -264,6 +264,8 @@ export function migrateVelite(file: ts.SourceFile): EmitPlan {
     for (const [from, to] of Object.entries(EQUIVALENT)) {
       const value = prop(outputObject, from)
       if (!value) continue
+      // `clean: !isProd` needs `isProd` to come along, or the config throws.
+      context.carry.push(value)
       // Re-quote strings rather than copying the source text, so the emitted
       // config does not mix quote styles with the lines around it.
       const string = stringOf(value)
