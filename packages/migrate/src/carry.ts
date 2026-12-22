@@ -284,6 +284,8 @@ export interface Carried {
   names: Set<string>
   /** Names that point into the tool being replaced, and where they came from. */
   unresolved: { name: string; module: string | undefined }[]
+  /** Statements that ran on load and use the tool being replaced, so were not brought along. */
+  leftBehind: ts.Statement[]
 }
 
 export function carry(
@@ -329,6 +331,26 @@ export function carry(
   }
   for (const root of roots) need(root)
 
+  // `dayjs.extend(utc)` declares nothing, so nothing refers to it, and it was
+  // lost: `dayjs.utc is not a function` on the first document. What it does on
+  // load the rest may count on, as with a bare import below, so it is kept.
+  const leftBehind: ts.Statement[] = []
+  for (const statement of file.statements) {
+    if (!runsOnLoad(statement)) continue
+    const toolOnly = [...freeIdentifiers(statement)].some(name => {
+      const binding = bindings.get(name)
+      if (!binding) return false
+      return binding.kind === 'import'
+        ? options.isToolModule(binding.module) && !options.rewritten?.has(name)
+        : options.isTranslated(binding.statement)
+    })
+    if (toolOnly) leftBehind.push(statement)
+    else {
+      statements.add(statement)
+      need(statement)
+    }
+  }
+
   const imports: string[] = []
   const declarations: string[] = []
   for (const statement of file.statements) {
@@ -368,8 +390,26 @@ export function carry(
     imports,
     declarations,
     names,
-    unresolved: [...unresolved].map(([name, module]) => ({ name, module }))
+    unresolved: [...unresolved].map(([name, module]) => ({ name, module })),
+    leftBehind
   }
+}
+
+/** A top-level statement that is there for what it does, rather than declaring anything. */
+function runsOnLoad(statement: ts.Statement): boolean {
+  if (ts.isExpressionStatement(statement)) {
+    const { expression } = statement
+    // `'use strict'`, and a CommonJS config exporting itself.
+    if (ts.isStringLiteral(expression)) return false
+    const target = ts.isBinaryExpression(expression) ? expression.left.getText() : ''
+    return !/^(?:module\.)?exports\b/.test(target)
+  }
+  return (
+    ts.isIfStatement(statement) ||
+    ts.isTryStatement(statement) ||
+    ts.isBlock(statement) ||
+    ts.isIterationStatement(statement, false)
+  )
 }
 
 /** Re-point a relative specifier at the same file, from the new config's directory. */

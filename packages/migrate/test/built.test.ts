@@ -704,3 +704,43 @@ export default makeSource({
     ])
   })
 })
+
+describe('statements that run when the config loads', () => {
+  fixtureTest('come along, with what they need', async ({ fixture }) => {
+    // The usual way to set up dayjs. Only declarations something referred to
+    // were carried, so the import of the plugin and the call were both lost.
+    await fixture.write(
+      'dates.mjs',
+      `export const dates = { extend: plugin => plugin(dates) }
+export const utc = target => { target.utc = value => 'utc ' + value }
+`
+    )
+    const built = await migrateAndBuild(
+      fixture,
+      'contentlayer2',
+      `import { defineDocumentType, makeSource } from 'contentlayer2/source-files'
+import { dates, utc } from './dates.mjs'
+
+// Every date is in UTC.
+dates.extend(utc)
+
+const Post = defineDocumentType(() => ({
+  name: 'Post',
+  filePathPattern: '*.md',
+  contentType: 'data',
+  fields: { title: { type: 'string', required: true } },
+  computedFields: { day: { type: 'string', resolve: post => dates.utc(post.title) } }
+}))
+console.log(Post.name)
+export default makeSource({ contentDirPath: 'content', documentTypes: [Post] })
+`,
+      { 'content/a.md': '---\ntitle: Monday\n---\n' }
+    )
+    expect(built.errors, built.report).toBe(0)
+    expect(built.documents('posts')).toMatchObject([{ day: 'utc Monday' }])
+    expect(built.config).toContain('// Every date is in UTC.\ndates.extend(utc)')
+    // One that uses a definition this rewrote cannot come, and says so.
+    expect(built.config).not.toContain('console.log')
+    expect(note(built.result, 'config')?.message).toContain('console.log(Post.name)')
+  })
+})

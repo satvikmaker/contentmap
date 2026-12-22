@@ -5,7 +5,7 @@ import { emitConfig, normalizePlan, renderNotes } from './emit.ts'
 import { migrateContentCollections } from './sources/content-collections.ts'
 import { migrateContentlayer } from './sources/contentlayer.ts'
 import { migrateVelite } from './sources/velite.ts'
-import { parse, ts, unwrap } from './ts.ts'
+import { parse, short, ts, unwrap } from './ts.ts'
 import type { MigrateOptions, MigrationResult, Note, SourceTool } from './types.ts'
 
 export type { MigrateOptions, MigrationResult, Note, NoteKind, SourceTool } from './types.ts'
@@ -103,6 +103,14 @@ export function migrate(
     })
   }
   for (const { name, module } of carried.unresolved) plan.notes.push(unresolved(name, module))
+  for (const statement of carried.leftBehind) {
+    plan.notes.push({
+      kind: 'manual',
+      subject: 'config',
+      message: `\`${short(statement)}\` runs when the config loads and was not carried over, because it uses what this migration replaces`,
+      hint: 'Write what it does against the new config, if it still needs doing.'
+    })
+  }
   // Normalising can rename a collection; anything emitted that mentions one
   // by name is written against the name it ends up with.
   const originals = plan.collections.map(c => c.key)
