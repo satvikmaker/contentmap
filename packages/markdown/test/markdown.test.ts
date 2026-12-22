@@ -167,3 +167,37 @@ describe('per-call options', () => {
     await expect(call()).rejects.toThrow(/takes markdown\(\) options/)
   })
 })
+
+describe('an async marked extension', () => {
+  // marked waits between reading a document and rendering it when an
+  // extension is async, as a highlighter often is, and a build renders many
+  // documents at once. They shared one list of taken ids, so whichever page
+  // rendered second had `## Intro` as `intro-1`, and which page that was
+  // changed from build to build.
+  const slow = {
+    async: true,
+    async walkTokens() {
+      await new Promise(resolve => setTimeout(resolve, 2))
+    }
+  }
+
+  it('does not leak heading ids between documents rendered together', async () => {
+    const renderer = markdown({ extensions: [slow] })
+    const pages = await Promise.all(
+      ['a', 'b', 'c'].map(path =>
+        renderer.toHtml({ body: '## Intro\n\n<h2>Intro</h2>', path, meta })
+      )
+    )
+    const page = '<h2 id="intro">Intro</h2>\n<h2 id="intro-1">Intro</h2>'
+    expect(pages).toEqual([page, page, page])
+  })
+
+  it('does not with per-call options either', async () => {
+    const renderer = markdown({ extensions: [slow] })
+    const call = { breaks: true }
+    const pages = await Promise.all(
+      ['a', 'b'].map(path => renderer.toHtml({ body: '## Intro', path, meta }, call))
+    )
+    expect(pages).toEqual(['<h2 id="intro">Intro</h2>\n', '<h2 id="intro">Intro</h2>\n'])
+  })
+})

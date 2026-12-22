@@ -34,14 +34,14 @@ export function markdown(options: MarkdownOptions = {}): Renderer {
      * `ctx.mdx(options)` does for MDX.
      */
     toHtml(input: RenderInput, callOptions?: unknown): string {
-      if (callOptions === undefined) return configured.parse(input.body) as string
+      if (callOptions === undefined) return alone(configured, options).parse(input.body) as string
       const call = perCallOptions(callOptions)
       let marked = perCall.get(call)
       if (!marked) {
         marked = create({ ...options, ...call })
         perCall.set(call, marked)
       }
-      return marked.parse(input.body) as string
+      return alone(marked, { ...options, ...call }).parse(input.body) as string
     }
     // No `headings()`: core derives the table of contents from this HTML,
     // through the render it already memoises. A second reading of the
@@ -60,6 +60,18 @@ function create(options: MarkdownOptions): Marked {
   if (options.extensions) marked.use(...options.extensions)
   if (options.headingIds ?? true) marked.use(headingIdExtension())
   return marked
+}
+
+/**
+ * An instance no other document is part-way through.
+ *
+ * Rendering is synchronous, so one instance serves every document in turn,
+ * until an extension is async: marked then waits between reading a document
+ * and rendering it, another document starts, and the two would share the
+ * heading ids taken so far.
+ */
+function alone(marked: Marked, options: MarkdownOptions): Marked {
+  return marked.defaults.async ? create(options) : marked
 }
 
 /** What `ctx.markdown({ renderer })` handed over, checked to be options at all. */
