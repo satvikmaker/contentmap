@@ -263,7 +263,10 @@ class RelativeImportError extends Error {
 }
 
 interface Esbuild {
-  transform(code: string, options: { minify: boolean; loader: 'js' }): Promise<{ code: string }>
+  transform(
+    code: string,
+    options: { minify: boolean; loader: 'js'; charset: 'utf8' }
+  ): Promise<{ code: string }>
   build(options: Record<string, unknown>): Promise<{ outputFiles: { text: string }[] }>
 }
 
@@ -289,7 +292,10 @@ async function minified(code: string): Promise<string> {
   )
   const { code: out } = await esbuild.transform(`async function ${HOLDER}(){\n${code}\n}`, {
     minify: true,
-    loader: 'js'
+    loader: 'js',
+    // Left out, esbuild writes every character outside ASCII as an escape,
+    // six bytes for a Cyrillic letter's two: the page grew instead.
+    charset: 'utf8'
   })
   const open = `async function ${HOLDER}(){`
   const end = out.trimEnd()
@@ -349,6 +355,7 @@ async function bundled(
     jsx: 'automatic',
     define: { 'process.env.NODE_ENV': JSON.stringify(process.env.NODE_ENV ?? 'production') },
     minify,
+    charset: 'utf8',
     logLevel: 'silent',
     plugins: [
       {

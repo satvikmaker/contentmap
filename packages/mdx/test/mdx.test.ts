@@ -420,6 +420,20 @@ describe('minify', () => {
     expect(await render(code)).toContain(JSON.stringify(sep))
   })
 
+  it('makes a document in any script smaller, not larger', async () => {
+    // esbuild writes `\u0416` for `Ж` unless told otherwise: six bytes for
+    // two. A Russian page came out 1.7× the size of the unminified one.
+    const source = '# Заголовок\n\nБыстрая коричневая лиса прыгает.\n\n日本語の本文です。\n'.repeat(
+      20
+    )
+    const plain = await mdx().compile(input(source))
+    const small = await mdx({ minify: true }).compile(input(source))
+
+    expect(Buffer.byteLength(small)).toBeLessThan(Buffer.byteLength(plain))
+    expect(small).toContain('Быстрая коричневая лиса')
+    expect(await render(small)).toBe(await render(plain))
+  })
+
   it('is off unless asked for', async () => {
     const code = await mdx().compile(input(SOURCE))
     expect(code).toContain('function _createMdxContent')
