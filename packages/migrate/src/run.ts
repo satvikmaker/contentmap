@@ -15,7 +15,7 @@ Options
       --root <path>     Project directory (default: cwd)
   -o, --out <path>      Where to write (default: contentmap.config.ts)
       --report <path>   Where to write the notes (default: CONTENTMAP-MIGRATION.md)
-      --force           Overwrite an existing config
+      --force           Overwrite an existing config, or a file at --report
       --dry-run         Print the result, write nothing
   -h, --help            Show this message
 `.trim()
@@ -107,13 +107,23 @@ export async function run(argv: readonly string[] = process.argv.slice(2)): Prom
     return 1
   }
 
+  // Only the config was checked, so `--report README.md` replaced the README.
+  // A report from an earlier run is replaced as it always was.
+  if (values.force !== true && (await exists(reportPath)) && !(await isReport(reportPath))) {
+    process.stderr.write(
+      `${reportPath} already exists and is not a migration report. ` +
+        'Pass --report with another path, or --force to replace it.\n'
+    )
+    return 1
+  }
+
   // `-o config/contentmap.config.ts` before config/ exists failed with ENOENT.
   await mkdir(dirname(outPath), { recursive: true })
   await mkdir(dirname(reportPath), { recursive: true })
   await writeFile(outPath, result.config, 'utf8')
   await writeFile(
     reportPath,
-    `# Migrating from ${found.name}\n\n` +
+    `${REPORT_TITLE}${found.name}\n\n` +
       `Generated from \`${relative(root, found.path)}\`. ` +
       'Your original config was not modified.\n\n' +
       report,
@@ -192,6 +202,16 @@ async function projectPackages(root: string): Promise<{ adapter?: string; remove
     ...(adapter === undefined ? {} : { adapter }),
     remove: REPLACED.filter(name => deps[name] !== undefined)
   }
+}
+
+/** How every report starts, and how one is told from a file of the user's. */
+const REPORT_TITLE = '# Migrating from '
+
+async function isReport(path: string): Promise<boolean> {
+  return readFile(path, 'utf8').then(
+    text => text.startsWith(REPORT_TITLE),
+    () => false
+  )
 }
 
 async function exists(path: string): Promise<boolean> {

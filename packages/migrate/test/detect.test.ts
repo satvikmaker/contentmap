@@ -282,6 +282,24 @@ export default makeSource({ contentDirPath: 'content', documentTypes: [Post] })
     expect(code).toBe(1)
   })
 
+  fixtureTest('refuses to put the report over a file that is not one', async ({ fixture }) => {
+    await fixture.write('velite.config.ts', VELITE)
+    await fixture.write('NOTES.md', '# My notes\n')
+
+    const { code, err } = await cli(['--root', fixture.dir, '--report', 'NOTES.md'])
+    expect(code).toBe(1)
+    expect(err).toContain('NOTES.md already exists')
+    expect(await fixture.read('NOTES.md')).toBe('# My notes\n')
+    // Refused before anything was written, the config included.
+    await expect(fixture.read('contentmap.config.ts')).rejects.toThrow()
+
+    // A report from the last run is not in the way of the next.
+    expect((await cli(['--root', fixture.dir])).code).toBe(0)
+    expect((await cli(['--root', fixture.dir, '-o', 'other.config.ts'])).code).toBe(0)
+    expect((await cli(['--root', fixture.dir, '--report', 'NOTES.md', '--force'])).code).toBe(0)
+    expect(await fixture.read('NOTES.md')).toContain('# Migrating from velite')
+  })
+
   fixtureTest('rejects an unknown flag rather than ignoring it', async ({ fixture }) => {
     const { code, err } = await cli(['--root', fixture.dir, '--nonsense'])
     expect(code).toBe(1)
