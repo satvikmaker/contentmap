@@ -223,7 +223,7 @@ Shipped:
 - [x] Remote sources, watch mode and an incremental cache
 - [x] Drafts that show in dev, stay out of every build, and return with `--drafts` for previews (1.5)
 - [x] Five framework integrations, each proven against its real toolchain
-- [x] A codemod for Contentlayer, Velite and Content Collections
+- [x] A codemod for Contentlayer, Velite and Content Collections, and [migration guides](https://satvikmaker.github.io/contentmap/docs/migrate/) for ten tools
 - [x] `afterBuild` for search indexes, feeds and tag counts
 - [x] Search indexes for Pagefind, Orama and MiniSearch
 - [x] A [documentation site](https://satvikmaker.github.io/contentmap/), with release notes for every version
@@ -232,6 +232,7 @@ Building now:
 
 - [ ] `@contentmap/git` — last-modified dates, authors and history from git
 - [ ] Feeds and sitemaps as ready-made `afterBuild` hooks
+- [ ] `llms.txt` generated from your collections
 - [ ] JSON Schema for frontmatter autocomplete in your editor
 
 The [roadmap](https://satvikmaker.github.io/contentmap/roadmap/) has what comes after. [Open an issue](https://github.com/satvikmaker/contentmap/issues) to move something up the list.

@@ -14,14 +14,13 @@ Being built for the next minor release.
 
 - [ ] **`@contentmap/git`** — last-modified dates, authors and full history read from git, so "updated on" stops depending on frontmatter someone forgot to touch. Exposed as `ctx.git()`, cached by blob digest, and a shallow clone in CI is reported rather than silently producing wrong dates.
 - [ ] **Feeds and sitemaps** — RSS, Atom, JSON Feed and `sitemap.xml` from collections you already declared, as ready-made `afterBuild` hooks in a `@contentmap/feed` package. Each format validated against its spec in CI.
+- [ ] **llms.txt from your content** — `llms.txt` and `llms-full.txt` generated from your collections, respecting `select()` projections so you choose exactly which fields reach a model.
 - [ ] **Frontmatter autocomplete** — JSON Schema emitted for every collection, derived from the validator you already wrote, so VS Code and any YAML language server complete and check frontmatter as you type.
-- [ ] **Migration guides from the ten most-used content tools** — a guide and an honest comparison page for each of the ten most-downloaded alternatives: Fumadocs MDX, next-mdx-remote, mdx-bundler, Nuxt Content, Content Collections, Keystatic, Velite, Contentlayer2, Contentlayer and Astro's content collections. The three incumbents' guides are codemod-backed and proven on a real project each; every comparison page ends with where the other tool is the better choice.
 
 ## Next
 
 Committed, and starts once Now ships.
 
-- [ ] **llms.txt from your content** — `llms.txt` and `llms-full.txt` generated from your collections, respecting `select()` projections so you choose exactly which fields reach a model.
 - [ ] **Build-time embeddings** — semantic search and RAG indexes computed at build time and cached by content digest, so an unchanged document is never re-embedded. Bring your own embedding function.
 - [ ] **Typed references everywhere** — `ctx.documents()` and references narrowed to the referenced collection's exact type, with no annotations.
 - [ ] **Explicit `.d.ts` emission** — structural declarations as an alternative to the trampoline, for projects whose tooling cannot resolve the config type.
@@ -150,6 +149,7 @@ A real use case exists; not yet committed to. Weigh in on any of these in an iss
 ### Documentation
 
 - [x] [Documentation site](https://satvikmaker.github.io/contentmap/) — guides, every package, every framework, the full API reference and migration guides, built with contentmap itself
+- [x] A migration guide and an honest comparison page for each of the ten most-used content tools: Fumadocs MDX, next-mdx-remote, mdx-bundler, Nuxt Content, Content Collections, Keystatic, Velite, Contentlayer2, Contentlayer and Astro's content collections. Every comparison page says where the other tool is the better choice
 - [x] Release notes written for upgraders, published as GitHub releases and as a feed on the site
 - [x] This roadmap, published as a page on the site from [`website/content/roadmap.yaml`](website/content/roadmap.yaml)
 
