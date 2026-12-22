@@ -163,6 +163,59 @@ describe('minisearch', () => {
     expect(warnings).toContain('searchOptions.boostDocument')
     expect(warnings).toContain('loadJSON')
   })
+
+  fixtureTest('indexes a date the same on every machine', async ({ fixture }) => {
+    // MiniSearch turned a Date into text with toString(), which is the local
+    // time: `2026-01-01` was indexed as 31 December 2025 in New York, and
+    // under "Standard" and "Time" everywhere.
+    await fixture.write(
+      'contentmap.config.ts',
+      `import { defineConfig, defineCollection } from ${JSON.stringify(CORE)}
+import { miniSearch } from ${JSON.stringify(SEARCH)}
+import { z } from 'zod'
+const posts = defineCollection({
+  directory: 'content', include: '**/*.md',
+  schema: z.object({ title: z.string(), date: z.coerce.date(), seen: z.array(z.coerce.date()) })
+})
+export default defineConfig({
+  collections: { posts },
+  afterBuild: miniSearch({ collections: [posts], fields: ['title', 'date', 'seen'], store: ['date'], out: 'public/search.json' })
+})
+`
+    )
+    await fixture.write(
+      'content/a.md',
+      '---\ntitle: Estuary\ndate: 2026-01-01\nseen: [2024-03-01]\n---\n'
+    )
+
+    const zone = process.env.TZ
+    const written: string[] = []
+    try {
+      for (const TZ of ['America/New_York', 'Asia/Tokyo']) {
+        process.env.TZ = TZ
+        const result = await createBuilder({ root: fixture.dir }).build()
+        expect(result.diagnostics.filter(d => d.severity === 'error')).toEqual([])
+        written.push(await fixture.read('public/search.json'))
+      }
+    } finally {
+      if (zone === undefined) delete process.env.TZ
+      else process.env.TZ = zone
+    }
+    expect(written[0]).toBe(written[1])
+
+    const { options, index } = JSON.parse(written[0]!)
+    const { default: MiniSearch } = await import('minisearch')
+    const search = MiniSearch.loadJSON(JSON.stringify(index), options)
+    expect(search.search('2026').map(hit => hit.id)).toEqual(['posts/a'])
+    expect(search.search('jan').map(hit => hit.id)).toEqual(['posts/a'])
+    expect(search.search('mar 2024', { combineWith: 'AND' }).map(hit => hit.id)).toEqual([
+      'posts/a'
+    ])
+    expect(search.search('2025')).toEqual([])
+    expect(search.search('time')).toEqual([])
+    // What a hit carries is the ISO form, as it was.
+    expect(search.search('estuary')[0]!['date']).toBe('2026-01-01T00:00:00.000Z')
+  })
 })
 
 describe('a document field named id or collection', () => {

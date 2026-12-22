@@ -130,7 +130,9 @@ export function miniSearch(options: MiniSearchOptions): AfterBuildHook {
       )
     }
 
-    const index = new MiniSearch(built)
+    // Only for building, so it is not one of the options shipped: a client
+    // that loads the index never turns a field into text.
+    const index = new MiniSearch({ stringifyField: searchable, ...built })
     index.addAll(rows.map(record))
 
     await ctx.writeFile(
@@ -141,6 +143,19 @@ export function miniSearch(options: MiniSearchOptions): AfterBuildHook {
     )
     ctx.logger.info(`minisearch: indexed ${rows.length} document(s) to ${options.out}`)
   }
+}
+
+/**
+ * A field as the text MiniSearch splits into words.
+ *
+ * Its own way is `toString()`, which for a Date is the build machine's local
+ * time. A date with no time of day is midnight UTC, so it was indexed as the
+ * day before in New York, and differently on a laptop and in CI.
+ */
+function searchable(value: unknown): string {
+  if (value instanceof Date) return value.toUTCString()
+  if (Array.isArray(value)) return value.map(item => searchable(item ?? '')).join(',')
+  return String(value)
 }
 
 /** Dotted paths of every function in the options, which JSON drops. */
