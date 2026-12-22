@@ -1,5 +1,6 @@
 import {
   callsTo,
+  declarationOf,
   entriesOf,
   objectOf,
   parse,
@@ -8,7 +9,9 @@ import {
   short,
   stringOf,
   text,
-  ts
+  ts,
+  unwrap,
+  type Entry
 } from '../ts.ts'
 import { isBoundWithin, isReference } from '../carry.ts'
 import { propertyKey, type CollectionPlan, type ConfigProp, type EmitPlan } from '../emit.ts'
@@ -462,7 +465,7 @@ function translateSchema(
   context: Context
 ): void {
   const { notes } = context
-  const object = schema && findObjectArgument(file, schema)
+  const object = objectSchema(file, schema, context.s)
   if (!object) {
     if (schema) {
       notes.push({
@@ -490,7 +493,7 @@ function translateSchema(
     return
   }
 
-  if (schema && /\.transform\(|\.superRefine\(|\.refine\(/.test(text(schema))) {
+  if (['transform', 'refine', 'superRefine'].some(method => object.dropped.has(method))) {
     notes.push({
       kind: 'manual',
       collection: key,
@@ -499,20 +502,42 @@ function translateSchema(
       hint: 'contentmap runs `transform` on the collection instead. Move the logic there.'
     })
   }
-
-  let needsBody = false
-  /** Fields the transform fills from the body: velite's `s.raw()`. */
-  const fromBody: string[] = []
-  const entries = entriesOf(file, object, node =>
+  if (object.dropped.has('strict')) {
     notes.push({
       kind: 'manual',
       collection: key,
       subject: 'schema',
-      message: `\`${short(node)}\` could not be followed, so the fields it adds were not carried over`,
-      hint: 'Add them to the schema by hand.'
+      message: 'had a .strict() that was not carried over',
+      hint:
+        "Set `onUnknownField: 'fail'` on the config to refuse fields the schema does not name. On " +
+        'the schema itself, `.strict()` would also refuse the body, which contentmap validates ' +
+        'with the frontmatter.'
     })
-  )
-  for (const { name, value } of entries) {
+  }
+  if (object.kept.length > 0) {
+    plan.schemaChain = object.kept
+      .map(call => `.${call.method}(${call.arguments.map(text).join(', ')})`)
+      .join('')
+    context.carry.push(...object.kept.flatMap(call => call.arguments))
+  }
+
+  let needsBody = false
+  /** Fields the transform fills from the body: velite's `s.raw()`. */
+  const fromBody: string[] = []
+  const entries = new Map<string, Entry>()
+  for (const shape of object.shapes) {
+    const found = entriesOf(file, shape, node =>
+      notes.push({
+        kind: 'manual',
+        collection: key,
+        subject: 'schema',
+        message: `\`${short(node)}\` could not be followed, so the fields it adds were not carried over`,
+        hint: 'Add them to the schema by hand.'
+      })
+    )
+    for (const entry of found) entries.set(entry.name, entry)
+  }
+  for (const { name, value } of entries.values()) {
     const { code, uses } = replaceHelpers(value, context.s)
     for (const { helper, nested } of uses) {
       const spec = HELPERS[helper]!
@@ -557,36 +582,67 @@ function translateSchema(
   }
 }
 
-/**
- * The object literal inside `s.object({…}).transform(…)`, or inside a const
- * the schema names — `schema: postSchema` is as common as the inline form.
- */
-function findObjectArgument(
-  file: ts.SourceFile,
-  node: ts.Expression
-): ts.ObjectLiteralExpression | undefined {
-  let current: ts.Expression | undefined = node
-  if (ts.isIdentifier(current)) {
-    const init = resolveInitializer(file, current.text)
-    if (init) current = init
-  }
-  while (current && ts.isCallExpression(current)) {
-    for (const arg of current.arguments) {
-      const object = objectOf(arg)
-      if (object) return object
-    }
-    const target: ts.Expression = current.expression
-    current = ts.isPropertyAccessExpression(target) ? target.expression : undefined
-  }
-  return undefined
+interface ObjectSchema {
+  /** Where its fields are, in order: the object's own, then what each `.extend()` adds. */
+  shapes: ts.ObjectLiteralExpression[]
+  /** Chained calls that go on the rebuilt object as written, such as `.passthrough()`. */
+  kept: { method: string; arguments: readonly ts.Expression[] }[]
+  /** Chained methods that were left behind, to be reported. */
+  dropped: Set<string>
 }
 
-function resolveInitializer(file: ts.SourceFile, name: string): ts.Expression | undefined {
-  for (const statement of file.statements) {
-    if (!ts.isVariableStatement(statement)) continue
-    for (const decl of statement.declarationList.declarations) {
-      if (ts.isIdentifier(decl.name) && decl.name.text === name) return decl.initializer
-    }
+/** Methods that mean the same on the rebuilt object, wherever they were in the chain. */
+const KEPT_METHODS = new Set(['describe', 'passthrough', 'strip'])
+/** Methods whose work belongs elsewhere in contentmap. */
+const DROPPED_METHODS = new Set(['refine', 'strict', 'superRefine', 'transform'])
+
+/**
+ * What `s.object({…}).extend({…}).transform(…)` is made of, inline or in a
+ * const the schema names — `schema: postSchema` is as common.
+ *
+ * Read from the `s.object()` outwards. Taking the first object literal met
+ * from the other end found the argument of `.extend()`, or the `{ message }`
+ * of a `.refine()`, and gave that for the whole schema. Undefined for a chain
+ * with anything else in it, which the caller carries over as it stands.
+ */
+function objectSchema(
+  file: ts.SourceFile,
+  node: ts.Expression | undefined,
+  s: string,
+  depth = 0
+): ObjectSchema | undefined {
+  const inner = unwrap(node)
+  if (!inner || depth > 20) return undefined
+  if (ts.isIdentifier(inner)) {
+    return objectSchema(file, declarationOf(file, inner.text)?.initializer, s, depth + 1)
+  }
+  if (!ts.isCallExpression(inner) || !ts.isPropertyAccessExpression(inner.expression)) {
+    return undefined
+  }
+  const { expression: target, name } = inner.expression
+  const [argument] = inner.arguments
+
+  if (ts.isIdentifier(target) && target.text === s) {
+    const shape = name.text === 'object' ? objectOf(argument) : undefined
+    return shape && { shapes: [shape], kept: [], dropped: new Set() }
+  }
+
+  const base = objectSchema(file, target, s, depth + 1)
+  if (!base) return undefined
+  if (name.text === 'extend') {
+    const added = resolveObject(file, argument)
+    return added && { ...base, shapes: [...base.shapes, added] }
+  }
+  if (name.text === 'merge') {
+    const other = objectSchema(file, argument, s, depth + 1)
+    if (!other || other.kept.length > 0 || other.dropped.size > 0) return undefined
+    return { ...base, shapes: [...base.shapes, ...other.shapes] }
+  }
+  if (KEPT_METHODS.has(name.text)) {
+    return { ...base, kept: [...base.kept, { method: name.text, arguments: inner.arguments }] }
+  }
+  if (DROPPED_METHODS.has(name.text)) {
+    return { ...base, dropped: new Set([...base.dropped, name.text]) }
   }
   return undefined
 }

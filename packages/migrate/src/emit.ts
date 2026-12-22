@@ -22,6 +22,8 @@ export interface CollectionPlan {
    */
   schema?: string
   fields: Field[]
+  /** Calls chained on the object built from `fields`, such as `.passthrough()`. */
+  schemaChain?: string
   /** Emitted as the value of `transform`, if present. */
   transform?: string
 }
@@ -242,17 +244,18 @@ export function emitConfig(
     if (collection.parser) out.push(`  parser: ${quote(collection.parser)},`)
     if (collection.single) out.push('  single: true,')
 
+    const chain = collection.schemaChain ?? ''
     if (collection.schema) {
       out.push(`  schema: ${reindent(collection.schema, '  ')},`)
     } else if (collection.fields.length === 0) {
-      out.push('  schema: z.object({}),')
+      out.push(`  schema: z.object({})${chain},`)
     } else {
       out.push('  schema: z.object({')
       collection.fields.forEach((field, i) => {
         const comma = i === collection.fields.length - 1 ? '' : ','
         out.push(`    ${propertyKey(field.name)}: ${reindent(field.expression, '    ')}${comma}`)
       })
-      out.push('  }),')
+      out.push(`  })${chain},`)
     }
 
     if (collection.transform) {

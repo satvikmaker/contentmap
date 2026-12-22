@@ -84,4 +84,92 @@ export default defineConfig({
     ])
     expect(built.config).toContain('"it\'s a code, like s.one"')
   })
+
+  fixtureTest(
+    'keeps the fields an `.extend()` adds to, not only the ones it adds',
+    async ({ fixture }) => {
+      // The first object literal found walking in from the end was taken for the
+      // whole schema: the argument of `.extend()`, or the `{ message }` of a
+      // `.refine()`. Every field of the object itself was gone, and unreported.
+      const built = await migrateAndBuild(
+        fixture,
+        'velite',
+        `import { defineConfig, s } from 'velite'
+const base = s.object({ title: s.string(), draft: s.boolean().default(false) })
+export default defineConfig({
+  collections: {
+    posts: {
+      name: 'Post',
+      pattern: 'posts/*.md',
+      schema: base.extend({ author: s.string(), body: s.raw() })
+    },
+    events: {
+      name: 'Event',
+      pattern: 'events/*.yml',
+      schema: s
+        .object({ start: s.number(), end: s.number() })
+        .refine(data => data.end > data.start, { message: 'ends before it starts', path: ['end'] })
+    }
+  }
+})
+`,
+        {
+          'content/posts/a.md': '---\ntitle: A\nauthor: Jo\n---\nBody\n',
+          'content/events/launch.yml': 'start: 1\nend: 4\n'
+        }
+      )
+
+      expect(built.errors, built.report).toBe(0)
+      expect(built.documents('posts')).toMatchObject([
+        { title: 'A', draft: false, author: 'Jo', body: 'Body' }
+      ])
+      expect(built.documents('events')).toMatchObject([{ start: 1, end: 4 }])
+      // Still said, as it was for a refinement the shape was read through.
+      expect(note(built.result, 'events.schema')?.message).toContain('.refine')
+    }
+  )
+
+  fixtureTest('keeps what else is chained on the object', async ({ fixture }) => {
+    // `.passthrough()`, `.merge()` and the rest were read through to the
+    // object under them and dropped without a word.
+    const built = await migrateAndBuild(
+      fixture,
+      'velite',
+      `import { defineConfig, s } from 'velite'
+const seo = s.object({ keywords: s.array(s.string()) })
+export default defineConfig({
+  collections: {
+    pages: {
+      name: 'Page',
+      pattern: 'pages/*.yml',
+      schema: s.object({ title: s.string(), body: s.mdx() }).passthrough()
+    },
+    posts: {
+      name: 'Post',
+      pattern: 'posts/*.yml',
+      schema: s.object({ title: s.string() }).merge(seo)
+    },
+    tags: {
+      name: 'Tag',
+      pattern: 'tags/*.md',
+      schema: s.object({ title: s.string() }).strict()
+    }
+  }
+})
+`,
+      {
+        'content/pages/a.yml': 'title: A\ncontent: text\nlayout: wide\n',
+        'content/posts/b.yml': 'title: B\nkeywords: [x]\n',
+        'content/tags/c.md': '---\ntitle: C\n---\nBody\n'
+      }
+    )
+
+    expect(built.errors, built.report).toBe(0)
+    expect(built.documents('pages')).toMatchObject([{ title: 'A', layout: 'wide' }])
+    expect(built.documents('posts')).toMatchObject([{ title: 'B', keywords: ['x'] }])
+    // `.strict()` cannot come along: it would refuse the body, which
+    // contentmap validates with the rest of the document.
+    expect(built.documents('tags')).toMatchObject([{ title: 'C' }])
+    expect(note(built.result, 'tags.schema')?.hint).toContain('onUnknownField')
+  })
 })
