@@ -9,6 +9,15 @@ import {
 } from 'contentmap'
 
 /**
+ * The part of a tsconfig that gets the alias. Its paths are only copied, and
+ * Nuxt allows more in them than TypeScript does, so what they hold is left
+ * open: asking for `string[]` made this no module of Nuxt's.
+ */
+interface TsConfigLike {
+  compilerOptions?: { paths?: Record<string, unknown> }
+}
+
+/**
  * Structural types for the Nuxt objects used here.
  *
  * Nuxt is an optional peer, so this module installs without pulling a major.
@@ -21,15 +30,10 @@ export interface NuxtLike {
     dev?: boolean
     /** True during `nuxt prepare`: generate types, build nothing. */
     _prepare?: boolean
-    nitro: {
-      typescript?: {
-        tsConfig?: { include?: string[]; compilerOptions?: { paths?: Record<string, string[]> } }
-      }
-    }
-    typescript?: { tsConfig?: { compilerOptions?: { paths?: Record<string, string[]> } } }
+    nitro: { typescript?: { tsConfig?: TsConfigLike } }
+    typescript?: { tsConfig?: TsConfigLike }
   }
   hook(name: string, cb: (...args: never[]) => unknown): void
-  callHook?(name: string, ...args: unknown[]): Promise<void>
 }
 
 export interface NuxtModuleOptions extends BuilderOptions {
@@ -45,8 +49,13 @@ export interface NuxtModuleOptions extends BuilderOptions {
  * Nothing else in this space supports Nuxt at all — the request has been open
  * on content-collections since January 2024.
  */
-/** Module metadata, in the shape `@nuxt/kit` produces. */
-export interface ModuleMeta {
+/**
+ * Module metadata, in the shape `@nuxt/kit` produces.
+ *
+ * A type and not an interface: Nuxt's own has an index signature, which no
+ * interface without one is assignable to.
+ */
+export type ModuleMeta = {
   name: string
   configKey: string
 }
@@ -58,7 +67,12 @@ export interface ModuleMeta {
  */
 export interface ContentmapNuxtModule {
   (inlineOptions: NuxtModuleOptions | undefined, nuxt: NuxtLike): Promise<void>
-  getMeta(): ModuleMeta
+  /**
+   * A promise, as Nuxt's own type has it: without that, a module passed in
+   * code failed the type check of nuxt.config.ts. Its fields can be read off
+   * it directly too, as when this returned the metadata itself.
+   */
+  getMeta(): Promise<ModuleMeta> & ModuleMeta
   meta: ModuleMeta
   setup(moduleOptions: NuxtModuleOptions | undefined, nuxt: NuxtLike): Promise<void>
 }
@@ -67,7 +81,7 @@ export function contentmapModule(options: NuxtModuleOptions = {}): ContentmapNux
   const meta: ModuleMeta = { name: 'contentmap', configKey: 'contentmap' }
   const self = ((inlineOptions, nuxt) => self.setup(inlineOptions, nuxt)) as ContentmapNuxtModule
   self.meta = meta
-  self.getMeta = () => meta
+  self.getMeta = () => Object.assign(Promise.resolve(meta), meta)
   Object.assign(self, {
     meta,
     async setup(moduleOptions: NuxtModuleOptions | undefined, nuxt: NuxtLike): Promise<void> {
