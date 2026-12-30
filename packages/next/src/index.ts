@@ -62,6 +62,10 @@ export function withContentmap<C extends (...args: never[]) => unknown>(
   nextConfig: C,
   options?: NextPluginOptions
 ): (...args: Parameters<C>) => Promise<Awaited<ReturnType<C>>>
+export function withContentmap<C extends object>(
+  nextConfig: Promise<C>,
+  options?: NextPluginOptions
+): PromiseLike<C>
 export function withContentmap<C extends object = {}>(
   nextConfig?: C,
   options?: NextPluginOptions
@@ -110,6 +114,17 @@ export function withContentmap(nextConfig: object = {}, options: NextPluginOptio
     }
   }
 
+  // A promise of a config, from a plugin that is async, or a config that is
+  // already wrapped. Spreading the first copies nothing, so Next ran with
+  // none of the project's settings; the `then` below replaces that of the
+  // second, and the build it stood for went unawaited, errors and all.
+  const awaited =
+    typeof (nextConfig as { then?: unknown }).then === 'function'
+      ? Promise.resolve(nextConfig as PromiseLike<NextConfigLike>)
+      : undefined
+  // It can reject while the content is still building; see `ready`.
+  awaited?.catch(() => undefined)
+
   // Enumerable, so it survives the plugins that copy a config. `@next/mdx`
   // returns `{ ...config, webpack }` and `@next/bundle-analyzer` uses
   // `Object.assign`; both left a non-enumerable `then` behind, so with
@@ -126,9 +141,9 @@ export function withContentmap(nextConfig: object = {}, options: NextPluginOptio
     ) {
       const self = typeof this === 'object' && this !== null ? this : nextConfig
       return Promise.resolve(ready)
-        .then(() => {
+        .then(async () => {
           const { then: _then, ...clean } = { ...self } as Record<string, unknown>
-          return clean as NextConfigLike
+          return { ...(await awaited), ...clean }
         })
         .then(onFulfilled, onRejected)
     }

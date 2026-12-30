@@ -128,6 +128,57 @@ describe('a config another plugin copies', () => {
   })
 })
 
+describe('a config that is itself awaited', () => {
+  fixtureTest('a promise keeps the config it resolves to', async ({ fixture }) => {
+    // Next awaits its config, so plugins may return a promise of one. Spread
+    // like an object it copied nothing: `next build` ran without a single one
+    // of the project's settings, and passed.
+    await seed(fixture)
+    const withOther = async (config: object) => ({ ...config, distDir: 'out' })
+    const config = withContentmap(withOther({ basePath: '/docs' }), {
+      root: fixture.dir,
+      watch: false,
+      logging: false
+    })
+    expect(await config).toEqual({ basePath: '/docs', distDir: 'out' })
+    expect(await built(fixture.dir)).toBe(true)
+  })
+
+  fixtureTest('so does one that rejects', async ({ fixture }) => {
+    await seed(fixture)
+    const config = withContentmap(Promise.reject(new Error('no secrets file')), {
+      root: fixture.dir,
+      watch: false,
+      logging: false
+    })
+    await expect(Promise.resolve(config)).rejects.toThrow('no secrets file')
+  })
+
+  fixtureTest('a second withContentmap waits for the first', async ({ fixture }) => {
+    // A shared base config wraps one project, the app another. The outer
+    // `then` replaced the inner one, so nobody waited for the inner build and
+    // its errors were never seen.
+    await seed(fixture)
+    await fixture.write('base/contentmap.config.ts', await fixture.read('contentmap.config.ts'))
+    await fixture.write('base/content/a.md', '---\ntitel: A\n---\nbody')
+    const quiet = { watch: false, logging: false }
+    const inner = withContentmap(
+      { basePath: '/docs' },
+      { root: join(fixture.dir, 'base'), ...quiet }
+    )
+    const outer = withContentmap(inner, { root: fixture.dir, ...quiet })
+    await expect(Promise.resolve(outer)).rejects.toThrow('titel')
+
+    await fixture.write('ok/contentmap.config.ts', await fixture.read('contentmap.config.ts'))
+    await fixture.write('ok/content/a.md', '---\ntitle: A\n---\nbody')
+    const both = withContentmap(
+      withContentmap({ basePath: '/docs' }, { root: join(fixture.dir, 'ok'), ...quiet }),
+      { root: fixture.dir, ...quiet }
+    )
+    expect(await both).toEqual({ basePath: '/docs' })
+  })
+})
+
 describe('the project directory', () => {
   // Next does not chdir: `next build apps/web` from the repository root
   // evaluates apps/web/next.config with the root as cwd, and contentmap looked
