@@ -1,0 +1,6 @@
+**
+!dist/extension.js
+!dist/server.mjs
+!package.json
+!README.md
+!LICENSE

@@ -6,14 +6,16 @@ import { Icon } from '@astrojs/starlight/components'
 import { releases, roadmap } from 'contentmap/generated'
 import { longDate, shortDate, url } from '~/lib/format'
 
-const lanes = [
+const allLanes = [
   { status: 'now', title: 'Now', note: 'Being built for the next minor release.' },
-  { status: 'next', title: 'Next', note: 'Committed, and starts once Now ships.' },
+  { status: 'next', title: 'Next', note: 'Committed, and first in line.' },
   { status: 'later', title: 'Later', note: 'Committed, not yet scheduled.' },
   { status: 'exploring', title: 'Exploring', note: 'A real use case exists. Not a promise.' }
 ] as const
 
 const items = roadmap.all()
+// Between two releases nothing may be under way yet.
+const lanes = allLanes.filter(lane => items.some(item => item.status === lane.status))
 const areas = [...new Set(items.map(i => i.area))]
 const shipped = releases
   .select('version', 'name', 'summary', 'date', 'kind')

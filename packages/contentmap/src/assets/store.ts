@@ -182,6 +182,8 @@ export class AssetStore {
   async changed(deps: readonly AssetDependency[]): Promise<boolean> {
     for (const dep of deps) {
       const info = await stat(dep.path).catch(() => undefined)
+      // Still not there is no change for a file recorded as missing.
+      if (!info && dep.digest === 'missing') continue
       if (!info) return true
       if (info.mtimeMs === dep.mtimeMs && info.size === dep.size) continue
       const buffer = await withFdRetry(() => readFile(dep.path)).catch(() => undefined)
@@ -198,8 +200,8 @@ export class AssetStore {
   }
 
   /**
-   * Copy everything registered, then remove assets we previously wrote that are
-   * no longer referenced.
+   * Remove assets we previously wrote that are no longer referenced, then copy
+   * everything registered.
    *
    * Cleanup is driven by a manifest of what WE emitted, never by listing the
    * directory. The output directory is usually inside `public/`, which belongs
@@ -223,6 +225,10 @@ export class AssetStore {
     }
     await mkdir(outDir, { recursive: true })
 
+    // Before the copies: on macOS and Windows `Logo-1a2b.png` and
+    // `logo-1a2b.png` are one file. After a rename that changed only the case,
+    // the copy found it there and wrote nothing, and then it was removed.
+    const removed = await this.#removeUnreferenced(outDir, [...previous.keys()])
     const names = [...this.#entries.keys()]
     let written = 0
     await mapLimit(names, COPY_CONCURRENCY, async name => {
@@ -249,7 +255,6 @@ export class AssetStore {
     })
 
     this.#buffers.clear()
-    const removed = await this.#removeUnreferenced(outDir, [...previous.keys()])
     await writeManifest(manifestPath, this.#entries)
     return { written, removed }
   }

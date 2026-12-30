@@ -102,7 +102,7 @@ public/_content
 
 ## What the HTML rewrite touches
 
-`ctx.markdown()` runs one pass over the rendered HTML, after the renderer, so it works the same with every renderer. It looks at these attributes on any element: `src`, `href`, `poster`, `data-src`, and each candidate in `srcset`.
+`ctx.markdown()` runs one pass over the rendered HTML, after the renderer, so it works the same with every renderer. It looks at these attributes on any element: `src`, `href`, `poster`, `data-src` and `xlink:href`, the `data` of an `<object>`, and each candidate in `srcset`, `data-srcset` and `imagesrcset`.
 
 ```md
 ![Diagram](./hello/diagram.svg)
@@ -167,10 +167,11 @@ A relative reference to an asset file that does not exist fails the document, wh
 ```txt
   Transform (1)
   └─ hello.md
-                  ENOENT: no such file or directory, open '/home/you/site/content/posts/hello/missing.pdf'
+                  Asset not found relative to this document: ./hello/missing.pdf
+                  There is no file at content/posts/hello/missing.pdf.
 ```
 
-The build stops rather than publishing a broken link. A reference that is not an asset at all, a rooted path or a link to another page, is not checked.
+The build stops rather than publishing a broken link. In `contentmap dev`, adding the file is enough to build the document again. A reference that is not an asset at all, a rooted path or a link to another page, is not checked.
 
 ## Copying, once
 
@@ -214,4 +215,4 @@ Before 1.3.0, `ctx.image()` returned the image with `width`, `height` and `aspec
 
 ## Not the same as `ctx.emitFile()`
 
-`ctx.emitFile(name, content)` writes a file you generate, not one you reference: it goes into `<output.dir>/files/`, outside `public/`, and returns its path on disk rather than a URL. Use it for build artefacts a later step reads, and `ctx.asset()` for files a browser should load. Both are covered in [transforms](/contentmap/docs/guides/transforms/).
+`ctx.emitFile(name, content)` writes a file you generate, not one you reference: it goes into `<output.dir>/files/`, outside `public/`, and returns its path in the project rather than a URL. Use it for build artefacts a later step reads, and `ctx.asset()` for files a browser should load. Both are covered in [transforms](/contentmap/docs/guides/transforms/).

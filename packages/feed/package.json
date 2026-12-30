@@ -1,0 +1,40 @@
+{
+  "name": "@contentmap/feed",
+  "version": "2.0.0",
+  "description": "Feed hooks for contentmap — RSS, Atom, JSON Feed, sitemap.xml and llms.txt from the collections you already have.",
+  "type": "module",
+  "license": "MIT",
+  "author": "Satvik Jagannath (https://github.com/satvikmaker)",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/satvikmaker/contentmap.git",
+    "directory": "packages/feed"
+  },
+  "bugs": "https://github.com/satvikmaker/contentmap/issues",
+  "homepage": "https://github.com/satvikmaker/contentmap#readme",
+  "engines": {
+    "node": "^22.11.0 || >=24"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist"
+  ],
+  "sideEffects": false,
+  "scripts": {
+    "build": "tsdown",
+    "dev": "tsdown --watch"
+  },
+  "peerDependencies": {
+    "contentmap": "workspace:^"
+  },
+  "devDependencies": {
+    "fast-xml-parser": "^5.12.2",
+    "feedsmith": "^3.1.0"
+  }
+}

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { markdown } from '../src/index.ts'
 import { createTransformContext } from '../../contentmap/src/render/context.ts'
+import { slugify } from '../../contentmap/src/render/derive.ts'
 import type { DocumentMeta, TocEntry } from '../../contentmap/src/types.ts'
 
 const meta: DocumentMeta = {
@@ -70,6 +71,21 @@ describe('table of contents', () => {
     )
   })
 
+  it.each([
+    // The marks of emphasis were deleted wherever they stood, so the id of
+    // `snake_case` was `snakecase`, and tags were kept as if they were words.
+    ['The `snake_case` option', 'the-snake_case-option'],
+    ['A snake_case word and _emphasis_', 'a-snake_case-word-and-emphasis'],
+    ['Press <kbd>Esc</kbd>', 'press-esc'],
+    ['**Bold** [link](/x) ~~old~~', 'bold-link-old'],
+    ['ガイド', 'ガイド'],
+    ['Q &amp; A', 'q-a']
+  ])('## %s -> #%s', async (heading, id) => {
+    const c = ctx(`## ${heading}\n`)
+    expect(anchors(await c.markdown())).toEqual([id])
+    expect(flat(await c.toc()).map(entry => entry.id)).toEqual([id])
+  })
+
   it('numbers a repeated heading the way the HTML does', async () => {
     // The setext heading the scanner missed left the ATX one with the bare
     // slug, which the HTML had already given to the first.
@@ -86,6 +102,53 @@ describe('table of contents', () => {
 
     expect(ids).toEqual(['intro', 'intro-1', 'intro-1-1', 'intro-2'])
     expect(flat(await c.toc()).map(entry => entry.id)).toEqual(ids)
+  })
+})
+
+describe('the id of a heading', () => {
+  // It was made from the heading's source with some of the markdown taken
+  // out. What was left in went into the id: `## Q&amp;A` was `qampa`, and an
+  // `<a id="old"></a>` kept for old links put its own markup in there.
+  it('is the slug of the text a reader sees', async () => {
+    const headings = [
+      'Q&amp;A',
+      '&copy; 2020 Caf&eacute;',
+      'Install <a id="old"></a>',
+      'New <em class="x">and</em> shiny',
+      'The [guide][ref]',
+      'The [guide](https://example.com/a_(b))',
+      'A `<div>` and `&amp;`',
+      'A snake_case name',
+      '2 \\* 3',
+      'Later <!-- soon --> on',
+      '**Bold**, _it_ and ~~gone~~'
+    ]
+    for (const heading of headings) {
+      const c = ctx(`## ${heading}\n\n[ref]: https://example.com`)
+      const [entry] = await c.toc()
+      expect(entry?.id, heading).toBe(slugify(entry!.text))
+      expect(await c.markdown()).toContain(`<h2 id="${entry?.id}">`)
+    }
+  })
+
+  it('has the words of an image, and the source of what an extension adds', async () => {
+    const emoji = {
+      name: 'emoji',
+      level: 'inline' as const,
+      start: (source: string) => source.indexOf(':'),
+      tokenizer(source: string) {
+        const match = /^:([a-z]+):/.exec(source)
+        return match ? { type: 'emoji', raw: match[0], name: match[1] } : undefined
+      },
+      renderer: () => '<i class="e"></i>'
+    }
+    const html = await markdown({ extensions: [{ extensions: [emoji] }] }).toHtml({
+      body: '## ![Our logo](./a.png) here\n\n## Ship it :rocket:',
+      path: 'a',
+      meta
+    })
+    expect(html).toContain('<h2 id="our-logo-here">')
+    expect(html).toContain('<h2 id="ship-it-rocket">')
   })
 })
 
@@ -111,6 +174,39 @@ describe('headings written as HTML', () => {
     for (const { id } of toc) expect(html).toContain(`id="${id}"`)
     // Attributes the author wrote are kept.
     expect(html).toContain('<h3 id="fish-chips" class="lede">')
+  })
+
+  it('are only looked for where there are tags', async () => {
+    // Everything that looked like `<h2>` was given an id, inside a script,
+    // an attribute or a comment too. The quotes ended the string or the
+    // attribute they landed in, so the page's script no longer parsed, and
+    // the commented-out heading took the id of the one below it.
+    const body = [
+      '<!-- <h2>Part</h2> -->',
+      '<h2>Part</h2>',
+      '<script>\nroot.innerHTML = "<style></style><h2>Part</h2>"\n</script>',
+      '<iframe srcdoc="<h2>Part</h2>"></iframe>',
+      '<textarea>\n<h2>Part</h2>\n</textarea>',
+      ''
+    ].join('\n\n')
+    const c = ctx(body)
+    const html = await c.markdown()
+
+    expect(html).toContain('<!-- <h2>Part</h2> -->')
+    expect(html).toContain('root.innerHTML = "<style></style><h2>Part</h2>"')
+    expect(html).toContain('srcdoc="<h2>Part</h2>"')
+    expect(html).toContain('<textarea>\n<h2>Part</h2>\n</textarea>')
+    expect(html).toContain('<h2 id="part">Part</h2>')
+    expect(flat(await c.toc()).map(entry => entry.id)).toEqual(['part'])
+  })
+
+  it('are read past a > in an attribute', async () => {
+    const c = ctx('<h2 title="a > b" id="own">One</h2>\n\n<h2 title="my id = 3">Two</h2>')
+    // marked puts a line break between the two from 18.4 on.
+    expect((await c.markdown()).replace(/\n/g, '')).toBe(
+      '<h2 title="a > b" id="own">One</h2><h2 id="two" title="my id = 3">Two</h2>'
+    )
+    expect(flat(await c.toc()).map(entry => entry.id)).toEqual(['own', 'two'])
   })
 
   it('are left alone when headingIds is off', async () => {
@@ -244,5 +340,36 @@ describe('an extension that renders headings', () => {
     const own = { renderer: { heading: () => '<h2 id="mine">Mine</h2>\n' } }
     const html = await markdown({ extensions: [own] }).toHtml({ body: '## Other', path: 'a', meta })
     expect(html).toBe('<h2 id="mine">Mine</h2>\n')
+  })
+})
+
+describe('an id a heading has of its own', () => {
+  const ids = async (body: string) =>
+    [
+      ...String(await markdown().toHtml({ body, path: 'a', meta })).matchAll(/<h\d id="([^"]*)"/g)
+    ].map(match => match[1])
+
+  it('is not given to another heading, above or below', async () => {
+    expect(await ids('## Intro\n\n<h2 id="intro">Start</h2>\n\n## Intro')).toEqual([
+      'intro-1',
+      'intro',
+      'intro-2'
+    ])
+    // In a quote or a list, and when its text is on a line of its own.
+    expect(await ids('## Intro\n\n> <h2 id="intro">\n>\n> Start\n>\n> </h2>')).toEqual([
+      'intro-1',
+      'intro'
+    ])
+  })
+
+  it('does not count where it is only shown, or on something else', async () => {
+    const shown = '```html\n<h2 id="intro">\n```\n\n<!-- <h2 id="intro">x</h2> -->\n\n'
+    expect((await ids(`${shown}## Intro`)).at(-1)).toBe('intro')
+    // The usual way to keep an old link working leads to the same place.
+    expect(await ids('<a id="intro"></a>\n\n## Intro')).toEqual(['intro'])
+    expect(await ids('<h2 title=\' id="intro"\'>Start</h2>\n\n## Intro')).toEqual([
+      'start',
+      'intro'
+    ])
   })
 })

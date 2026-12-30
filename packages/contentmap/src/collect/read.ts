@@ -66,12 +66,8 @@ export interface CollectOptions {
   changed?: ReadonlySet<string>
 }
 
-export async function collectFiles(
-  collection: ResolvedCollection,
-  config: ResolvedConfig,
-  options: CollectOptions = {}
-): Promise<CollectResult> {
-  const { previous, changed } = options
+/** The files of a collection, relative to its directory. */
+export async function matchFiles(collection: ResolvedCollection): Promise<string[]> {
   // Config resolution guarantees these for file-based collections; a
   // loader-based one never reaches here.
   const directory = collection.directory
@@ -97,7 +93,17 @@ export async function collectFiles(
 
   // Sorted for reproducible builds. Native fs.glob returns traversal order,
   // which is one of several reasons we use tinyglobby instead.
-  matches.sort()
+  return matches.sort()
+}
+
+export async function collectFiles(
+  collection: ResolvedCollection,
+  config: ResolvedConfig,
+  options: CollectOptions = {}
+): Promise<CollectResult> {
+  const { previous, changed } = options
+  const matches = await matchFiles(collection)
+  const directory = collection.directory!
 
   const files: SourceFile[] = []
   const failures: ReadFailure[] = []

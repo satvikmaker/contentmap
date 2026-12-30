@@ -82,7 +82,7 @@ npx contentmap build
 
 ## Why contentmap
 
-- **The bundle stays small.** One module per document plus a lazy index, so a page that lists titles never ships bodies. The client runtime is **795 bytes** gzipped, with no dependencies, no `eval` and no `Proxy`; it runs under a strict CSP and on React Native.
+- **The bundle stays small.** One module per document plus a lazy index, so a page that lists titles never ships bodies. The client runtime is **838 bytes** gzipped, with no dependencies, no `eval` and no `Proxy`; it runs under a strict CSP and on React Native.
 - **The build fails when it should.** A document that violates its schema fails the build by default, and an unreadable corpus can never produce a "successful" truncated build — a regression gate runs on every commit. Every integration fails exactly where `contentmap build` does.
 - **The install stays small.** 8.6 MB and 10 packages including zod; the core and its dependencies are 2.7 MB.
 - **It doesn't depend on your bundler.** `contentmap build` is the product. The five framework integrations run the same builder, and CI diffs their output against the CLI's, so a toolchain change can't strand your content the way webpack-only plugins did.
@@ -123,6 +123,9 @@ Content Collections is the closest alternative and a good tool; contentmap's dif
 | **Watch mode**          | Debounced, coalesced, one build at a time; a broken config keeps the last good output                                                                                 |
 | **After the build**     | A hook with every document in hand — search indexes, feeds, tag counts — run identically by the CLI and every integration                                             |
 | **Search**              | Pagefind, Orama or MiniSearch indexes from your collections — [`@contentmap/search`](packages/search)                                                                 |
+| **Feeds**               | RSS, Atom, JSON Feed, `sitemap.xml` and `llms.txt` — [`@contentmap/feed`](packages/feed)                                                                              |
+| **Dates from git**      | Created, updated and authors, through renames, and never a wrong date from a shallow clone — [`@contentmap/git`](packages/git)                                        |
+| **Editor support**      | Completion, hover and checks inside Markdown frontmatter, from your schemas — [`@contentmap/language-server`](packages/language-server)                               |
 | **Diagnostics**         | Grouped by kind, with code frames, did-you-mean hints, and `--json` for CI                                                                                            |
 
 ### Transform context
@@ -170,23 +173,26 @@ Useful flags: `--frozen` (refuse the network), `--json` (machine-readable), `--v
 
 ## Packages
 
-All thirteen are versioned and released together. Everything beyond the core is opt-in, so you install only what you use.
+All packages are versioned and released together. Everything beyond the core is opt-in, so you install only what you use.
 
-| Package                                     | What it's for                                                           |
-| ------------------------------------------- | ----------------------------------------------------------------------- |
-| [`contentmap`](packages/contentmap)         | The builder, CLI, runtime, parsers and `http()` loader                  |
-| [`@contentmap/vite`](packages/vite)         | Vite, SvelteKit, SolidStart, Qwik, React Router, TanStack Start, Analog |
-| [`@contentmap/next`](packages/next)         | Next.js, on Turbopack and webpack                                       |
-| [`@contentmap/nuxt`](packages/nuxt)         | Nuxt                                                                    |
-| [`@contentmap/astro`](packages/astro)       | A loader for Astro's content layer                                      |
-| [`@contentmap/webpack`](packages/webpack)   | webpack and Rspack                                                      |
-| [`@contentmap/markdown`](packages/markdown) | Markdown rendering with marked                                          |
-| [`@contentmap/unified`](packages/unified)   | Markdown rendering with remark and rehype plugins                       |
-| [`@contentmap/mdx`](packages/mdx)           | MDX compilation, compatible with mdx-bundler's runtime                  |
-| [`@contentmap/shiki`](packages/shiki)       | Build-time syntax highlighting                                          |
-| [`@contentmap/image`](packages/image)       | Image dimensions and thumbhash placeholders                             |
-| [`@contentmap/search`](packages/search)     | Pagefind, Orama and MiniSearch indexes                                  |
-| [`@contentmap/migrate`](packages/migrate)   | The codemod from Contentlayer, Velite and Content Collections           |
+| Package                                                   | What it's for                                                                         |
+| --------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| [`contentmap`](packages/contentmap)                       | The builder, CLI, runtime, parsers and `http()` loader                                |
+| [`@contentmap/vite`](packages/vite)                       | Vite, SvelteKit, SolidStart, Qwik, React Router, TanStack Start, Analog               |
+| [`@contentmap/next`](packages/next)                       | Next.js, on Turbopack and webpack                                                     |
+| [`@contentmap/nuxt`](packages/nuxt)                       | Nuxt                                                                                  |
+| [`@contentmap/astro`](packages/astro)                     | A loader for Astro's content layer                                                    |
+| [`@contentmap/webpack`](packages/webpack)                 | webpack and Rspack                                                                    |
+| [`@contentmap/markdown`](packages/markdown)               | Markdown rendering with marked                                                        |
+| [`@contentmap/unified`](packages/unified)                 | Markdown rendering with remark and rehype plugins                                     |
+| [`@contentmap/mdx`](packages/mdx)                         | MDX compilation, compatible with mdx-bundler's runtime                                |
+| [`@contentmap/shiki`](packages/shiki)                     | Build-time syntax highlighting                                                        |
+| [`@contentmap/image`](packages/image)                     | Image dimensions and thumbhash placeholders                                           |
+| [`@contentmap/git`](packages/git)                         | Created and updated dates, authors and history from git                               |
+| [`@contentmap/search`](packages/search)                   | Pagefind, Orama and MiniSearch indexes                                                |
+| [`@contentmap/feed`](packages/feed)                       | RSS, Atom, JSON Feed, `sitemap.xml` and `llms.txt`                                    |
+| [`@contentmap/language-server`](packages/language-server) | Completion for frontmatter in your editor, with a [VS Code extension](editors/vscode) |
+| [`@contentmap/migrate`](packages/migrate)                 | The codemod from Contentlayer, Velite and Content Collections                         |
 
 ## Frameworks
 
@@ -211,7 +217,7 @@ It reads your Contentlayer, Velite or Content Collections config, writes a conte
 
 ## Stability
 
-**1.x follows semver.** Every exported symbol of every package is recorded under [`api/`](api), and CI fails on a signature change that wasn't deliberate. Anything being removed is deprecated first, with its replacement named. CI runs Linux, macOS and Windows on Node 22 and 24, and checks Bun and Deno on every change. See [CONTRIBUTING.md](CONTRIBUTING.md).
+**contentmap follows semver.** Every exported symbol of every package is recorded under [`api/`](api), and CI fails on a signature change that wasn't deliberate. Anything being removed is deprecated first, with its replacement named. CI runs Linux, macOS and Windows on Node 22 and 24, and checks Bun and Deno on every change. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Roadmap
 
@@ -228,14 +234,17 @@ Shipped:
 - [x] Search indexes for Pagefind, Orama and MiniSearch
 - [x] A [documentation site](https://satvikmaker.github.io/contentmap/), with release notes for every version
 - [x] A JSON Schema per collection, so your editor completes YAML and JSON data files (1.6)
+- [x] Completion and checks inside Markdown frontmatter (2.0)
+- [x] RSS, Atom, JSON Feed, sitemaps and `llms.txt` from your collections (2.0)
+- [x] Created and updated dates and authors from git (2.0)
 
-Building now:
+Next:
 
-- [ ] `@contentmap/git` — last-modified dates, authors and history from git
-- [ ] Feeds and sitemaps as ready-made `afterBuild` hooks
-- [ ] `llms.txt` generated from your collections
+- [ ] Search and RAG embeddings computed at build time
+- [ ] Responsive images, with AVIF and WebP variants
+- [ ] Codemods for Fumadocs MDX, Nuxt Content and Astro
 
-The [roadmap](https://satvikmaker.github.io/contentmap/roadmap/) has what comes after. [Open an issue](https://github.com/satvikmaker/contentmap/issues) to move something up the list.
+The [roadmap](https://satvikmaker.github.io/contentmap/roadmap/) has the rest. [Open an issue](https://github.com/satvikmaker/contentmap/issues) to move something up the list.
 
 ## Author
 

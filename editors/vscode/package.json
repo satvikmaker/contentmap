@@ -1,0 +1,73 @@
+{
+  "name": "contentmap-vscode",
+  "displayName": "contentmap",
+  "version": "2.0.0",
+  "private": true,
+  "description": "Completion, hover and checks for the frontmatter of your Markdown and MDX, from your contentmap schemas.",
+  "publisher": "satvikmaker",
+  "license": "MIT",
+  "author": "Satvik Jagannath (https://github.com/satvikmaker)",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/satvikmaker/contentmap.git",
+    "directory": "editors/vscode"
+  },
+  "bugs": "https://github.com/satvikmaker/contentmap/issues",
+  "homepage": "https://github.com/satvikmaker/contentmap#readme",
+  "categories": [
+    "Programming Languages",
+    "Linters"
+  ],
+  "keywords": [
+    "contentmap",
+    "frontmatter",
+    "markdown",
+    "mdx",
+    "yaml"
+  ],
+  "engines": {
+    "vscode": "^1.91.0"
+  },
+  "main": "./dist/extension.js",
+  "activationEvents": [
+    "onLanguage:markdown",
+    "onLanguage:mdx",
+    "workspaceContains:**/contentmap.config.*"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "contentmap.restart",
+        "title": "Restart the language server",
+        "category": "contentmap"
+      }
+    ],
+    "configuration": {
+      "title": "contentmap",
+      "properties": {
+        "contentmap.suggestWhileTyping": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Open the list of fields and values while typing in frontmatter. VS Code itself suggests nothing while typing in Markdown; without this, press `Ctrl+Space`."
+        }
+      }
+    }
+  },
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": true
+    },
+    "virtualWorkspaces": false
+  },
+  "scripts": {
+    "build": "tsdown",
+    "typecheck": "tsc --noEmit",
+    "test": "node test/run.mjs",
+    "package": "pnpm build && pnpm dlx @vscode/vsce@4 package --no-dependencies --out dist/contentmap.vsix"
+  },
+  "devDependencies": {
+    "@contentmap/language-server": "workspace:*",
+    "@types/vscode": "~1.91.0",
+    "vscode-languageclient": "^12.0.0"
+  }
+}

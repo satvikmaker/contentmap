@@ -1,6 +1,6 @@
 ---
 title: Packages
-description: The 13 packages contentmap publishes, what each one is for, how to install it, and how to tell which ones your project needs.
+description: The packages contentmap publishes, what each one is for, how to install it, and how to tell which ones your project needs.
 sidebar:
   order: 0
   label: Overview
@@ -8,7 +8,7 @@ sidebar:
 import { CardGrid, LinkCard, Badge } from '@astrojs/starlight/components'
 import Install from '~/components/Install.astro'
 
-contentmap is one core package and twelve optional ones. The core reads, validates, transforms and emits your content; everything that renders, compiles, measures or indexes it is a separate package you add only when a collection needs it.
+contentmap is one core package and a set of optional ones. The core reads, validates, transforms and emits your content; everything that renders, compiles, measures or indexes it is a separate package you add only when a collection needs it.
 
 <Install pkg="contentmap zod" />
 
@@ -16,7 +16,7 @@ That is a complete install for JSON, YAML, TOML and Markdown frontmatter. zod is
 
 ## One version, released together
 
-All 13 packages share a version number and are published in the same release: `@contentmap/shiki@1.6.0` is built and tested against `contentmap@1.6.0`. Every `@contentmap/*` package takes `contentmap` as a peer dependency, so upgrade them together and keep them on the same version. Changes are listed per release in the [release history](/contentmap/docs/project/release-history/).
+All packages share a version number and are published in the same release: `@contentmap/shiki@2.0.0` is built and tested against `contentmap@2.0.0`. Every `@contentmap/*` package takes `contentmap` as a peer dependency, so upgrade them together and keep them on the same version. Changes are listed per release in the [release history](/contentmap/docs/project/release-history/).
 
 ## Opt-in by design
 
@@ -35,7 +35,7 @@ Core ships no Markdown renderer, no MDX compiler, no image decoder and no search
 
 | Package | What it is for | Install |
 | --- | --- | --- |
-| [`contentmap`](/contentmap/docs/packages/contentmap/) | The builder, the CLI and the 795-byte runtime. Parsers, validation, transforms, caching, watch mode, remote sources. | `contentmap` plus a validator |
+| [`contentmap`](/contentmap/docs/packages/contentmap/) | The builder, the CLI and the 838-byte runtime. Parsers, validation, transforms, caching, watch mode, remote sources. | `contentmap` plus a validator |
 
 ## Frameworks
 
@@ -58,17 +58,20 @@ Each adapter runs the same build as `contentmap build`, inside your framework's 
 | [`@contentmap/mdx`](/contentmap/docs/packages/mdx/) | MDX compiled at build time, components in and values out, with an mdx-bundler compatibility mode. | `@contentmap/mdx` |
 | [`@contentmap/shiki`](/contentmap/docs/packages/shiki/) | Syntax highlighting with VS Code grammars and themes, light and dark, for `@contentmap/markdown`. | `@contentmap/shiki` |
 
-## Assets and search
+## Assets, dates, search and feeds
 
 | Package | What it is for | Install |
 | --- | --- | --- |
 | [`@contentmap/image`](/contentmap/docs/packages/image/) | Image dimensions read at build time, and thumbhash placeholders, so pages stop jumping. | `@contentmap/image` |
+| [`@contentmap/git`](/contentmap/docs/packages/git/) | Created and updated dates, authors and history of each document, read from git. | `@contentmap/git` |
 | [`@contentmap/search`](/contentmap/docs/packages/search/) | Pagefind, Orama and MiniSearch indexes built from your collections after every build. | `@contentmap/search` plus one engine |
+| [`@contentmap/feed`](/contentmap/docs/packages/feed/) | RSS, Atom, JSON Feed, `sitemap.xml` and `llms.txt` from your collections after every build. | `@contentmap/feed` |
 
 ## Tooling
 
 | Package | What it is for | Install |
 | --- | --- | --- |
+| [`@contentmap/language-server`](/contentmap/docs/packages/language-server/) | Completion, hover and checks for frontmatter in your editor, from your schemas. | `@contentmap/language-server`, or the VS Code extension |
 | [`@contentmap/migrate`](/contentmap/docs/migrate/) | A codemod from Contentlayer, Velite and Content Collections. Your original config is never touched. | Nothing: run `npx @contentmap/migrate` |
 
 ## Which do I need?
@@ -80,6 +83,7 @@ Each adapter runs the same build as `contentmap build`, inside your framework's 
 - **`.mdx` files with JSX and components** → [`@contentmap/mdx`](/contentmap/docs/packages/mdx/). It takes remark and rehype plugins itself, so you do not need unified as well.
 - **Highlighted code blocks** → with markdown, [`@contentmap/shiki`](/contentmap/docs/packages/shiki/). With unified or MDX, a rehype plugin such as `@shikijs/rehype` in `rehypePlugins` instead.
 - **Images referenced from content** → copying and URL rewriting are built into core. Add [`@contentmap/image`](/contentmap/docs/packages/image/) when you also want `width`, `height` and a placeholder.
+- **"Last updated" and authors** → [`@contentmap/git`](/contentmap/docs/packages/git/), called in a transform.
 - **Search** → [`@contentmap/search`](/contentmap/docs/packages/search/) plus one engine: `minisearch`, `@orama/orama` with `@orama/plugin-data-persistence`, or `pagefind`.
 - **A framework** → its adapter from the table above. Anything not listed: run `contentmap build` before your own build, as described in [other frameworks](/contentmap/docs/frameworks/other/).
 - **Moving from another tool** → `npx @contentmap/migrate`. It installs nothing into your project.

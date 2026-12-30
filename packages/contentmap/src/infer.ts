@@ -39,9 +39,13 @@ type ModuleMeta = Omit<DocumentMeta, 'digest'>
 export type InferDoc<C, K extends keyof Collections<C> & string> =
   Collections<C>[K] extends CollectionDefinition<infer S, infer Out>
     ? (unknown extends Out ? InferSchema<S> : Out) extends infer Data
-      ? Data extends Record<string, unknown>
-        ? Data & { _meta: ModuleMeta }
-        : never
+      ? // `object`, not `Record<string, unknown>`: an interface has no index
+        // signature, so a transform declared to return one gave `never`.
+        Data extends readonly unknown[]
+        ? never
+        : Data extends object
+          ? Data & { _meta: ModuleMeta }
+          : never
       : never
     : never
 

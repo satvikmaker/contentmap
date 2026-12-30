@@ -69,6 +69,8 @@ headers: () => ({
 }),
 ```
 
+When the server redirects to another origin, headers whose name suggests a credential (`Authorization`, `Cookie`, `X-Api-Key` and the like) are not sent there. If the API has moved, set `url` to its new address.
+
 ### `select`
 
 `(payload) => records[]`. Points at the array inside the response. It defaults to the payload itself, so an API that answers with a bare array needs no `select`; one that wraps it needs `select: payload => payload.items`. If the result is not an array, the fetch counts as failed with ``expected an array of records; use `select` to point at one``.
@@ -108,12 +110,12 @@ What happens when a request fails: a network error, a non-2xx status, a body tha
 | `'empty'`   | Continues with no records and logs a warning.                                                          |
 
 <Aside type="caution">
-The warning that a build fell back to the cache is printed by `contentmap dev`. `contentmap build` and the framework integrations do not print loader warnings, so in CI a stale fallback can pass unnoticed. If shipping yesterday's content is worse than failing, use `onError: 'fail'`.
+A build that fell back to the cache says so in a warning, and still succeeds, so in CI a stale fallback can pass unnoticed. If shipping yesterday's content is worse than failing, use `onError: 'fail'`.
 </Aside>
 
 ### `fetch`
 
-A replacement for `globalThis.fetch`, called as `fetch(url, { headers, signal })`. Use it for a custom transport, or to script responses in tests.
+A replacement for `globalThis.fetch`, called as `fetch(url, { headers, signal })`, with `redirect: 'manual'` added when a header holds a credential. Use it for a custom transport, or to script responses in tests.
 
 ## Offline and reproducible builds: `--frozen`
 

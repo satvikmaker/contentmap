@@ -1,6 +1,14 @@
-import { parseJSON5, parseJSONC, parseTOML, parseYAML } from 'confbox'
+import { parseJSON5, parseJSONC, parseTOML, parseYAML, type JSONCParseError } from 'confbox'
 import type { Parser, ParsedFile } from '../types.ts'
-import { parseFrontmatterBlock, splitFrontmatter } from './frontmatter.ts'
+import { assertNoStrayFrontmatter, parseFrontmatterBlock, splitFrontmatter } from './frontmatter.ts'
+
+/** The fields and the body of a file, or an error for fields that would be lost. */
+function readFrontmatter(content: string): { data: Record<string, unknown>; body: string } {
+  const { raw, format, body, offset } = splitFrontmatter(content)
+  if (raw !== null) return { data: parseFrontmatterBlock(raw, format, offset), body }
+  assertNoStrayFrontmatter(body)
+  return { data: {}, body }
+}
 
 /** Markdown-ish files: frontmatter plus a body. */
 export const frontmatterParser: Parser = {
@@ -8,8 +16,7 @@ export const frontmatterParser: Parser = {
   extensions: ['.md', '.mdx', '.markdown'],
   hasBody: true,
   parse({ content }) {
-    const { raw, format, body, offset } = splitFrontmatter(content)
-    const data = raw === null ? {} : parseFrontmatterBlock(raw, format, offset)
+    const { data, body } = readFrontmatter(content)
     return { data, body: body.trim() }
   }
 }
@@ -20,8 +27,7 @@ export const frontmatterOnlyParser: Parser = {
   extensions: [],
   hasBody: false,
   parse({ content }) {
-    const { raw, format, offset } = splitFrontmatter(content)
-    return { data: raw === null ? {} : parseFrontmatterBlock(raw, format, offset) }
+    return { data: readFrontmatter(content).data }
   }
 }
 
@@ -41,8 +47,41 @@ const structured = (
 
 export const yamlParser: Parser = structured('yaml', ['.yaml', '.yml'], parseYAML)
 export const jsonParser: Parser = structured('json', ['.json'], parseJSON5)
-export const jsoncParser: Parser = structured('jsonc', ['.jsonc'], parseJSONC)
+export const jsoncParser: Parser = structured('jsonc', ['.jsonc'], strictJsonc)
 export const tomlParser: Parser = structured('toml', ['.toml'], parseTOML)
+
+/** The mistakes a file has in practice, by the parser's number for them. */
+const JSONC_ERRORS: Readonly<Record<number, string>> = {
+  3: 'a property name in double quotes is expected',
+  4: 'a value is expected',
+  5: 'a colon is expected',
+  6: 'a comma is expected',
+  7: 'a closing brace is expected',
+  8: 'a closing bracket is expected',
+  9: 'nothing more is expected after the value',
+  11: 'this comment is not closed',
+  12: 'this string is not closed'
+}
+
+/**
+ * The parser returns what it could make of a broken file, and says so only to
+ * a caller that asks. A file cut off in the middle, or one with an unquoted
+ * key, lost its fields without a word.
+ */
+function strictJsonc(content: string): unknown {
+  const errors: JSONCParseError[] = []
+  const value: unknown = parseJSONC(content, { errors, allowTrailingComma: true })
+  const first = errors[0]
+  if (first === undefined) return value
+  const before = content.slice(0, first.offset).split('\n')
+  throw Object.assign(
+    new SyntaxError(`JSONC: ${JSONC_ERRORS[first.error] ?? 'invalid character'}`),
+    {
+      line: before.length,
+      column: before.at(-1)!.length + 1
+    }
+  )
+}
 
 export const rawParser: Parser = {
   name: 'raw',

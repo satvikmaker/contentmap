@@ -334,6 +334,19 @@ export default defineConfig({ collections: { docs } })
   })
 })
 
+describe('--config', () => {
+  fixtureTest('says that the file is not there', async ({ fixture }) => {
+    // It printed ENOENT, with a code frame of contentmap's own source.
+    await fixture.write('app/a.txt', '')
+    for (const path of ['missing.config.ts', 'app']) {
+      const { code, err } = await cli(['build', '--config', join(fixture.dir, path)])
+      expect(code).toBe(1)
+      expect(err).toContain(`No contentmap config at ${join(fixture.dir, path)}`)
+      expect(err).not.toContain('load.ts')
+    }
+  })
+})
+
 describe('--json', () => {
   fixtureTest('emits a stable, parseable envelope', async ({ fixture }) => {
     await seed(fixture)
@@ -370,6 +383,31 @@ describe('--json', () => {
     expect(parsed.errors).toBeGreaterThan(0)
     // A code frame is an ASCII drawing for humans; it must never land in JSON.
     expect(out).not.toContain('│')
+  })
+
+  fixtureTest('stays valid JSON when the config or a transform prints', async ({ fixture }) => {
+    // One `console.log` left in a transform, and `check --json > report.json`
+    // was no longer JSON.
+    await fixture.write(
+      'contentmap.config.ts',
+      CONFIG.replace(
+        "directory: 'content'",
+        `directory: 'content',
+  transform: doc => { console.log('a log'); process.stdout.write('a write'); return doc }`
+      )
+    )
+    await fixture.write('content/a.md', '---\ntitle: A\n---\nbody')
+    const before = globalThis.console
+
+    const args = ['--json', '--config', `${fixture.dir}/contentmap.config.ts`]
+    for (const command of ['build', 'check']) {
+      const { out, err } = await cli([command, ...args])
+      expect(JSON.parse(out)).toMatchObject({ ok: true, command })
+      // Moved, not lost.
+      expect(err).toContain('a log')
+      expect(err).toContain('a write')
+    }
+    expect(globalThis.console).toBe(before)
   })
 
   fixtureTest('stays valid JSON when the build fails outright', async ({ fixture }) => {

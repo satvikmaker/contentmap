@@ -1,16 +1,23 @@
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
-import { dirname, extname, isAbsolute, join, relative, resolve } from 'node:path'
+import { dirname, extname, join, resolve } from 'node:path'
 import {
   codeFrame,
   DiagnosticBag,
   findKeyPosition,
   normalizeParserError
 } from './diagnostics/index.ts'
+import { importsOf } from './config/load.ts'
 import { collectionNameOf, resolveConfig } from './config/resolve.ts'
 import { runAfterBuild } from './hooks.ts'
-import { collectFiles, metaFor, type PreviousState, type SourceFile } from './collect/read.ts'
+import {
+  collectFiles,
+  matchFiles,
+  metaFor,
+  type PreviousState,
+  type SourceFile
+} from './collect/read.ts'
 import { BODY_FIELD, resolveParser } from './parsers/index.ts'
-import { declaredFields, validate, type ValidationResult } from './validate/standard.ts'
+import { declaredFields, validateWithBody, type ValidationResult } from './validate/standard.ts'
 import { createTransformContext, isSkipSignal } from './render/index.ts'
 import {
   AssetNameCollisionError,
@@ -40,10 +47,11 @@ import type { StandardSchemaV1 } from '@standard-schema/spec'
 import type { LoadedRecord, LoaderContext } from './loaders/types.ts'
 import { redactSecrets, screener } from './security/secrets.ts'
 import { copyPlain } from './utils/own.ts'
-import { isWithin, suggest, toPosix } from './utils/paths.ts'
+import { isWithin, relPosix, suggest, toPosix } from './utils/paths.ts'
 import {
   coveredByCollections,
   startWatch,
+  type StartedWatch,
   type WatchHandle,
   type WatchOptions
 } from './watch/index.ts'
@@ -138,10 +146,17 @@ export class Builder {
   /** Collections in progress, and the collections in progress each waits for. */
   #waits = new Map<string, Set<string>>()
   #scanned = 0
+  /** When the config and the content were last read, by the clock files are stamped with. */
+  #configReadAt = 0
+  #contentReadAt = 0
+  /** How many records each file held when it was read, for one that is reused. */
+  #recordsIn = new Map<string, number>()
   /** Absolute path -> collections whose documents asked to watch it. */
   #extraWatched = new Map<string, Set<string>>()
   /** Files declared by documents this build could not transform, with a collection. */
   #failedWatch = new Map<string, string>()
+  /** Files holding a document whose transform failed or skipped it this build. */
+  #unfinished = new Set<string>()
   /** Per-document reference and watch records, harvested after each transform. */
   #refsFor = new Map<string, { collection: string; id: string; digest: string }[]>()
   #watchFor = new Map<string, string[]>()
@@ -178,7 +193,9 @@ export class Builder {
   /** Collections to refetch regardless of their revalidate window. */
   #forced: ReadonlySet<string> | undefined
   #refreshContext: Record<string, unknown> | undefined
-  #watchHandle: WatchHandle | undefined
+  #watchHandle: StartedWatch | undefined
+  /** The same, from the moment it is asked for. */
+  #watching: Promise<StartedWatch> | undefined
   /** Files afterBuild hooks wrote, which the watcher must not react to. */
   #hookOutputs = new Set<string>()
   /** `output.clean` has run; it runs before the first build only. */
@@ -225,6 +242,7 @@ export class Builder {
   }
 
   async resolve(): Promise<ResolvedConfig> {
+    this.#configReadAt = Date.now()
     const config = await resolveConfig(this.#options)
     this.#config = config
     this.#emit({ type: 'config:loaded', path: config.configPath })
@@ -273,6 +291,7 @@ export class Builder {
 
   async #build(options: BuildOptions): Promise<BuildResult> {
     const started = performance.now()
+    this.#contentReadAt = Date.now()
     // Relative paths from the watcher are matched per collection, so store
     // them absolute and narrow later.
     this.#changedPaths = options.changed
@@ -286,6 +305,7 @@ export class Builder {
     this.#assets.reset()
     this.#emittedFiles.clear()
     this.#failedWatch.clear()
+    this.#unfinished.clear()
     this.#built.clear()
     this.#inFlight.clear()
     this.#waits.clear()
@@ -420,10 +440,23 @@ export class Builder {
    * module passes none and gets its own.)
    */
   async watch(options: WatchOptions = {}): Promise<WatchHandle> {
-    const config = this.#config ?? (await this.#time('config', () => this.resolve()))
-    if (this.#watchHandle) return this.#watchHandle
+    // Closed by its own `close()`, or by the signal.
+    if (this.#watchHandle?.closed) this.#watching = this.#watchHandle = undefined
+    // Kept while it starts, not once it has: two calls at the same time each
+    // started a watcher, and `close()` knew of one. The other built on every
+    // save from then on, and kept the process from ending.
+    const watching = (this.#watching ??= this.#startWatching(options))
+    try {
+      return await watching
+    } catch (error) {
+      if (this.#watching === watching) this.#watching = undefined
+      throw error
+    }
+  }
 
-    const handle = await startWatch(
+  async #startWatching(options: WatchOptions): Promise<StartedWatch> {
+    const config = this.#config ?? (await this.#time('config', () => this.resolve()))
+    const handle = (await startWatch(
       config,
       {
         logger: this.#logger,
@@ -432,10 +465,12 @@ export class Builder {
           this.#emit({ type: 'watch:change', path: reason })
           // An external file names no document, so there is no per-document
           // hint to pass; full discovery lets the dependency check find who
-          // depended on it.
-          const external = this.#touchesWatched(changed)
-          const relative = this.#toRelative(changed, this.#config ?? config)
-          return await this.build(external ? {} : { changed: relative })
+          // depended on it. Nor does a collection's own folder.
+          const current = this.#config ?? config
+          const whole =
+            this.#touchesWatched(changed) ||
+            Object.values(current.collections).some(c => changed.has(c.directory ?? ''))
+          return await this.build(whole ? {} : { changed: this.#toRelative(changed, current) })
         },
         // One turn for all of it: another build must not run between the new
         // config and the caches made for the old one being dropped.
@@ -448,25 +483,79 @@ export class Builder {
               // Keep serving the last good output: a config saved mid-edit is
               // usually a syntax error that the next keystroke fixes.
               this.#config = previous
+              // The mistake may be in a file the config only now imports.
+              // Nobody was watching that one, so correcting it did nothing.
+              if (previous) {
+                const imports = await importsOf(previous.configPath)
+                const configDeps = [...new Set([...previous.configDeps, ...imports])]
+                this.#config = { ...previous, configDeps }
+                this.#watchHandle?.sync(this.#config, this.#extraWatched.keys())
+              }
               this.#logger.warn(
                 `config reload failed, keeping the previous one: ${(error as Error).message}`
               )
               return undefined
             }
             this.#resetCaches()
-            const result = await this.#build({})
             // A new collection brings a directory nobody was watching yet.
+            // Before the build, which may throw: a reference cycle is mended
+            // in those files.
             this.#watchHandle?.sync(this.#config!, this.#extraWatched.keys())
-            return result
+            return await this.#build({})
           })
       },
       options
-    )
+    )) as StartedWatch
     this.#watchHandle = handle
     // A build that already ran knows which external files transforms asked to
     // watch; the handle was created from the config alone and does not.
     handle.sync(config, this.#extraWatched.keys())
+    for (const path of await this.#changedSinceRead(config)) handle.notice(path)
     return handle
+  }
+
+  /**
+   * What was saved after the last build had begun to read.
+   *
+   * A session builds once and then starts to watch, and a watcher reports
+   * nothing from before it is ready. A page saved while the first build ran, a
+   * matter of seconds on a large site, kept its old version until it was saved
+   * again.
+   */
+  async #changedSinceRead(config: ResolvedConfig): Promise<string[]> {
+    if (this.#contentReadAt === 0) return []
+    const changed: string[] = []
+    const check = (paths: readonly string[], since: number): Promise<unknown> =>
+      mapLimit(paths, 64, async path => {
+        const info = await stat(path).catch(() => undefined)
+        // ctime as well, because a file moved into place keeps its mtime, and
+        // not alone, because Deno rounds it down to the second. A stamp is
+        // finer than the clock it is compared with, by up to a millisecond.
+        if (info && Math.max(info.mtimeMs, info.ctimeMs) > since + 1) changed.push(path)
+      })
+
+    await check([config.configPath, ...config.configDeps], this.#configReadAt)
+    await check([...this.#failedWatch.keys()], this.#contentReadAt)
+    for (const collection of Object.values(config.collections)) {
+      const { name, directory } = collection
+      if (directory === undefined) continue
+      const files = await matchFiles(collection).catch(() => [])
+      await check(
+        files.map(file => join(directory, file)),
+        this.#contentReadAt
+      )
+      const present = new Set(files.map(toPosix))
+      for (const file of this.#previous.get(name)?.keys() ?? []) {
+        if (!present.has(file)) changed.push(join(directory, file))
+      }
+    }
+    for (const entry of [...this.#cache.values()].flat()) {
+      const deps = [...(entry.assetDeps ?? []), ...(entry.watchDeps ?? [])]
+      if (deps.length > 0 && (await this.#assets.changed(deps))) {
+        changed.push(...deps.map(dep => dep.path))
+      }
+    }
+    return changed
   }
 
   /**
@@ -532,8 +621,12 @@ export class Builder {
 
   async close(): Promise<void> {
     this.#abort.abort()
-    await this.#watchHandle?.close()
-    this.#watchHandle = undefined
+    const watching = this.#watching
+    this.#watching = undefined
+    // One that is still starting has nothing to close yet.
+    const handle = await watching?.catch(() => undefined)
+    await handle?.close()
+    if (this.#watchHandle === handle) this.#watchHandle = undefined
   }
 
   /**
@@ -599,8 +692,8 @@ export class Builder {
    * it recorded. The files it declared are still watched: one of them is often
    * the reason, and mending it did nothing until the document was saved too.
    */
-  #forgetFailed(collection: string, id: string): void {
-    const key = refKey(collection, id)
+  #forgetFailed(collection: string, meta: DocumentMeta): void {
+    const key = ownerKey(collection, meta)
     for (const path of this.#watchFor.get(key) ?? []) this.#failedWatch.set(path, collection)
     this.#refsFor.delete(key)
     this.#watchFor.delete(key)
@@ -618,8 +711,9 @@ export class Builder {
     for (const absolute of changed) {
       for (const collection of Object.values(config.collections)) {
         if (!collection.directory) continue
-        const rel = relative(collection.directory, absolute)
-        if (!rel.startsWith('..') && !isAbsolute(rel)) out.add(toPosix(rel))
+        if (isWithin(collection.directory, absolute)) {
+          out.add(relPosix(collection.directory, absolute))
+        }
       }
     }
     return out
@@ -631,6 +725,7 @@ export class Builder {
     this.#previous.clear()
     this.#sourceDiagnostics.clear()
     this.#leftOut.clear()
+    this.#recordsIn.clear()
     this.#cleanRecords = new WeakMap()
     this.#emitStats = undefined
     this.#transformCache = undefined
@@ -761,14 +856,16 @@ export class Builder {
     const cached = cachedEntries
     const cacheHits = collected.unchanged.length
 
-    const parsedGroups = await mapLimit(collected.files, config.concurrency, async file =>
-      this.#processFile(file, collection, config, diagnostics, stack)
-    )
-
+    // Before any document runs: one that names a draft deleted since was told
+    // to publish it.
     this.#dropGoneDrafts(collection.name, [
       ...collected.files.map(f => f.relativePath),
       ...collected.unchanged
     ])
+
+    const parsedGroups = await mapLimit(collected.files, config.concurrency, async file =>
+      this.#processFile(file, collection, config, diagnostics, stack)
+    )
 
     const fresh = parsedGroups.flat()
     this.#replayDiagnostics(
@@ -784,7 +881,9 @@ export class Builder {
     // version would silently survive into the output.
     const reusable = new Set(collected.unchanged)
     const entries: StoreEntry[] = cached.filter(e => reusable.has(e.meta.filePath))
-    this.#scanned += entries.length
+    for (const file of collected.unchanged) {
+      this.#scanned += this.#recordsIn.get(refKey(collection.name, file)) ?? 0
+    }
 
     // Reused documents never re-register their assets, so readopt them or the
     // copier will delete files the emitted HTML still points at. The same holds
@@ -803,25 +902,29 @@ export class Builder {
     // `a/index.md` and `a.md` both resolve to the id `a`. Emitting both would
     // have one module silently overwrite the other and leave a duplicate key in
     // the loader map — data loss reported as success.
-    const seen = new Map<string, string>()
-    const unique: StoreEntry[] = []
+    //
+    // The first by path is kept. The first in `entries` is whichever was
+    // reused, so an edit to one file turned the other into the document.
+    const kept = new Map<string, StoreEntry>()
+    const duplicates: StoreEntry[] = []
     for (const entry of entries) {
-      const first = seen.get(entry.id)
-      if (first !== undefined) {
-        diagnostics.add({
-          code: 'CM_DUPLICATE_ID',
-          severity: 'error',
-          message: `Duplicate document id "${entry.id}"`,
-          file: entry.meta.filePath,
-          collection: collection.name,
-          documentId: entry.id,
-          hint: `Already produced by "${first}". Rename one, or narrow the collection's \`include\`.`
-        })
-        continue
-      }
-      seen.set(entry.id, entry.meta.filePath)
-      unique.push(entry)
+      const first = kept.get(entry.id)
+      const wins = first === undefined || entry.meta.filePath < first.meta.filePath
+      if (wins) kept.set(entry.id, entry)
+      if (first !== undefined) duplicates.push(wins ? first : entry)
     }
+    for (const entry of duplicates) {
+      diagnostics.add({
+        code: 'CM_DUPLICATE_ID',
+        severity: 'error',
+        message: `Duplicate document id "${entry.id}"`,
+        file: entry.meta.filePath,
+        collection: collection.name,
+        documentId: entry.id,
+        hint: `Already produced by "${kept.get(entry.id)!.meta.filePath}". Rename one, or narrow the collection's \`include\`.`
+      })
+    }
+    const unique = [...kept.values()]
 
     // Stable by id so output is byte-reproducible, then the user's sort.
     unique.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
@@ -844,10 +947,16 @@ export class Builder {
 
     const finalEntries = unique
     this.#cache.set(collection.name, finalEntries)
+    // A failed document leaves no entry, so its file is read again. A data file
+    // still had the entries of its other records: one whose reference was
+    // missing stayed an error after the document it names had been added.
+    const settled = finalEntries.filter(
+      e => !this.#unfinished.has(refKey(collection.name, e.meta.filePath))
+    )
     this.#previous.set(
       collection.name,
       new Map(
-        finalEntries.map(
+        settled.map(
           e => [e.meta.filePath, { mtimeMs: e.mtimeMs, size: e.size, digest: e.digest }] as const
         )
       )
@@ -1056,7 +1165,7 @@ export class Builder {
         }
         // A reference() or resolve() into its own collection.
         const own = byId(all).get(ref.id)
-        if (!own || (ref.digest !== 'exists' && selfDigest(own) !== ref.digest)) return true
+        if (refChanged(ref.digest, own, selfDigest)) return true
         continue
       }
 
@@ -1076,7 +1185,7 @@ export class Builder {
       // at all, and every document holding a reference was built again each
       // time.
       const found = entryIndex(target.entries).get(ref.id)
-      if (!found || (ref.digest !== 'exists' && found.emitKey !== ref.digest)) return true
+      if (refChanged(ref.digest, found, entry => entry.emitKey)) return true
     }
     return false
   }
@@ -1200,6 +1309,11 @@ export class Builder {
     const processed: string[] = []
     const reusedSources: string[] = []
 
+    this.#dropGoneDrafts(
+      collection.name,
+      loaded.records.map(record => metaForRecord(record, collection).filePath)
+    )
+
     // Validating and transforming records is CPU-bound, exactly like the file
     // path. How many requests a loader makes is the loader's own business.
     const results = await mapLimit(loaded.records, config.concurrency, async record => {
@@ -1243,7 +1357,6 @@ export class Builder {
       return await this.#processRecord(record, collection, config, diagnostics, stack)
     })
     this.#replayDiagnostics(collection.name, diagnostics, processed, reusedSources)
-    this.#dropGoneDrafts(collection.name, [...processed, ...reusedSources])
 
     for (const entry of results) if (entry) entries.push(entry)
     entries.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
@@ -1348,7 +1461,7 @@ export class Builder {
    */
   #adopt(collection: ResolvedCollection, entry: StoreEntry, diagnostics: DiagnosticBag): void {
     try {
-      this.#assets.adopt(refKey(collection.name, entry.id), entry.assets ?? [], entry.assetDeps)
+      this.#assets.adopt(ownerKey(collection.name, entry.meta), entry.assets ?? [], entry.assetDeps)
     } catch (error) {
       if (!(error instanceof AssetNameCollisionError)) throw error
       diagnostics.add({
@@ -1386,7 +1499,9 @@ export class Builder {
     }
 
     const policy = config.onValidationError
-    const result = await this.#time('validate', () => validate(collection.schema, raw))
+    const result = await this.#time('validate', () =>
+      validateWithBody(collection.schema, raw, injectedBody)
+    )
     const draft = this.#isDraft(collection, result, raw, meta, diagnostics)
     const leaveOut = draft === true && !config.drafts
     this.#recordDrafts(collection.name, source, leaveOut ? [record.id] : [])
@@ -1435,7 +1550,7 @@ export class Builder {
         stack
       )
       if (transformed === undefined) {
-        this.#forgetFailed(collection.name, record.id)
+        this.#forgetFailed(collection.name, meta)
         return undefined
       }
       data = transformed
@@ -1444,7 +1559,7 @@ export class Builder {
       return undefined
     }
 
-    const ownerId = refKey(collection.name, record.id)
+    const ownerId = ownerKey(collection.name, meta)
     const owned = this.#assets.ownedBy(ownerId)
     const assetDeps = owned.length === 0 ? undefined : this.#assets.dependencies(ownerId)
     const refDeps = dedupeRefs(this.#refsFor.get(ownerId))
@@ -1458,12 +1573,7 @@ export class Builder {
       id: record.id,
       collection: collection.name,
       digest: record.digest,
-      emitKey: cacheKey(
-        record.digest,
-        ...(assetDeps ?? []).map(d => d.digest),
-        ...(refDeps ?? []).map(r => `${r.collection}/${r.id}@${r.digest}`),
-        ...(watchDeps ?? []).map(w => `${w.path}@${w.digest}`)
-      ),
+      emitKey: emitKeyOf(meta, assetDeps, refDeps, watchDeps),
       data,
       meta,
       mtimeMs: 0,
@@ -1505,8 +1615,14 @@ export class Builder {
         const records = this.#loaded.get(collection.name) ?? []
         const docs = await mapLimit(records, config.concurrency, async record => {
           const raw: Record<string, unknown> = copyPlain({ ...record.data })
-          if (record.body !== undefined && !(BODY_FIELD in raw)) raw[BODY_FIELD] = record.body
-          const result = await this.#time('validate', () => validate(collection.schema, raw))
+          let injectedBody: string | undefined
+          if (record.body !== undefined && !(BODY_FIELD in raw)) {
+            raw[BODY_FIELD] = record.body
+            injectedBody = BODY_FIELD
+          }
+          const result = await this.#time('validate', () =>
+            validateWithBody(collection.schema, raw, injectedBody)
+          )
           if (!result.ok) return undefined
           const meta = metaForRecord(record, collection)
           // Not reported here: the record itself is processed too, and is.
@@ -1547,8 +1663,8 @@ export class Builder {
     const config = this.#config!
     const refs: { collection: string; id: string; digest: string }[] = []
     const watchFiles: string[] = []
-    this.#refsFor.set(refKey(collection.name, documentMeta.id), refs)
-    this.#watchFor.set(refKey(collection.name, documentMeta.id), watchFiles)
+    this.#refsFor.set(ownerKey(collection.name, documentMeta), refs)
+    this.#watchFor.set(ownerKey(collection.name, documentMeta), watchFiles)
 
     const targetOf = async (
       ref: CollectionRef
@@ -1576,6 +1692,7 @@ export class Builder {
         const all = await this.#validatedDocuments(collection, config, diagnostics)
         const own = byId(all).get(id)
         if (!own) {
+          refs.push({ collection: collection.name, id, digest: 'missing' })
           throw new MissingReferenceError(
             collection.name,
             id,
@@ -1593,6 +1710,9 @@ export class Builder {
       const { name, result } = await targetOf(ref)
       const found = entryIndex(result.entries).get(id)
       if (!found) {
+        // For a transform that catches this and goes on without the document:
+        // adding it is a change to that one as well.
+        refs.push({ collection: name, id, digest: 'missing' })
         // Existence is checked for scalars AND lists. Contentlayer validates
         // only the scalar case and ships `// TODO also check for references in
         // lists`, so a broken list reference passes silently.
@@ -1689,7 +1809,10 @@ export class Builder {
           await mkdir(dirname(target), { recursive: true })
           await writeFile(target, content)
         }
-        return target
+        // Relative, because a transform often stores it: an absolute path put
+        // the build machine's directories into the output, and made two
+        // checkouts of one project disagree.
+        return relPosix(config.root, target)
       },
       addWatchFile: path => {
         watchFiles.push(resolve(directoryOf(documentMeta, collection, config), path))
@@ -1720,9 +1843,9 @@ export class Builder {
   } {
     const config = this.#config!
     const mdxCompiler = config.mdx
-    const ownerId = `${collection.name}\u0000${documentMeta.id}`
+    const ownerId = ownerKey(collection.name, documentMeta)
 
-    const register = async (url: string) => {
+    const register = async (url: string, what: 'Asset' | 'Image' = 'Asset') => {
       const { path: rawPath, suffix } = splitUrl(url)
       if (!isRelativeUrl(rawPath)) return undefined
       const ext = extname(rawPath).toLowerCase()
@@ -1750,13 +1873,21 @@ export class Builder {
         throw new OutsideRootError(url, sourcePath)
       }
 
-      return await this.#assets.register({
-        sourcePath,
-        template: config.output.assetsName,
-        base: config.output.assetsBase,
-        suffix,
-        ownerId
-      })
+      try {
+        return await this.#assets.register({
+          sourcePath,
+          template: config.output.assetsName,
+          base: config.output.assetsBase,
+          suffix,
+          ownerId
+        })
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+        // The document depends on the file not being there: adding it is what
+        // the author does next, and nothing was waiting for it.
+        services.addWatchFile(sourcePath)
+        throw new MissingAssetError(what, url, relPosix(config.root, sourcePath))
+      }
     }
 
     const measure = async (url: string): Promise<Image | undefined> =>
@@ -1766,7 +1897,7 @@ export class Builder {
       url: string,
       withPlaceholder: boolean
     ): Promise<{ image: Image; sourcePath: string } | undefined> => {
-      const registered = await register(url)
+      const registered = await register(url, 'Image')
       if (!registered) return undefined
       const { sourcePath } = registered
       const processor = config.images
@@ -1906,19 +2037,28 @@ export class Builder {
             }
           : {}),
         ...(position ? { frame: codeFrame(file.content, position) } : {}),
-        hint: `Parsed with the "${parser.name}" parser.`
+        hint:
+          (error as { hint?: string } | null)?.hint ?? `Parsed with the "${parser.name}" parser.`
       })
       return []
     }
 
+    // By what the file is, not by how many it holds: a list of one took the
+    // file's own id, so adding a second author renamed the first from
+    // `authors` to `authors[0]`, and every reference to it broke.
+    const many = Array.isArray(parsed)
     const records = Array.isArray(parsed) ? parsed : [parsed]
-    if (count) this.#scanned += records.length
+    if (count) {
+      this.#scanned += records.length
+      this.#recordsIn.set(refKey(collection.name, file.relativePath), records.length)
+    }
     const meta = metaFor(file, collection.directory ?? '')
+    // In a list, the first item with the key is not the one that is wrong.
+    const located = many ? '' : file.content
     const out: ParsedDocument[] = []
     const leftOut: string[] = []
 
     for (const [index, record] of records.entries()) {
-      const many = records.length > 1
       const id = many ? `${meta.id}[${index}]` : meta.id
       const raw: Record<string, unknown> = { ...record.data }
       // Remember whether WE injected the body, so it is never reported as an
@@ -1930,7 +2070,9 @@ export class Builder {
       }
 
       const policy = config.onValidationError
-      const result = await this.#time('validate', () => validate(collection.schema, raw))
+      const result = await this.#time('validate', () =>
+        validateWithBody(collection.schema, raw, injectedBody)
+      )
 
       // Before anything about the document is reported. A draft left out is
       // allowed to be half written: failing a production build over it would
@@ -1951,7 +2093,7 @@ export class Builder {
           for (const issue of result.issues) {
             // A validator reports the field path but knows nothing about the
             // file, so locate the key ourselves to get a caret on the line.
-            const at = issue.path ? findKeyPosition(file.content, issue.path) : undefined
+            const at = issue.path ? findKeyPosition(located, issue.path) : undefined
             diagnostics.add({
               code: 'CM_VALIDATION',
               // fail => error (build stops). warn/skip => warning (build
@@ -1976,7 +2118,7 @@ export class Builder {
       } else {
         reportUnknownFields(raw, result.value, injectedBody, {
           file: file.relativePath,
-          source: file.content,
+          source: located,
           schema: collection.schema,
           collection: collection.name,
           documentId: id,
@@ -2099,7 +2241,8 @@ export class Builder {
           stack
         )
         if (transformed === undefined) {
-          this.#forgetFailed(collection.name, pending.id)
+          this.#forgetFailed(collection.name, pending.meta)
+          this.#unfinished.add(refKey(collection.name, file.relativePath))
           continue
         }
         data = transformed
@@ -2108,7 +2251,7 @@ export class Builder {
         continue
       }
 
-      const ownerId = refKey(collection.name, pending.id)
+      const ownerId = ownerKey(collection.name, pending.meta)
       const owned = this.#assets.ownedBy(ownerId)
       const assetDeps = owned.length === 0 ? undefined : this.#assets.dependencies(ownerId)
       const refDeps = dedupeRefs(this.#refsFor.get(ownerId))
@@ -2120,14 +2263,7 @@ export class Builder {
         id: pending.id,
         collection: collection.name,
         digest: file.digest,
-        // Output depends on the source file, every asset it references, and
-        // every document it embedded.
-        emitKey: cacheKey(
-          file.digest,
-          ...(assetDeps ?? []).map(d => d.digest),
-          ...(refDeps ?? []).map(r => `${r.collection}/${r.id}@${r.digest}`),
-          ...(watchDeps ?? []).map(w => `${w.path}@${w.digest}`)
-        ),
+        emitKey: emitKeyOf(pending.meta, assetDeps, refDeps, watchDeps),
         data,
         meta: pending.meta,
         mtimeMs: file.mtimeMs,
@@ -2200,6 +2336,16 @@ function hintForUnknown(key: string, declared: readonly string[]): { hint?: stri
   return guess ? { hint: `Did you mean "${guess}"?` } : {}
 }
 
+/** A relative reference to a file that is not there. */
+class MissingAssetError extends Error {
+  override readonly name = 'MissingAssetError'
+  readonly hint: string
+  constructor(what: 'Asset' | 'Image', url: string, looked: string) {
+    super(`${what} not found relative to this document: ${url}`)
+    this.hint = `There is no file at ${looked}.`
+  }
+}
+
 /** A relative reference that escapes the project root. */
 class OutsideRootError extends Error {
   override readonly name = 'OutsideRootError'
@@ -2267,7 +2413,28 @@ export class MissingReferenceError extends Error {
 const DRAFTS_LEFT_OUT =
   'and this build leaves drafts out. Publish it, or include drafts with `--drafts` (the `drafts` option in an integration).'
 
+/**
+ * Is what a transform got from `resolve()` or `reference()` out of date?
+ *
+ * `recorded` is the digest of an embedded document, `exists` for a bare
+ * reference, or `missing` for one that was not there.
+ */
+function refChanged<T>(
+  recorded: string,
+  found: T | undefined,
+  digest: (found: T) => string
+): boolean {
+  if (found === undefined || recorded === 'missing') {
+    return (found === undefined) !== (recorded === 'missing')
+  }
+  return recorded !== 'exists' && digest(found) !== recorded
+}
+
 const refKey = (collection: string, id: string): string => `${collection}\u0000${id}`
+
+/** Its file as well as its id, which `a.md` and `a/index.md` share. */
+const ownerKey = (collection: string, meta: DocumentMeta): string =>
+  refKey(collection, `${meta.filePath}\u0000${meta.id}`)
 
 /**
  * Metadata for a record that has no file behind it.
@@ -2334,6 +2501,31 @@ function entryIndex(entries: readonly StoreEntry[]): Map<string, StoreEntry> {
     entryIndexes.set(entries, found)
   }
   return found
+}
+
+/**
+ * Everything a document's output depends on: which document it is, its source,
+ * every asset it references and every document it embedded.
+ *
+ * Which one, because `_meta` is output too. Keyed by content alone, a file
+ * renamed without an edit looked unchanged: a page listing the collection kept
+ * linking the old id, and `a.md` moved to `a/index.md` kept its old `_meta`,
+ * until the dev server was restarted.
+ */
+function emitKeyOf(
+  meta: DocumentMeta,
+  assets: StoreEntry['assetDeps'],
+  refs: StoreEntry['refDeps'],
+  watched: StoreEntry['watchDeps']
+): string {
+  return cacheKey(
+    meta.id,
+    meta.filePath,
+    meta.digest,
+    ...(assets ?? []).map(d => d.digest),
+    ...(refs ?? []).map(r => `${r.collection}/${r.id}@${r.digest}`),
+    ...(watched ?? []).map(w => `${w.path}@${w.digest}`)
+  )
 }
 
 const entryDigests = new WeakMap<readonly StoreEntry[], string>()

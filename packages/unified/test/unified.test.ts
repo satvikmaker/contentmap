@@ -67,3 +67,40 @@ describe('per-call options', () => {
     )
   })
 })
+
+describe('heading ids', () => {
+  it('names a heading that has no letters to make an id from', async () => {
+    // rehype-slug gives it `id=""`, so its entry in the contents linked to
+    // `#`, the top of the page.
+    const c = ctx('## 👍\n\n## Section\n\n## Next')
+
+    const html = await c.markdown()
+    const ids = [...html.matchAll(/ id="([^"]*)"/g)].map(match => match[1])
+    expect(ids).toEqual(['section-1', 'section', 'next'])
+    expect((await c.toc({ flat: true })).map(entry => entry.id)).toEqual(ids)
+  })
+
+  it('does not give out the id a heading has of its own', async () => {
+    const c = ctx(
+      '## Intro\n\n<h2 id="intro">Start</h2>\n\n## Intro\n\n## Intro 1',
+      unifiedRenderer({ allowDangerousHtml: true })
+    )
+    const ids = [...(await c.markdown()).matchAll(/<h2 id="([^"]*)"/g)].map(match => match[1])
+    expect(ids).toEqual(['intro-2', 'intro', 'intro-1', 'intro-1-1'])
+
+    const both = ctx(
+      '<h2 id="section">One</h2>\n\n## Section\n\n## 👍',
+      unifiedRenderer({ allowDangerousHtml: true })
+    )
+    expect((await both.toc({ flat: true })).map(entry => entry.id)).toEqual([
+      'section',
+      'section-1',
+      'section-2'
+    ])
+  })
+
+  it('leaves an empty id on anything else as it was written', async () => {
+    const c = ctx('<a id="">x</a>', unifiedRenderer({ allowDangerousHtml: true }))
+    expect(await c.markdown()).toContain('<a id="">x</a>')
+  })
+})

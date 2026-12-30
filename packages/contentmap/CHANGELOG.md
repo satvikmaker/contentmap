@@ -1,5 +1,95 @@
 # contentmap
 
+## 2.0.0
+
+### Major Changes
+
+- 3453bbf: `--outdir` and `--cache-dir` are relative to the directory the command runs in, as `--config` always was. Paths in the config are still relative to its root.
+
+  **Upgrading:** only a command that runs from another directory than the config's is affected, such as `contentmap build -c apps/web/contentmap.config.ts -o .contentmap`. Write `-o apps/web/.contentmap`.
+
+- bbb7357: `ctx.emitFile()` returns a path relative to the project root (`.contentmap/files/card.png`), with forward slashes on every system. It returned an absolute path, and a document that stored it carried a directory of the machine that built it.
+
+  **Upgrading:** code that opens the file with the returned path needs `path.resolve(root, file)`, unless it runs in the project root.
+
+- a8ff1c7: Heading ids keep every letter of the word. In Hindi, Thai, Japanese and other scripts the marks that carry vowels were removed with the accents, so `## ガイド` got the id of another word, and a Hindi heading lost its vowels. Korean ids are written as typed. `snake_case` keeps its underscore, and an HTML tag in a heading no longer ends up in its id (`Press <kbd>Esc</kbd>` was `press-kbdesckbd`). Ids of other headings do not change.
+
+  **Upgrading:** links to such headings from outside the site, and any you typed by hand, need the new id. A table of contents from `ctx.toc()` follows by itself.
+
+- ff58189: A syntax error in a `.jsonc` file is an error, with its line. What the parser could make of the file was used before: one that was cut off in the middle, or had a key without quotes, lost fields and the build passed. Comments and trailing commas are still fine.
+
+  **Upgrading:** correct the files the build names. The usual mistakes are a missing comma and a key without double quotes.
+
+- 29a30a4: A data file whose top level is a list always numbers its documents. A list of one gave the file's own id, so adding a second author renamed the first from `authors` to `authors[0]` and broke every reference to it.
+
+  **Upgrading:** where a reference names a document from a one-item list file, add `[0]`: `authors` becomes `authors[0]`. A broken reference fails the build and names the id.
+
+- eb80424: Frontmatter that is not closed, or that begins below an empty line, is an error. It was taken for the text of the page, without a word: the fields were printed on it, and `draft: true` among them did not keep it from being published. A Markdown file may still begin with a rule; only one with a field on the very next line is read as frontmatter that was meant.
+
+  **Upgrading:** correct the files the build names. If one does begin with a rule and then a line such as `Note: …`, put an empty line between them.
+
+- 6733d19: `http()` no longer sends a credential to another host when the server redirects there. `fetch` drops `Authorization` and `Cookie` by itself in that case, but a key in a header of its own, such as `X-Api-Key`, was passed on to whichever host the answer named.
+
+  **Upgrading:** if an API you load from redirects to another host that needs the key, set `url` to that address.
+
+- 5195b2a: Removed, both deprecated since 1.3: `format: 'both'`, which wrote what `'modules'` writes, and the type aliases for names that 1.2 got wrong, such as `Releas` for `releases`.
+
+  **Upgrading:** use `format: 'modules'` or leave the option out, and import the type by its new name (`Release`).
+
+- eb80424: The CLI refuses an argument it does not know, as it does a flag. It ignored them, so `pnpm build -- --drafts`, which hands on the `--` as well, built without the drafts and did not say so.
+
+  **Upgrading:** remove what the message names. With pnpm, pass a flag without the `--`: `pnpm build --drafts`.
+
+### Minor Changes
+
+- ac1349c: New package `@contentmap/language-server`: completion, hover and checks for the frontmatter of Markdown and MDX files, from the schemas in your config, in any editor that speaks the Language Server Protocol. A VS Code extension around it is in `editors/vscode`.
+
+  - It offers the fields a document does not have yet and the values a field accepts, and in an empty file the whole block with every required field.
+  - It marks what the build would refuse or drop, as strictly as your `onValidationError` and `onUnknownField` say, and renames a misspelt field.
+  - It never runs your config: each build now also writes `.contentmap/json-schema/schema-map.json`, which says which files each schema is for.
+
+### Patch Changes
+
+- 4a71447: A dev session follows a content folder that is replaced in one step, as `git checkout` or a sync tool can do. On Linux it went on watching the deleted one, so new files and edits were not seen until it was started again.
+- 2c8b336: An async zod transform that throws fails its document, with the file named. It ended the whole process with a bare stack trace. Such transforms also run once for each document now, not twice.
+- 349ca5e: Running `contentmap build` while `contentmap dev` is running no longer removes the drafts from the dev session. The build rewrote the files without them, and the dev session did not notice that they had been replaced. It writes its own again with the next rebuild.
+- 282db1f: Renaming a document or an image so that only the case changes, such as `about.md` to `About.md`, no longer deletes its output on macOS and Windows. The build wrote the new file over the old one, then removed it as a leftover, and reported success: the index imported a module that was not there, and the image was missing from the public folder.
+- 130373c: A transform that catches a failed `ctx.resolve()`, `ctx.resolveMany()` or `ctx.reference()` and shows a fallback now runs again when the document it asked for is added. In a dev session, the fallback stayed until the page itself was saved.
+- c19624d: Editing a plain JavaScript, CommonJS or JSON file that the config imports, such as a `remark-plugin.js` or a `site.json`, now takes effect in a dev session. It logged "config changed, reloading" and rebuilt with the version from when the session began; only TypeScript imports were read again. A syntax error in such a file is reported now, too.
+- babbe59: The JSON Schemas for editors describe a field that is converted first by what it accepts: `z.coerce.number()`, `z.preprocess()` and `.catch()`. zod describes the result, so an editor marked `rating: "5"` in a data file, which the build accepts, and called a field with a `.catch()` missing. The values of an enum are still offered.
+- 1446afb: In a dev session, a record of a data file that failed because of something outside the file, such as a reference to a document that did not exist yet, is tried again once that changes. The file counted as built because its other records were, so the error stayed until the data file itself was saved.
+- b6aa445: After a draft is deleted, a page that still refers to it is no longer told that the document "is a draft" and to publish it. In a dev session the first rebuild said so about a file that was gone.
+- ddbfd2b: Errors point at the right place in more files:
+
+  - A wrong `title` was shown at the first `title:` of any depth, such as `seo.title` above it or a line of text in a block scalar. An item of a YAML list could be shown at another item.
+  - A syntax error in TOML frontmatter, in JSON frontmatter or in a `.json` file had no line. A wrong field in TOML frontmatter had none either.
+  - The caret was too far left on a line with tabs, and on a very long line, such as a minified JSON file, the part it pointed at was not shown.
+
+- 5cc9a8c: When two files have one id, such as `a.md` and `a/index.md`, the first by path is now the one that is kept, on every build. In a dev session, an edit to one of them could turn the other into the document. The kept page could also be recorded with the references of its duplicate, so that after the duplicate was deleted, an edit to an author it embeds no longer reached it.
+- 4cc04a6: When an edited config imports a new file and cannot be loaded or built because of a mistake in it, correcting that file is enough in a dev session. The new file was not watched yet, so nothing happened until the config itself was saved again.
+- 03c55c1: A request of `http()` that fails says why, for example `fetch failed: getaddrinfo ENOTFOUND api.example.com`. It said `fetch failed` for a wrong host name, a server that is not running and a bad certificate alike.
+- 66acb0b: `contentmap init` writes the `contentmap/generated` alias relative to the `baseUrl` of `tsconfig.json`, when it has one. With `"baseUrl": "./src"` the alias led to `src/.contentmap`, and the import was not found.
+- 2298c78: `contentmap init` leaves the comments of `tsconfig.json` alone. The file `tsc --init` writes has a line `// "paths": {}`, and the alias was put into it, which left a file that TypeScript and every bundler refused to read.
+- a1849f3: A transform declared to return an `interface` gives the collection that type. The generated type was `never`, so nothing read from such a document compiled, and `ctx.resolve(posts, id)` fell back to a document of unknown fields. A `type` alias of the same shape worked.
+- a031693: `contentmap build --json` and `check --json` print valid JSON when a config, a transform or a hook logs something. A `console.log` was printed to stdout before the report. It goes to stderr now.
+- aa106e9: `loadAll()` on a collection with `format: 'bundle'` takes time in proportion to the number of documents. It read through the whole index for each one: 40,000 documents took almost three seconds, and take about ten milliseconds now. `load()` in a loop gains the same.
+- f02b32a: An image or file that a document refers to and that does not exist is reported as `Asset not found relative to this document: ./cover.png`, with the place it was looked for, as the documentation says. It was the file system's own `ENOENT` with an absolute path. In a dev session, adding the file now builds the documents that wanted it, also when the file is outside the content folder or when the transform caught the error.
+- 7aa6134: A path given with `--config` (or the `config` option) that is not a file is reported as `No contentmap config at …`. It was an `ENOENT` with a piece of contentmap's own source code.
+- d238974: Files in `data-srcset`, `imagesrcset`, `xlink:href` and the `data` of an `<object>` are copied and rewritten like those in `src` and `srcset`.
+- 5bd161f: `builder.close()` ends every watch session the builder started. Two calls of `builder.watch()` at the same time each started a watcher, and a session that was still starting was not known to `close()`. The one left over built again on every save and kept the process from ending. An abort of `signal` while the session starts now ends it too, and `builder.watch()` starts a new session when the last one's handle was closed, where it returned the closed handle and nothing was watched.
+- 2c8b336: A heading no longer gets an id that another heading was given by hand. With `<h2 id="intro">` on the page, `## Intro` is `intro-1`. Both were `intro`, so a link led to whichever came first.
+- 95b57ef: `http()` notices an edit inside a `Set` or `Map` that `data` returns. The record counted as unchanged, so the page kept its old values. A `BigInt` in `data` no longer fails the collection.
+- 265ca3e: A failed request of `http()` does not print a credential of its URL that is percent-encoded, or one in a URL that is not complete, such as `/items?token=…`. Only the decoded value of a valid URL was masked.
+- 7cde878: In a dev session, renaming a document without editing it left its old id in every page that lists the collection with `ctx.documents()`, and moving `a.md` to `a/index.md` left the old `_meta` in place, until the server was restarted.
+- c4150de: A file saved while the first build of a dev session is still running is built. The session began to watch only after that build, so on a large site a page saved in its first seconds kept the old version until it was saved again. This applies to `contentmap dev` and to every integration, on Node, Bun and Deno.
+- a10c1c4: The number of documents read, in the summary line and in `scanned`, no longer drops on a rebuild when a data file holds a record that was invalid or a draft.
+- ba02990: A credential inside a `Set` or `Map` of a remote record stops the build, as one in a plain field does. The check did not look inside them, so the value was written to the output and to the remote cache.
+- 0679347: `sortBy()` sorts correctly when a document has `NaN` or an invalid `Date` in the field. One such document left the others out of order. They now come last in either direction, as `null` and `undefined` do.
+- 08f5f7d: A strict schema, such as `z.strictObject()`, `v.strictObject()` or an arktype with `'+': 'reject'`, does not have to declare `content`. contentmap adds the body to what it validates, so every Markdown file failed with `Unrecognized key: "content"`, a key that is not in the file. The body is still on `ctx.body`.
+- a46af90: A date in TOML without a time zone, such as `date = 2026-01-02T03:04:05`, is written as one instant, in UTC, as the build saw it and as YAML does it. The generated module left the zone out, so the site showed another time in each time zone it ran in. A time on its own, `07:32:00`, became an invalid date.
+- 2187c1e: The cache of `ctx.cache()` is read once per collection. Up to 64 documents start together, and each of them read and parsed the whole file. With a cache of 26 MB, a build that found everything cached used 1 GB of memory, and uses less than 400 MB now.
+- 810be07: A dev session goes on watching a folder or file that was deleted and comes back, and one that was not there when it started. After a `git checkout` of a branch without the content folder and back, or when the folder was created after `contentmap dev`, no edit in it was noticed until the session was restarted. The same goes for the config, its imports and files named with `ctx.addWatchFile()`.
+
 ## 1.6.0
 
 ### Minor Changes

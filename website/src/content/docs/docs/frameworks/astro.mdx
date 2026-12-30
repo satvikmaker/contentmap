@@ -104,7 +104,9 @@ contentmap: no collection named "post". Known: posts, authors
 
 - [Drafts](/contentmap/docs/guides/drafts/): in the store under `astro dev`, left out of `astro build`. If you override that with the `drafts` option, pass the same value to every `contentmapLoader()`, because they share one build.
 
-With no `root` or `config`, the loader looks for `contentmap.config.ts` in Astro's project root. Before 1.3.0 it used the directory the command was started from.
+With no `root` or `config`, the loader looks for `contentmap.config.ts` in Astro's project root. A relative `root` or `config` starts from there too; before 2.0 it started from the directory the command was run in.
+
+Astro's `refreshContent()`, called from a webhook say, fetches every remote collection again, whatever its [`revalidate`](/contentmap/docs/guides/remote-content/).
 
 ### Options
 

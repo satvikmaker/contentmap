@@ -44,9 +44,18 @@ export const fixtureTest = test.extend<{ fixture: Fixture }>({
         return await readFile(join(dir, relative), 'utf8')
       }
     })
-    // maxRetries: the OS can still be releasing handles from a watcher that
-    // has only just closed.
-    await rm(raw, { recursive: true, force: true, maxRetries: 5 })
+    // The OS can still be releasing handles from a watcher that has only just
+    // closed, and a dev session a test does not wait for may write one file
+    // more. Not left to `maxRetries` alone, which Deno does not have.
+    for (let left = 5; ; left--) {
+      try {
+        await rm(raw, { recursive: true, force: true, maxRetries: 5 })
+        break
+      } catch (error) {
+        if (left === 0) throw error
+        await new Promise(resolve => setTimeout(resolve, 100))
+      }
+    }
   }
 })
 

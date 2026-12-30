@@ -113,6 +113,12 @@ describe('html derivations', () => {
     expect(ids).toEqual(['a', 'a-1', 'a-1-1', 'a-2'])
   })
 
+  it('never derives an id that a heading has of its own', () => {
+    const ids = (html: string) => htmlToHeadings(html).map(h => h.id)
+    expect(ids('<h2 id="intro">Intro</h2><h2>Intro</h2>')).toEqual(['intro', 'intro-1'])
+    expect(ids('<h2>Intro</h2><h2 id="intro">Start</h2>')).toEqual(['intro-1', 'intro'])
+  })
+
   it('extracts headings and prefers an id the renderer emitted', () => {
     const html = '<h2 id="custom">One</h2><h3>Two Words</h3>'
     expect(htmlToHeadings(html)).toEqual([
@@ -136,6 +142,20 @@ describe('slugify', () => {
   })
   it('keeps non-latin scripts', () => {
     expect(slugify('日本語')).toBe('日本語')
+  })
+  it.each([
+    // Without its marks each of these is another word, or none.
+    ['ガイド', 'ガイド'],
+    ['हिन्दी में लिखें', 'हिन्दी-में-लिखें'],
+    ['ภาษาไทยที่นี่', 'ภาษาไทยที่นี่'],
+    // The composed syllables a keyboard types, not the letters NFKD makes.
+    ['한국어 안내', '한국어-안내'],
+    ['snake_case option', 'snake_case-option'],
+    // Marks that say nothing: an emoji's style, and a keycap's frame.
+    ['❤️ Love', 'love'],
+    ['1️⃣ First', '1-first']
+  ])('%s -> %s', (text, id) => {
+    expect(slugify(text)).toBe(id)
   })
 })
 

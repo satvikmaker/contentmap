@@ -79,6 +79,31 @@ describe('mdx through a real build', () => {
     expect(diagnostic?.message).toMatch(/\(5:1-5:11\)/)
   })
 
+  fixtureTest('names the line of anything that does not parse', async ({ fixture }) => {
+    // Only an unclosed tag had its place in the message. For a stray brace,
+    // the likeliest slip of all, the report was "Could not parse expression
+    // with acorn" and the name of the file.
+    await fixture.write('contentmap.config.ts', CONFIG)
+    const broken = {
+      'brace.mdx': 'Costs {1 +}',
+      'open.mdx': 'Hi {there',
+      'tag.mdx': 'Hi <a:b:c>',
+      'export.mdx': 'export const a = 1,,'
+    }
+    for (const [name, body] of Object.entries(broken))
+      await fixture.write(`content/${name}`, `---\ntitle: Broken\n---\n\n${body}\n`)
+
+    const { diagnostics } = await createBuilder({ root: fixture.dir }).build()
+
+    const places = diagnostics.map(d => [d.file, /\((\d+:\d+)\)$/.exec(d.message)?.[1]])
+    expect(Object.fromEntries(places)).toEqual({
+      'brace.mdx': '5:11',
+      'open.mdx': '5:10',
+      'tag.mdx': '5:8',
+      'export.mdx': '5:20'
+    })
+  })
+
   fixtureTest('fails a relative import with what to do instead', async ({ fixture }) => {
     // Compiled, it would import from the build machine's content directory
     // when the page renders, wherever that is.

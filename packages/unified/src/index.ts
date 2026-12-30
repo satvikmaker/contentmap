@@ -107,10 +107,67 @@ async function build(options: UnifiedOptions): Promise<Processor> {
     })) as unknown as { default: Plugin }
     processor.use(mod.default)
   }
-  if (options.headingIds ?? true) processor.use(rehypeSlug)
+  if (options.headingIds ?? true) processor.use(noteOwn).use(rehypeSlug).use(settle)
   for (const plugin of options.rehypePlugins ?? []) add(processor, plugin)
   processor.use(rehypeStringify, { allowDangerousHtml: options.allowDangerousHtml ?? false })
   return processor.freeze()
+}
+
+interface HastNode {
+  tagName?: string
+  properties?: { id?: unknown }
+  children?: HastNode[]
+}
+
+const isHeading = ({ tagName }: HastNode): boolean => /^h[1-6]$/.test(tagName ?? '')
+
+/** The headings of a document that had an id before rehype-slug gave out any. */
+const own = new WeakMap<object, Set<HastNode>>()
+
+function noteOwn() {
+  return (tree: unknown): void => {
+    const named = new Set<HastNode>()
+    const visit = (node: HastNode): void => {
+      if (isHeading(node) && node.properties?.id) named.add(node)
+      node.children?.forEach(visit)
+    }
+    visit(tree as HastNode)
+    own.set(tree as object, named)
+  }
+}
+
+/**
+ * Another id for a heading whose own leads nowhere, or somewhere else.
+ *
+ * rehype-slug gives one of an emoji or punctuation alone `id=""`, which
+ * nothing can link to: it is `section`, as the markdown renderer has it. And
+ * it does not look at the ids headings came with, so `## Intro` and
+ * `<h2 id="intro">` had the same one. Either gets the next number that is free.
+ */
+function settle() {
+  return (tree: unknown): void => {
+    const named = own.get(tree as object) ?? new Set()
+    const theirs = new Set([...named].map(node => node.properties?.id))
+    const taken = new Set<unknown>()
+    const again: { id?: unknown }[] = []
+    const visit = (node: HastNode): void => {
+      const { properties } = node
+      if (properties?.id !== undefined) {
+        const clashes = properties.id === '' || theirs.has(properties.id)
+        if (isHeading(node) && !named.has(node) && clashes) again.push(properties)
+        else taken.add(properties.id)
+      }
+      node.children?.forEach(visit)
+    }
+    visit(tree as HastNode)
+    for (const properties of again) {
+      const base = properties.id === '' ? 'section' : String(properties.id)
+      let id = base
+      for (let n = 1; taken.has(id); n++) id = `${base}-${n}`
+      taken.add(id)
+      properties.id = id
+    }
+  }
 }
 
 /** Do these set every option to the same value? */

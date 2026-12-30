@@ -74,10 +74,10 @@ where(predicate: Partial<Pick<T, I>>): Query<T, K, I>
 where(predicate: (doc: Pick<T, I>) => boolean): Query<T, K, I>
 ```
 
-Keeps the rows that match. An object matches when every key in it is strictly equal (`===`) to the row's value. A function receives the whole index row, whatever was selected.
+Keeps the rows that match. An object matches when every key in it is equal to the row's value: by `===`, or by time for a `Date`. A function receives the whole index row, whatever was selected.
 
 :::caution
-The object form compares with `===`, so it never matches a `Date`, an array or an object, which are equal only to themselves. Use a function for those: `where(post => post.tags.includes('astro'))`.
+The object form never matches an array or an object, which are equal only to themselves. Use a function for those: `where(post => post.tags.includes('astro'))`.
 :::
 
 ### sortBy
@@ -86,13 +86,9 @@ The object form compares with `===`, so it never matches a `Date`, an array or a
 sortBy<F extends I>(field: F, direction?: 'asc' | 'desc'): Query<T, K, I>
 ```
 
-Sorts by one field, ascending by default. Values are compared with `<`, which orders numbers and `Date`s by value and strings by UTF-16 code unit, so `'Zebra'` sorts before `'apple'`. `null` and `undefined` sort last in either direction.
+Sorts by one field, ascending by default. Values are compared with `<`, which orders numbers and `Date`s by value and strings by UTF-16 code unit, so `'Zebra'` sorts before `'apple'`. `null`, `undefined`, `NaN` and an invalid `Date` sort last in either direction.
 
 The sort is stable: rows that compare equal keep their previous order, which is the collection's `sort`, or id order. Chain two `sortBy` calls for a secondary key, the secondary first.
-
-:::note
-Two `Date`s with the same time are not `===`, so they are not recognised as equal and their relative order is not guaranteed. If documents share a date and the order matters, sort by a string or number field as well, or order them with the collection's `sort` and leave the date out of the query.
-:::
 
 ### limit and skip
 
@@ -143,7 +139,7 @@ The `_meta.id` of each current row. For `generateStaticParams`, `getStaticPaths`
 groupBy<F extends I>(field: F): Map<T[F], Pick<T, K>[]>
 ```
 
-A `Map` from each value of `field` to the projected rows that have it, in row order. Groups on the full row, so the field need not be selected. Keys are compared as `Map` keys are, by identity for objects, so group by a string, number or boolean.
+A `Map` from each value of `field` to the projected rows that have it, in row order. Groups on the full row, so the field need not be selected. `Date`s with the same time share a group. Arrays and other objects are compared by identity, so each gets a group of its own.
 
 ```ts
 const byYear = posts.select('title', 'slug').groupBy('year')

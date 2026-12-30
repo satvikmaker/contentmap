@@ -18,7 +18,7 @@ Each stage below links to the source that implements it. Several of the design c
 
 contentmap looks for `contentmap.config.ts`, `.mts`, `.js` or `.mjs`, in that order, in the project root (the directory you run the command in), unless you name a file with `--config`. It never walks up into parent directories, so a package inside a monorepo cannot silently pick up the workspace's config.
 
-The config is loaded with Node's own `import()`, which strips TypeScript types natively, and falls back to [jiti](https://github.com/unjs/jiti) only when Node cannot handle the file. The import URL is cache-busted with a digest of the config's source and its local imports, so an edit always reloads it and identical content never leaks a second copy into Node's module registry. Its relative imports, one level deep and including `await import('./schema.ts')`, are recorded too, so `contentmap dev` reloads the config when you edit one.
+The config is loaded with Node's own `import()`, which strips TypeScript types natively, and falls back to [jiti](https://github.com/unjs/jiti) only when Node cannot handle the file. The import URL is cache-busted with a digest of the config's source and its local imports, so an edit always reloads it and identical content never leaks a second copy into Node's module registry. The local files it imports, directly or through one another and including `await import('./schema.ts')`, are recorded too, so `contentmap dev` reloads the config when you edit one.
 
 Then the config is checked before anything is read. Every collection needs a name that is a valid JavaScript identifier, because it becomes an export; names and generated type names must be unique; a collection has either `directory` and `include`, or a `loader`, never both; `schema` must implement Standard Schema; and a field cannot be listed in both `index` and `heavy`. A mistake here is a `ConfigError` naming the fix, not a confusing failure three stages later.
 
@@ -161,6 +161,7 @@ When a build finishes without errors, `afterBuild` hooks run with every document
     - index.js a `single` collection: the document itself, not a query
   - json-schema/
     - posts.json what a file of the collection may hold, for your editor
+    - schema-map.json which files each of these is for
   - index.js re-exports every collection
   - index.d.ts types, inferred from your config
   - package.json `{ "type": "module" }`, so Node never guesses CommonJS
@@ -174,7 +175,7 @@ When a build finishes without errors, `afterBuild` hooks run with every document
 
 ## The runtime
 
-`contentmap/runtime` is the only contentmap code that reaches your users. It has no dependencies and uses no `eval`, `Function` or `Proxy`, so it runs under a strict Content Security Policy and on React Native. Minified and gzipped it measured 795 bytes for 1.3.0 on 2026-12-09, against a 1,024-byte budget that CI enforces.
+`contentmap/runtime` is the only contentmap code that reaches your users. It has no dependencies and uses no `eval`, `Function` or `Proxy`, so it runs under a strict Content Security Policy and on React Native. Minified and gzipped it measured 838 bytes for 1.3.0 on 2026-12-09, against a 1,024-byte budget that CI enforces.
 
 `collection(index, modules)` returns a [`Query`](/contentmap/docs/reference/query-api/). `select`, `where`, `sortBy`, `limit` and `skip` each return a new query over the same index rows. None of them copies a row, and the fields `select` asks for are picked once, by the terminal method: `all()`, `first()`, `count()`, `ids()` or `groupBy()`. All of those read only the index.
 

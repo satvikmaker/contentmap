@@ -3,7 +3,7 @@
 - name: contentmap
   slug: contentmap
   group: Core
-  summary: The builder, the CLI and the 795-byte runtime. Parsers, validation, transforms, caching, watch mode, remote sources.
+  summary: The builder, the CLI and the 838-byte runtime. Parsers, validation, transforms, caching, watch mode, remote sources.
   install: npm i contentmap zod
 
 - name: '@contentmap/vite'
@@ -71,6 +71,24 @@
   group: Assets and search
   summary: Pagefind, Orama and MiniSearch indexes built from your collections, bodies searchable without being shipped.
   install: npm i @contentmap/search
+
+- name: '@contentmap/feed'
+  slug: feed
+  group: Assets and search
+  summary: RSS, Atom, JSON Feed, sitemap.xml and llms.txt from your collections, the same on every machine.
+  install: npm i @contentmap/feed
+
+- name: '@contentmap/git'
+  slug: git
+  group: Assets and search
+  summary: Created and updated dates, authors and history from git, through renames, and never a wrong date from a shallow clone.
+  install: npm i @contentmap/git
+
+- name: '@contentmap/language-server'
+  slug: language-server
+  group: Tooling
+  summary: Completion, hover and checks for frontmatter in VS Code, Neovim, Helix and any editor with LSP support, from your schemas.
+  install: npm i -D @contentmap/language-server
 
 - name: '@contentmap/migrate'
   slug: migrate

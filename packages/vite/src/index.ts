@@ -28,6 +28,7 @@ interface ViteServerLike {
   ws?: HotChannelLike
   hot?: HotChannelLike
   config?: { logger?: LoggerLike }
+  restart?(): Promise<void>
 }
 
 /** One environment's slice of the dev server: its graph, its runner, its channel. */
@@ -78,15 +79,13 @@ export interface ViteEnvLike {
  * Is this the server someone is writing content in front of?
  *
  * `command` alone does not say. `astro build` syncs its content through a
- * temporary Vite server, so "serve" means drafts in a production build;
- * `vite preview` serves one that is already built, and Vitest runs on a server
- * too. NODE_ENV tells them apart: Vite defaults it before any plugin runs, and
- * Astro and Vitest set their own.
+ * temporary Vite server, so "serve" means drafts in a production build, and
+ * Vitest runs on a server too. NODE_ENV tells them apart: Vite defaults it
+ * before any plugin runs, and Astro and Vitest set their own. `vite preview`
+ * never gets here.
  */
 function isDevServer(env: ViteEnvLike | undefined): boolean {
-  return (
-    env?.command === 'serve' && env.isPreview !== true && process.env['NODE_ENV'] === 'development'
-  )
+  return env?.command === 'serve' && process.env['NODE_ENV'] === 'development'
 }
 
 /**
@@ -126,11 +125,33 @@ export interface ContentmapPluginOptions extends BuilderOptions {
   logging?: boolean
 }
 
+/**
+ * A file on its way into place: contentmap writes `index.js.123.4.tmp` and
+ * renames it. For Vite's watcher that is a file to watch which is gone by
+ * then, and on Deno that ended the dev server with "Cannot add property
+ * watcherUnusable, object is not extensible".
+ */
+const TEMPORARY = /\.\d+\.\d+\.tmp$/
+
+/**
+ * What the `config` hook adds to the project's Vite config.
+ *
+ * Spelled out rather than `unknown`, which is not a Vite config: with it the
+ * plugin was not a Vite `Plugin`, and on Vite 5, 6 and 7 the `vite.config.ts`
+ * in the README failed `tsc`. Vite 8 takes nearly anything there, and is the
+ * version the type tests run against.
+ */
+export interface ViteConfigAdditions {
+  optimizeDeps: { exclude: string[] }
+  resolve: { alias: Record<string, string> }
+  server?: { watch: { ignored: RegExp[] } }
+}
+
 export interface VitePluginLike {
   name: string
   enforce?: 'pre' | 'post'
   sharedDuringBuild?: boolean
-  config?: (config: unknown, env?: ViteEnvLike) => unknown
+  config?: (config: unknown, env?: ViteEnvLike) => Promise<ViteConfigAdditions | undefined>
   configResolved?: (config: ResolvedViteConfig) => void | Promise<void>
   configureServer?: (server: ViteServerLike) => void | Promise<void>
   buildEnd?: () => void | Promise<void>
@@ -183,7 +204,9 @@ export function contentmap(options: ContentmapPluginOptions = {}): VitePluginLik
   let generatedDir: string | undefined
   let sessionKey: string | undefined
   let enabled = true
-  let held = false
+  let previewing = false
+  /** The session this instance holds a reference to. */
+  let held: string | undefined
   /** Under `vite build --watch`, where one bundle ending is not the end. */
   let bundling = false
   /** Dev servers this instance is serving. Two while one of them restarts. */
@@ -198,6 +221,11 @@ export function contentmap(options: ContentmapPluginOptions = {}): VitePluginLik
     // discovered here. Returning an alias whose target is still undefined makes
     // Vite's alias plugin reject the whole config.
     async config(userConfig: unknown, env?: ViteEnvLike) {
+      // `vite preview` serves a finished build and resolves no module. It
+      // built the content again, hooks and all, and did not start where the
+      // sources are not deployed beside the build.
+      previewing = env?.isPreview === true
+      if (previewing) return undefined
       const root =
         builderOptions.root ?? (userConfig as { root?: string } | undefined)?.root ?? process.cwd()
       const drafts = builderOptions.drafts ?? isDevServer(env)
@@ -228,13 +256,17 @@ export function contentmap(options: ContentmapPluginOptions = {}): VitePluginLik
       const runtime = resolveRuntime()
       if (runtime) alias['contentmap/runtime'] = runtime
 
+      // `watch: null` turns Vite's watcher off, and an object would turn it on.
+      const server = (userConfig as { server?: { watch?: unknown } } | undefined)?.server
       return {
         optimizeDeps: { exclude: ['contentmap/generated', 'contentmap/runtime'] },
-        resolve: { alias }
+        resolve: { alias },
+        ...(server?.watch === null ? {} : { server: { watch: { ignored: [TEMPORARY] } } })
       }
     },
 
     async configResolved(config: ResolvedViteConfig) {
+      if (previewing) return
       enabled = isEnabled ? isEnabled(config) : true
       if (!builder || !sessionKey) {
         const root = builderOptions.root ?? config.root
@@ -274,9 +306,12 @@ export function contentmap(options: ContentmapPluginOptions = {}): VitePluginLik
         session = { builder, build: builder.build(), refs: 0, reported: false }
       }
       sessions.set(key, session)
-      if (!held) {
+      if (held !== key) {
+        // An inline plugin is this instance on both sides of a restart, and
+        // may come back with another session than it had.
+        await release()
         session.refs += 1
-        held = true
+        held = key
       }
       const result = await session.build
       // `vite build` fails on exactly what makes `contentmap build` exit 1.
@@ -325,6 +360,14 @@ export function contentmap(options: ContentmapPluginOptions = {}): VitePluginLik
       const unsubscribe = builder.on(event => {
         if (event.type !== 'build:end') return
         if (live) report(server.config?.logger, event.result)
+        // The alias was read when the server started, and only a new server
+        // reads it again. Until then every import leads to the directory the
+        // config used to name, which nothing writes to any more.
+        if (live && server.restart && builder.config?.output.dir !== generatedDir) {
+          server.config?.logger?.info('contentmap: output.dir changed, restarting the server')
+          void server.restart()
+          return
+        }
         if (event.result.errors === 0 && logging) {
           server.config?.logger?.info(
             `contentmap: ${event.result.documents} document(s) in ${Math.round(event.result.durationMs)}ms`
@@ -373,13 +416,14 @@ export function contentmap(options: ContentmapPluginOptions = {}): VitePluginLik
     // Reference-counted, because Vite 6+ runs a build per environment and so
     // calls this more than once. Tearing the builder down on the first would
     // abort work the remaining environments are still doing.
-    if (!held || !sessionKey) return
-    held = false
-    const session = sessions.get(sessionKey)
+    if (held === undefined) return
+    const key = held
+    held = undefined
+    const session = sessions.get(key)
     if (!session) return
     session.refs -= 1
     if (session.refs > 0) return
-    sessions.delete(sessionKey)
+    sessions.delete(key)
     await session.builder.close()
   }
 }
@@ -396,8 +440,19 @@ async function watchContent(session: Session, logger: LoggerLike | undefined): P
   session.watching ??= (async () => {
     // A late subscriber is replayed the first build, reported already.
     let live = false
+    const started = session.builder.config?.output.dir
+    let told = started
     session.builder.on(event => {
-      if (live && event.type === 'build:end') report(logger, event.result)
+      if (!live || event.type !== 'build:end') return
+      report(logger, event.result)
+      // The alias was read when the build started, as in dev, and there is no
+      // server here to start again.
+      const dir = session.builder.config?.output.dir
+      if (dir === told) return
+      told = dir
+      if (dir !== started) {
+        warn(logger, '`output.dir` changed. Start `vite build` again to use the new directory.')
+      }
     })
     live = true
     await session.builder.watch()
@@ -521,11 +576,14 @@ async function requireConfig(root: string, options: BuilderOptions): Promise<voi
  */
 function warnings(logger: LoggerLike | undefined) {
   return (event: BuilderEvent): void => {
-    if (event.type !== 'log' || event.level !== 'warn') return
-    const text = `contentmap: ${event.message}`
-    if (logger?.warn) logger.warn(text)
-    else process.stderr.write(`${text}\n`)
+    if (event.type === 'log' && event.level === 'warn') warn(logger, event.message)
   }
+}
+
+function warn(logger: LoggerLike | undefined, message: string): void {
+  const text = `contentmap: ${message}`
+  if (logger?.warn) logger.warn(text)
+  else process.stderr.write(`${text}\n`)
 }
 
 /**

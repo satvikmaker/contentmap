@@ -12,7 +12,16 @@ const FILE = 'public/search.json'
 /** The title of `content/posts/unfinished.md`, in every example. */
 const DRAFT = 'Unfinished Draft'
 /** Where each framework puts the site it built. */
-const OUTPUT = { astro: 'dist', next: '.next', nuxt: '.output', webpack: 'dist' }
+const OUTPUT = {
+  astro: 'dist',
+  next: '.next',
+  nuxt: '.output',
+  'react-router': 'build',
+  sveltekit: '.svelte-kit/output',
+  'tanstack-start': 'dist',
+  vite: 'dist',
+  webpack: 'dist'
+}
 const app = basename(process.cwd())
 const [command] = process.argv.slice(2)
 
@@ -48,11 +57,17 @@ if (command === 'reset') {
   process.exit(2)
 }
 
-/** Every file under a directory, as one string. */
+/**
+ * Every file under a directory, as one string. Not the search index, which
+ * most frameworks copy from `public/`: it has every title in it, so a site of
+ * empty pages passed.
+ */
 async function textOf(dir) {
   const files = await readdir(dir, { recursive: true, withFileTypes: true })
   const texts = await Promise.all(
-    files.filter(f => f.isFile()).map(f => readFile(join(f.parentPath, f.name), 'utf8'))
+    files
+      .filter(f => f.isFile() && f.name !== basename(FILE))
+      .map(f => readFile(join(f.parentPath, f.name), 'utf8'))
   )
   return texts.join('\n')
 }

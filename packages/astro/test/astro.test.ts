@@ -1,6 +1,10 @@
 import { EventEmitter } from 'node:events'
+import { rm } from 'node:fs/promises'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { createServer as createVite } from 'vite'
 import { afterEach, beforeEach, describe, expect } from 'vitest'
 import { fixtureTest, type Fixture } from '../../contentmap/test/helpers.ts'
 import { contentmapLoader } from '../src/index.ts'
@@ -97,9 +101,57 @@ describe('the project directory', () => {
     await contentmapLoader().load(context as never)
     expect([...store.keys()]).toEqual(['a'])
   })
+
+  // Naming the config, or a directory, gave up Astro's root for the current
+  // directory: `astro build --root site` failed on a file that is there.
+  for (const options of [
+    { config: 'settings/contentmap.config.ts' },
+    { root: 'settings' },
+    { root: './settings', config: 'contentmap.config.ts' }
+  ]) {
+    fixtureTest(`is where ${JSON.stringify(options)} starts from`, async ({ fixture }) => {
+      await fixture.write('settings/contentmap.config.ts', config())
+      await fixture.write('settings/content/a.md', '---\ntitle: A\n---\nbody')
+      await fixture.write('elsewhere/.keep', '')
+      process.chdir(join(fixture.dir, 'elsewhere'))
+      const { context, store } = contextFor('posts', { root: fixture.dir })
+      await contentmapLoader(options).load(context as never)
+      expect([...store.keys()]).toEqual(['a'])
+    })
+  }
 })
 
 describe('dev', () => {
+  fixtureTest('does not watch files on their way into place', async ({ fixture }) => {
+    // With the watcher Astro really hands over, which is Vite's. Each generated
+    // file is written under another name and renamed; on Deno the watcher threw
+    // over the ones it was too late for, uncaught.
+    await seed(fixture)
+    const { watcher, close } = await createVite({
+      root: fixture.dir,
+      configFile: false,
+      logLevel: 'silent',
+      server: { middlewareMode: true, ws: false }
+    })
+    const seen: string[] = []
+    watcher.on('all', (_, path) => void seen.push(path))
+    const { context } = contextFor('posts', { watcher: watcher as never })
+    try {
+      await contentmapLoader({ root: fixture.dir }).load(context as never)
+      // One that stays, since the watcher is too late for most real ones.
+      const others = (): boolean => seen.some(path => path.endsWith('other.js'))
+      for (let tries = 0; tries < 20 && !others(); tries++) {
+        await fixture.write('.contentmap/posts/index.js.1.2.tmp', String(tries))
+        await fixture.write('.contentmap/posts/other.js', String(tries))
+        await until(others, 500)
+      }
+      expect(others()).toBe(true)
+      expect(seen.filter(path => path.endsWith('.tmp'))).toEqual([])
+    } finally {
+      await close()
+    }
+  })
+
   fixtureTest(
     'a re-sync rebuilds rather than storing the first build again',
     async ({ fixture }) => {
@@ -383,6 +435,94 @@ describe('dev', () => {
     }
   )
 
+  fixtureTest(
+    'updates every Astro collection made from one of contentmap’s',
+    async ({ fixture }) => {
+      // `posts` and `titles` in src/content.config.ts, both of
+      // `contentmapLoader({ collection: 'posts' })` with a schema each. The
+      // second to load took the place of the first, which kept the content
+      // `astro dev` had started with.
+      await seed(fixture)
+      const watcher = new FakeWatcher()
+      const loader = () => contentmapLoader({ root: fixture.dir, collection: 'posts' })
+      const posts = contextFor('posts', { watcher })
+      const titles = contextFor('titles', { watcher })
+      await loader().load(posts.context as never)
+      await loader().load(titles.context as never)
+
+      watcher.emit('add', await fixture.write('content/b.md', '---\ntitle: B\n---\nbody'))
+      expect(await until(() => titles.store.has('b'))).toBe(true)
+      expect(await until(() => posts.store.has('b'))).toBe(true)
+    }
+  )
+
+  fixtureTest(
+    'a document Astro’s schema rejects leaves the store as it was',
+    async ({ fixture }) => {
+      // The store was emptied first and filled one document at a time, up to
+      // the one that `schema` in src/content.config.ts refused. One bad title
+      // took the whole collection off the site until it was corrected.
+      await seed(fixture)
+      await fixture.write('content/b.md', '---\ntitle: B\n---\nbody')
+      const watcher = new FakeWatcher()
+      const { context, store, logged } = contextFor('posts', { watcher })
+      const parseData = async ({ data }: { data: Record<string, unknown> }) => {
+        if (String(data['title']).length > 10) throw new Error('title: too long')
+        return data
+      }
+      await contentmapLoader({ root: fixture.dir }).load({ ...context, parseData } as never)
+
+      watcher.emit('change', await fixture.write('content/a.md', '---\ntitle: Far too long\n---\n'))
+      expect(await until(() => logged.some(line => line.includes('title: too long')))).toBe(true)
+      expect([...store].map(([id, data]) => [id, data['title']])).toEqual([
+        ['a', 'A'],
+        ['b', 'B']
+      ])
+
+      watcher.emit('change', await fixture.write('content/a.md', '---\ntitle: Short\n---\n'))
+      expect(await until(() => store.get('a')?.['title'] === 'Short')).toBe(true)
+    }
+  )
+
+  fixtureTest('removing the last document empties the collection', async ({ fixture }) => {
+    await seed(fixture)
+    const watcher = new FakeWatcher()
+    const { context, store } = contextFor('posts', { watcher })
+    await contentmapLoader({ root: fixture.dir }).load(context as never)
+    await rm(join(fixture.dir, 'content/a.md'))
+    watcher.emit('unlink', join(fixture.dir, 'content/a.md'))
+    expect(await until(() => store.size === 0)).toBe(true)
+  })
+
+  fixtureTest('recovers when a remote collection fails to load at first', async ({ fixture }) => {
+    // A CMS that is down as `astro dev` starts. The loader gave up with "no
+    // collection named "news"", which there is, and before it listened for
+    // anything: the collection stayed away until the server was restarted.
+    await seed(fixture)
+    const good = await fixture.read('contentmap.config.ts')
+    const withNews = (load: string) =>
+      good.replace(
+        'export default defineConfig({ collections: { posts },',
+        `const news = defineCollection({
+  name: 'news', schema: z.object({ title: z.string() }),
+  loader: { name: 'cms', load() { ${load} } }
+})
+export default defineConfig({ collections: { posts, news },`
+      )
+    await fixture.write('contentmap.config.ts', withNews(`throw new Error('the CMS is down')`))
+    const watcher = new FakeWatcher()
+    const { context, store, logged } = contextFor('news', { watcher })
+    // What Astro kept from the last time.
+    store.set('one', { title: 'Last time' })
+    await contentmapLoader({ root: fixture.dir }).load(context as never)
+    expect(logged.join('\n')).toContain('the CMS is down')
+    expect(store.get('one')).toEqual({ title: 'Last time' })
+
+    const back = `return { fromCache: false, records: [{ id: 'one', data: { title: 'Back' } }] }`
+    watcher.emit('change', await fixture.write('contentmap.config.ts', withNews(back)))
+    expect(await until(() => store.get('one')?.['title'] === 'Back')).toBe(true)
+  })
+
   fixtureTest('loading again replaces its listener rather than adding one', async ({ fixture }) => {
     // A refresh that names this loader re-runs load() without Astro removing
     // the listeners first.
@@ -395,7 +535,111 @@ describe('dev', () => {
   })
 })
 
+describe('refreshContent()', () => {
+  fixtureTest('fetches remote content again, and hands on its context', async ({ fixture }) => {
+    // What an integration calls when a CMS says that something changed. The
+    // loader answered with an ordinary build, and a remote collection inside
+    // its `revalidate` window went on with the content it had.
+    let requests = 0
+    const server = createServer((_, response) => {
+      requests++
+      response.setHeader('content-type', 'application/json')
+      response.end(JSON.stringify([{ id: 'one', title: `Request ${requests}` }]))
+    })
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+    const { port } = server.address() as AddressInfo
+    await fixture.write(
+      'contentmap.config.ts',
+      `import { defineConfig, defineCollection, http } from ${JSON.stringify(SRC)}
+import { writeFileSync } from 'node:fs'
+import { z } from 'zod'
+const loader = http({ url: 'http://127.0.0.1:${port}/', id: item => item.id, revalidate: { seconds: 3600 } })
+const news = defineCollection({
+  name: 'news',
+  schema: z.object({ title: z.string() }),
+  loader: {
+    ...loader,
+    load(ctx) {
+      writeFileSync(${JSON.stringify(join(fixture.dir, 'context.json'))}, JSON.stringify(ctx.refreshContext ?? null))
+      return loader.load(ctx)
+    }
+  }
+})
+export default defineConfig({ collections: { news } })
+`
+    )
+    try {
+      const watcher = new FakeWatcher()
+      const loader = contentmapLoader({ root: fixture.dir })
+      const { context, store } = contextFor('news', { watcher })
+      const titles = () => [...store.values()].map(data => data['title'])
+      await loader.load(context as never)
+      // A sync Astro starts itself keeps to the window.
+      await loader.load(context as never)
+      expect(titles()).toEqual(['Request 1'])
+      expect(JSON.parse(await fixture.read('context.json'))).toBe(null)
+
+      await loader.load({ ...context, refreshContextData: { changed: 'one' } } as never)
+      expect(titles()).toEqual(['Request 2'])
+      expect(JSON.parse(await fixture.read('context.json'))).toEqual({ changed: 'one' })
+    } finally {
+      server.close()
+    }
+  })
+})
+
+describe('the digest', () => {
+  // Astro's own, which hashes what `JSON.stringify` makes of a value.
+  const generateDigest = (data: unknown) => (typeof data === 'string' ? data : JSON.stringify(data))
+
+  fixtureTest('takes every value a document can hold', async ({ fixture }) => {
+    // A `z.bigint()` failed the build with "Do not know how to serialize a
+    // BigInt". A Map or a Set had the digest of an empty object, so the entry
+    // kept its digest when the content of one changed.
+    await fixture.write(
+      'contentmap.config.ts',
+      config(
+        ',\n  transform: doc => ({ ...doc, views: 12n, tags: new Set(["x"]), by: new Map([["y", 1n]]) })'
+      )
+    )
+    await fixture.write('content/a.md', '---\ntitle: A\n---\nbody')
+    const { context } = contextFor('posts')
+    const digests: string[] = []
+    const store = {
+      clear() {},
+      set: (entry: { digest: string }) => void digests.push(entry.digest)
+    }
+    const loader = contentmapLoader({ root: fixture.dir })
+    await loader.load({ ...context, store, generateDigest } as never)
+    expect(JSON.parse(digests[0]!)).toMatchObject({ views: '12', tags: ['x'], by: [['y', '1']] })
+  })
+
+  fixtureTest('is what it always was for plain values', async ({ fixture }) => {
+    await seed(fixture)
+    const { context } = contextFor('posts')
+    const given: unknown[] = []
+    const store = {
+      clear() {},
+      set: (entry: { digest: string; data: unknown }) => {
+        given.push([entry.digest, generateDigest(entry.data)])
+      }
+    }
+    const loader = contentmapLoader({ root: fixture.dir })
+    await loader.load({ ...context, store, generateDigest } as never)
+    const [[digest, before]] = given as [[string, string]]
+    expect(digest).toBe(before)
+  })
+})
+
 describe('production', () => {
+  fixtureTest('a collection the config does not have fails the build', async ({ fixture }) => {
+    await seed(fixture)
+    const loading = contentmapLoader({ root: fixture.dir }).load(
+      contextFor('post').context as never
+    )
+    await expect(loading).rejects.toThrow('no collection named "post". Known: posts')
+  })
+
   fixtureTest('collections loaded together share one build', async ({ fixture }) => {
     await seed(fixture)
     const loader = contentmapLoader({ root: fixture.dir })

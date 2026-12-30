@@ -7,9 +7,10 @@ import { COMMANDS, detectPackageManager } from './package-manager.ts'
 import { cleanOutput } from '../write/emit.ts'
 import { resolveConfig } from '../config/resolve.ts'
 import { bold, cyan, dim, green, red, yellow } from '../utils/ansi.ts'
+import { Console } from 'node:console'
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
-import { dirname, join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import type { BuildResult, BuilderOptions, Diagnostic, EmitFormat, Severity } from '../types.ts'
 
 const HELP = `
@@ -89,6 +90,19 @@ export async function run(argv: readonly string[] = process.argv.slice(2)): Prom
     return command === undefined ? 1 : 0
   }
 
+  // `pnpm build -- --drafts` hands the `--` on, and what is behind it is no
+  // flag to the parser: the build ran without the drafts and did not say so.
+  if (positionals.length > 1) {
+    const extra = positionals.slice(1).join(' ')
+    const flag = positionals[1]!.startsWith('-')
+    process.stderr.write(
+      `${red('✖')} \`${command}\` takes no argument, got "${extra}"\n${
+        flag ? `  ${dim('Leave out the `--` before it.')}\n` : ''
+      }`
+    )
+    return 1
+  }
+
   const concurrency = numeric(values.concurrency, 'concurrency')
   const debounce = numeric(values.debounce, 'debounce')
   if (concurrency instanceof Error || debounce instanceof Error) {
@@ -115,8 +129,11 @@ export async function run(argv: readonly string[] = process.argv.slice(2)): Prom
   const options: BuilderOptions = {
     ...(drafts === undefined ? {} : { drafts }),
     ...(values.config === undefined ? {} : { config: values.config }),
-    ...(values.outdir === undefined ? {} : { outDir: values.outdir }),
-    ...(values['cache-dir'] === undefined ? {} : { cacheDir: values['cache-dir'] }),
+    // From where the command was typed, as `--config` is. They resolved from
+    // the config's directory, so `-c apps/web/contentmap.config.ts -o out`
+    // read one path from here and wrote the other to `apps/web/out`.
+    ...(values.outdir === undefined ? {} : { outDir: resolve(values.outdir) }),
+    ...(values['cache-dir'] === undefined ? {} : { cacheDir: resolve(values['cache-dir']) }),
     ...(values.clean === undefined ? {} : { clean: values.clean }),
     ...(values.frozen === undefined ? {} : { frozen: values.frozen }),
     ...(concurrency === undefined ? {} : { concurrency }),
@@ -307,6 +324,27 @@ function printDiagnostics(
   process.stderr.write(`${renderDiagnostics(bag, { total: result.scanned })}\n`)
 }
 
+/**
+ * Run `work` with what it prints sent to stderr.
+ *
+ * Under `--json` stdout holds the report and nothing else. A `console.log`
+ * left in a config or a transform was printed before it, and the output no
+ * longer parsed.
+ */
+async function printingToStderr<T>(work: () => Promise<T>): Promise<T> {
+  const { write } = process.stdout
+  const { console } = globalThis
+  process.stdout.write = process.stderr.write.bind(process.stderr) as typeof write
+  // Bun and Deno do not print through `process.stdout`.
+  globalThis.console = new Console(process.stderr)
+  try {
+    return await work()
+  } finally {
+    process.stdout.write = write
+    globalThis.console = console
+  }
+}
+
 async function build(options: BuilderOptions, values: Values, checkOnly = false): Promise<number> {
   const builder = createBuilder(options)
   const silent = values['silent'] === true
@@ -331,7 +369,9 @@ async function build(options: BuilderOptions, values: Values, checkOnly = false)
   // leave the timer armed and print "building…" *after* the error.
   let result
   try {
-    result = await builder.build()
+    result = await (values['json'] === true
+      ? printingToStderr(() => builder.build())
+      : builder.build())
   } finally {
     clearTimeout(notice)
   }

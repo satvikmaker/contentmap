@@ -5,20 +5,7 @@
  * becomes `BlogPost` and `caseStudies` becomes `CaseStudy`.
  */
 export function pascalSingular(name: string): string {
-  return capitalise(singularizeLastWord(name, singular))
-}
-
-/**
- * What versions before 1.3.0 called the type.
- *
- * Those versions stripped "es" from anything ending in "ses", so `releases`
- * was exported as `Releas`, `cases` as `Cas` and `courses` as `Cours`; and
- * every "-ies" became "-y", so `series` was `Sery` and `movies` was `Movy`.
- * The generated declarations keep the old name as a deprecated alias of the
- * new one, so code written against it still compiles.
- */
-export function legacyPascalSingular(name: string): string {
-  return capitalise(legacySingular(name))
+  return capitalise(singularizeLastWord(name))
 }
 
 /** Irregular plurals, and words whose plural a suffix rule gets wrong. */
@@ -72,21 +59,12 @@ function singular(word: string): string {
   return word
 }
 
-/** The rule set before 1.3.0, kept only to name the deprecated aliases. */
-function legacySingular(word: string): string {
-  if (/(ss|us|is|s's)$/i.test(word)) return word
-  if (/ies$/i.test(word)) return word.slice(0, -3) + 'y'
-  if (/(ch|sh|x|z|s)es$/i.test(word)) return word.slice(0, -2)
-  if (/s$/i.test(word)) return word.slice(0, -1)
-  return word
-}
-
-function singularizeLastWord(name: string, rule: (word: string) => string): string {
+function singularizeLastWord(name: string): string {
   // `blogPosts` -> head `blog`, tail `Posts`; an all-caps name is one word.
   const tail = /[A-Z]?[a-z]+$/.exec(name)?.[0] ?? name
   const head = name.slice(0, name.length - tail.length)
   const lower = tail.toLowerCase()
-  const result = rule(lower)
+  const result = singular(lower)
   if (tail === tail.toUpperCase()) return head + result.toUpperCase()
   if (tail[0] !== lower[0]) return head + capitalise(result)
   return head + result

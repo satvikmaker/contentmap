@@ -1,7 +1,7 @@
 import { readdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { build } from 'vite'
+import { build, createLogger } from 'vite'
 import { afterEach, describe, expect, vi } from 'vitest'
 import { fixtureTest, type Fixture } from '../../contentmap/test/helpers.ts'
 
@@ -62,15 +62,59 @@ describe('vite build --watch', { timeout: 60_000 }, () => {
           // Again every two seconds: a watcher is not live the instant it starts.
           if (Date.now() - last > 2_000) {
             last = Date.now()
-            await writeFile(
-              join(fixture.dir, 'content/a.md'),
-              '---\ntitle: SecondTitle\n---\nbody'
-            )
+            await writeFile(join(fixture.dir, 'content/a.md'), '---\ntitle: SecondTitle\n---\nbody')
           }
           expect(await bundle(fixture)).toContain('SecondTitle')
         },
         { timeout: 20_000, interval: 50 }
       )
+    } finally {
+      await watcher.close()
+    }
+  })
+})
+
+describe('a changed output.dir', { timeout: 60_000 }, () => {
+  fixtureTest('is said to need vite build started again', async ({ fixture }) => {
+    // The dev server is restarted for it. A build has nothing to restart, and
+    // went on bundling the old directory, which nothing writes any more,
+    // without a word.
+    await seed(fixture)
+    const { contentmap } = await import('../src/index.ts')
+    const warnings: string[] = []
+    const customLogger = createLogger('silent')
+    customLogger.warn = message => void warnings.push(message)
+    const watcher = (await build({
+      root: fixture.dir,
+      customLogger,
+      configFile: false,
+      plugins: [contentmap({ logging: false }) as never],
+      build: { watch: {} }
+    })) as unknown as { close(): Promise<void> }
+    try {
+      const config = await fixture.read('contentmap.config.ts')
+      const moved = config.replace('collections:', "output: { dir: 'moved' }, collections:")
+      let last = 0
+      const told = () => warnings.filter(message => message.includes('`output.dir` changed'))
+      await vi.waitFor(
+        async () => {
+          if (Date.now() - last > 2_000) {
+            last = Date.now()
+            await fixture.write('contentmap.config.ts', moved)
+          }
+          expect(told()).toHaveLength(1)
+        },
+        { timeout: 20_000, interval: 50 }
+      )
+      await fixture.write('content/a.md', '---\ntitle: SecondTitle\n---\nbody')
+      await vi.waitFor(
+        async () =>
+          expect(await fixture.read('moved/posts/index.js').catch(() => '')).toContain(
+            'SecondTitle'
+          ),
+        { timeout: 20_000, interval: 50 }
+      )
+      expect(told()).toHaveLength(1)
     } finally {
       await watcher.close()
     }

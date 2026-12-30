@@ -11,7 +11,7 @@ One plugin covers Vite and every framework that builds on it: SvelteKit, SolidSt
 
 <Install pkg="contentmap zod @contentmap/vite" />
 
-`vite` is an optional peer dependency in the range `^5 || ^6 || ^7 || ^8 || ^9`. CI runs the plugin against Vite 8.
+`vite` is an optional peer dependency in the range `^5 || ^6 || ^7 || ^8`. CI builds with each of them.
 
 ## Set up
 
@@ -160,6 +160,8 @@ After each rebuild the plugin:
 2. Invalidates every module under the output directory, in every environment's module graph and every module runner.
 3. Sends one full page reload down each environment's hot channel.
 
+When an edit of the config changes `output.dir`, the plugin restarts the dev server, because the alias to it is read at startup. `vite preview` serves what `vite build` made, and builds no content.
+
 It is a full reload rather than granular HMR. A rebuilt document can change the index, the per-document modules and the types at once, and a reload is the update that is always correct.
 
 ### SSR in dev (1.2.1)
@@ -206,7 +208,7 @@ The aliases are registered even when `isEnabled` returns false, so imports still
 | `outDir` | `string` | the config's `output.dir`, else `.contentmap` | Output directory, relative to the project root. |
 | `cacheDir` | `string` | the config's `output.cacheDir`, else `<outDir>/.cache` | Incremental cache location. |
 | `concurrency` | `number` | the config's `concurrency`, else available parallelism | Parallel transforms. |
-| `format` | `'modules' \| 'bundle'` | the config's `output.format`, else `'modules'` | Emit format. `'both'` is deprecated. |
+| `format` | `'modules' \| 'bundle'` | the config's `output.format`, else `'modules'` | Emit format. |
 | `clean` | `boolean` | the config's `output.clean`, else `false` | Remove output before building, keeping the cache. |
 | `onValidationError` | `'fail' \| 'warn' \| 'skip' \| 'ignore'` | the config's, else `'fail'` | What an invalid document does to the build. |
 | `drafts` | `boolean` | `true` under `vite dev`, else `false` | Include [drafts](/contentmap/docs/guides/drafts/). `undefined` keeps the default. Since 1.5.0. |
@@ -234,7 +236,7 @@ export default defineConfig({
 
 ## Caveats
 
-- **Meta-frameworks are not built in CI.** The plugin uses only Vite's own hooks, and the SvelteKit path was exercised by migrating a real site ([svgl](/contentmap/docs/migrate/from-content-collections/#a-real-migration-svgl)), but no SvelteKit, SolidStart, Qwik, React Router, TanStack Start or Analog application is built on every commit.
+- **SolidStart, Qwik and Analog are not built in CI.** The plugin uses only Vite's own hooks, so it should work in them as it does in SvelteKit, React Router and TanStack Start, which are built on every change.
 - **Reloads are full-page.** See above.
 - **A config error stops Vite from starting, in dev too.** The plugin reads your contentmap config in Vite's `config` hook. Content errors are reported and the dev server keeps running; a config that does not load, or a collection that is not valid, is an exception at startup.
 - **You do not need the plugin.** `contentmap build && vite build` produces the same output. See [other setups](/contentmap/docs/frameworks/other/).

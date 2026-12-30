@@ -16,7 +16,11 @@ const recent = releases
   .sortBy('order', 'desc')
   .limit(3)
   .all()
-const now = roadmap.select('key', 'title', 'summary', 'area').where({ status: 'now' }).all()
+const planned = (status: 'now' | 'next') =>
+  roadmap.select('key', 'title', 'summary', 'area').where({ status }).all()
+// Between two releases nothing may be under way yet.
+const building = planned('now')
+const coming = building.length > 0 ? building : planned('next').slice(0, 3)
 
 const tools = bench.tools.filter(t => t.installBytes !== undefined) as Array<
   (typeof bench.tools)[number] & { installBytes: number; packages: number }
@@ -364,12 +368,12 @@ const frameworks = [
       </div>
       <div>
         <header class="mini-head">
-          <h2>Building now</h2>
+          <h2>{building.length > 0 ? 'Building now' : 'Coming next'}</h2>
           <a href={url('roadmap/')}>Roadmap <Icon name="right-arrow" /></a>
         </header>
         <ul class="now-list">
           {
-            now.map(item => (
+            coming.map(item => (
               <li>
                 <a href={url(`roadmap/#${item.key}`)}>
                   <span class="area">{item.area}</span>

@@ -63,7 +63,7 @@ const snippets = defineCollection({
 })
 ```
 
-An unknown name stops the build with `Unknown parser "…"`.
+An unknown name stops the build with `Collection "…" uses an unknown parser "…"`.
 
 ## Frontmatter
 
@@ -95,7 +95,7 @@ The body.
 The body.
 ```
 
-The JSON form is parsed as JSON5 too. A leading byte-order mark is ignored. A file with no frontmatter block is all body, with empty data. Frontmatter must be a mapping: a list or a bare value at the top is a parse error. Parse errors are reported with line numbers relative to the whole file, not the block, and a code frame pointing at the line.
+The JSON form is parsed as JSON5 too. A leading byte-order mark is ignored. A file with no frontmatter block is all body, with empty data. One whose block is never closed, or begins below an empty line, is a parse error: taken for the body, its fields would be printed on the page. A file that begins with a rule and then text is fine; put an empty line below the rule if the text looks like `key: value`. Frontmatter must be a mapping: a list or a bare value at the top is a parse error. Parse errors are reported with line numbers relative to the whole file, not the block, and a code frame pointing at the line.
 
 ## Bodies and the `content` field
 
@@ -117,7 +117,7 @@ When a structured file holds an **array** at its root, each item becomes its own
   role: Research
 ```
 
-The ids are the file's id with the index appended: `people[0]`, `people[1]`. An array of one item keeps the plain id, `people`. Every item must be an object; anything else is a parse error such as `yaml: array item 1 must be an object`. All the items share the file's `_meta.path` and `_meta.slug`, so give the items a field of their own (`slug`, `key`) if pages need to tell them apart in a URL.
+The ids are the file's id with the index appended: `people[0]`, `people[1]`. An array of one item gives `people[0]`. Every item must be an object; anything else is a parse error such as `yaml: array item 1 must be an object`. All the items share the file's `_meta.path` and `_meta.slug`, so give the items a field of their own (`slug`, `key`) if pages need to tell them apart in a URL.
 
 ## Writing a parser: `defineParser`
 
@@ -191,7 +191,7 @@ const products = defineCollection({
 export default defineConfig({ parsers: [csv], collections: { products } })
 ```
 
-Every cell arrives as a string, which is why the schema uses `z.coerce.number()`: parsing stays dumb, and the schema decides what a field means. A file `content/products/catalogue.csv` with several rows produces documents `catalogue[0]`, `catalogue[1]` and so on; with one row, just `catalogue`.
+Every cell arrives as a string, which is why the schema uses `z.coerce.number()`: parsing stays dumb, and the schema decides what a field means. A file `content/products/catalogue.csv` with several rows produces documents `catalogue[0]`, `catalogue[1]` and so on, and one with a single row produces `catalogue[0]`.
 
 ### Errors from a parser
 

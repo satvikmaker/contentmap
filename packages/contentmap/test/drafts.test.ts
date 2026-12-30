@@ -1,4 +1,4 @@
-import { access, readdir, readFile, rm } from 'node:fs/promises'
+import { access, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { describe, expect } from 'vitest'
@@ -67,6 +67,49 @@ describe('a build', () => {
       documents: 2,
       drafts: { found: 1, included: true }
     })
+  })
+
+  fixtureTest('a deleted draft is not offered for publishing', async ({ fixture }) => {
+    // The drafts that had gone were forgotten after the documents ran, so the
+    // page that still names one was told to publish a file that is not there.
+    await seed(
+      fixture,
+      CONFIG(`draft: doc => doc.draft,
+  transform: async (doc, ctx) => ({ ...doc, next: await ctx.reference('posts', 'wip') })`)
+    )
+    const builder = createBuilder({ root: fixture.dir })
+    const hints = async () => (await builder.build()).diagnostics.map(d => d.hint)
+    expect(await hints()).toEqual([expect.stringContaining('"wip" is a draft')])
+    await rm(join(fixture.dir, 'content/wip.md'))
+    expect(await hints()).toEqual(['1 document(s) in that collection.'])
+  })
+
+  fixtureTest('a build beside a dev session does not take its drafts away', async ({ fixture }) => {
+    // Both write one output directory. The session trusted that its index was
+    // the one it had written, so after a `contentmap build` the draft was
+    // missing until something changed the index.
+    const output = async (): Promise<string[]> =>
+      await Promise.all(['index', 'live'].map(name => fixture.read(`.contentmap/posts/${name}.js`)))
+    await seed(
+      fixture,
+      CONFIG(`draft: doc => doc.draft,
+  transform: async (doc, ctx) => ({ ...doc, others: (await ctx.siblings()).length })`)
+    )
+    const dev = createBuilder({ root: fixture.dir, drafts: true })
+    await dev.build()
+    const [index, live] = await output()
+
+    await build(fixture)
+    const [builtIndex, builtLive] = await output()
+    expect(builtIndex).not.toBe(index)
+    expect(builtLive).not.toBe(live)
+    await dev.build()
+    expect(await output()).toEqual([index, live])
+
+    // Left alone, it is not written again: a new mtime is a reload in Vite.
+    const { mtimeMs } = await stat(join(fixture.dir, '.contentmap/posts/index.js'))
+    await dev.build()
+    expect((await stat(join(fixture.dir, '.contentmap/posts/index.js'))).mtimeMs).toBe(mtimeMs)
   })
 
   fixtureTest('removes what an earlier build with drafts wrote', async ({ fixture }) => {
@@ -390,6 +433,24 @@ describe('the CLI', () => {
     await seed(fixture)
     await rm(join(fixture.dir, 'content/wip.md'))
     expect(plain((await cli(fixture.dir, ['build'])).out)).toMatch(/in 1 collection \(/)
+  })
+
+  fixtureTest('refuses a flag that a `--` made an argument', async ({ fixture }) => {
+    await seed(fixture)
+    const { code, err } = await cli(fixture.dir, ['build', '--', '--drafts'])
+    expect(code).toBe(1)
+    expect(plain(err)).toContain('`build` takes no argument, got "--drafts"')
+    expect(plain(err)).toContain('Leave out the `--`')
+    await expect(access(join(fixture.dir, '.contentmap'))).rejects.toThrow()
+  })
+
+  fixtureTest('does not publish a draft whose frontmatter is not closed', async ({ fixture }) => {
+    await seed(fixture)
+    await writeFile(join(fixture.dir, 'content/wip.md'), '---\ntitle: Wip\ndraft: true\n\nText\n')
+    const { code, err } = await cli(fixture.dir, ['build'])
+    expect(code).toBe(1)
+    expect(plain(err)).toContain('The frontmatter opened with "---" is not closed')
+    expect(plain(err)).toContain('Add a line with only "---"')
   })
 
   fixtureTest('refuses --drafts with --no-drafts', async ({ fixture }) => {

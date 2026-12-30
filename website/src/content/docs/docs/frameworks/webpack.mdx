@@ -36,7 +36,7 @@ That is the config of [`examples/webpack`](https://github.com/satvikmaker/conten
 
 ### From a CommonJS config
 
-The package is ESM-only. `require()` of it returns the module namespace, so take the named export:
+The package is ESM-only, which `require()` loads from Node 22.12. On 22.11, write the config as `webpack.config.mjs` and `import` the plugin. `require()` returns the module namespace, so take the named export:
 
 ```js title="webpack.config.js"
 const { ContentmapWebpackPlugin } = require('@contentmap/webpack')
@@ -76,7 +76,7 @@ The plugin decides by whether webpack is watching, not by `mode`:
 
 | webpack is | On content errors | Rebuilds content | Drafts |
 | --- | --- | --- | --- |
-| watching (`webpack serve`, `--watch`) | Prints the report to stderr and carries on | Yes, unless `watch: false` | Included, unless `mode` is `'production'` |
+| watching (`webpack serve`, `--watch`) | Prints the report to stderr and carries on | Yes, unless `watch: false` | Included, unless `mode` is `'production'`, here or in another config of the same run |
 | compiling once | Throws `BuildFailedError` and the compilation fails | No | Left out |
 
 A one-off compile therefore fails on exactly what makes `contentmap build` exit 1, with `--mode development` too. [Drafts](/contentmap/docs/guides/drafts/) are in 1.5.0 and later, and the `drafts` option overrides the table.
@@ -86,9 +86,11 @@ While watching, every rebuild that fails prints its report again. Rebuilt output
 ## How it runs
 
 - The build starts in webpack's `beforeCompile` hook and is awaited, so the first compilation never sees missing or stale output.
-- One build is shared per project, keyed on `root` (or the working directory), `config` and `outDir`. A multi-compiler setup building client and server bundles builds content once. Two projects built from one process get separate builders.
-- The output directory is read from your resolved config, so `output.dir` and a config-relative `root` are honoured.
-- The builder is closed in webpack's `shutdown` hook.
+- The config is looked for in webpack's [`context`](https://webpack.js.org/configuration/entry-context/#context), then in the directory webpack was started in. A relative `config` starts from the same places. Set `root` to use another directory.
+- One build is shared by the compilers of a project that want the same of it. A multi-compiler setup building client and server bundles builds content once. A one-off build never takes over what a dev server built, and two projects built from one process get separate builders.
+- Every `compiler.run()` builds the content again.
+- The output directory is read from your resolved config, so `output.dir` and a config-relative `root` are honoured. webpack reads it once: after changing `output.dir`, start it again, as a warning says.
+- The builder is closed in webpack's `shutdown` hook, when the last compiler that uses it closes.
 
 ## Options
 
@@ -111,9 +113,9 @@ export default {
 
 - [`examples/webpack`](https://github.com/satvikmaker/contentmap/tree/main/examples/webpack) is built with `webpack --mode production` on every CI run. Its `afterBuild` hook writes `public/search.json`, and the build script checks that file was written during that build.
 - [`adapters.test.ts`](https://github.com/satvikmaker/contentmap/blob/main/packages/contentmap/test/adapters.test.ts) drives the plugin both ways: a one-off compile must throw on an invalid document, a watching one must report and carry on, and `afterBuild` must write what it writes under the CLI.
+- The same application is built with Rspack 1 and 2 ([`verify-majors.mjs`](https://github.com/satvikmaker/contentmap/blob/main/scripts/verify-majors.mjs)). Watch mode is tested with webpack only.
 
 ## Caveats
 
-- **Rspack is not tested.** The package README calls it a webpack and Rspack plugin and says the hooks are compatible; it uses only `beforeCompile` and `shutdown`. No Rspack build runs in CI, so treat Rspack support as unverified.
 - **Use the named export from CommonJS**, as above.
 - **You can skip the plugin.** `contentmap build && webpack` plus a `resolve.alias` entry for `contentmap/generated` gives the same result.

@@ -2,6 +2,7 @@ import {
   createHighlighter,
   type BundledLanguage,
   type BundledTheme,
+  type Highlighter,
   type ShikiTransformer
 } from 'shiki'
 import type { MarkedExtension } from 'marked'
@@ -74,10 +75,7 @@ export async function shiki(options: ShikiOptions = {}): Promise<MarkedExtension
   const langs = [...(options.langs ?? DEFAULT_LANGS)]
   const fallback = options.defaultLanguage ?? 'text'
 
-  const highlighter = await createHighlighter({
-    themes: dual ? [theme.light, theme.dark] : [theme],
-    langs
-  })
+  const highlighter = await highlighterFor(dual ? [theme.light, theme.dark] : [theme], langs)
 
   const loaded = new Set(highlighter.getLoadedLanguages())
 
@@ -130,6 +128,32 @@ export async function shiki(options: ShikiOptions = {}): Promise<MarkedExtension
       }
     }
   }
+}
+
+/** Every highlighter made, by the themes and languages it has. */
+const made = new Map<string, Promise<Highlighter>>()
+
+/**
+ * The highlighter for these themes and languages, made on first use.
+ *
+ * `shiki()` runs whenever the config is loaded, and Node keeps every version
+ * of a config it has loaded, so under `contentmap dev` each edit of it left
+ * another set of parsed grammars in memory. Kept apart by what they load,
+ * because a language nobody listed has to stay plain text.
+ */
+function highlighterFor(themes: BundledTheme[], langs: BundledLanguage[]): Promise<Highlighter> {
+  // A grammar or theme given as an object has no name to know it by.
+  if (![...themes, ...langs].every(item => typeof item === 'string')) {
+    return createHighlighter({ themes, langs })
+  }
+  const key = JSON.stringify([themes, langs])
+  let highlighter = made.get(key)
+  if (!highlighter) {
+    highlighter = createHighlighter({ themes, langs })
+    made.set(key, highlighter)
+    highlighter.catch(() => made.delete(key))
+  }
+  return highlighter
 }
 
 export default shiki

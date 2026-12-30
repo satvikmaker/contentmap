@@ -1,7 +1,7 @@
 import { readdir, rm } from 'node:fs/promises'
 import { join, posix, resolve } from 'node:path'
 import type { AfterBuildContext, AfterBuildHook, AnyDocument } from 'contentmap'
-import { collect, optional, read, type IndexOptions, type Row } from './core.ts'
+import { collect, optional, read, warnOnObjects, type IndexOptions, type Row } from './core.ts'
 
 export interface PagefindOptions extends IndexOptions {
   /** The URL a hit points at. Defaults to `/<_meta.path>`. */
@@ -48,6 +48,8 @@ export function pagefind(options: PagefindOptions): AfterBuildHook {
   return async (ctx: AfterBuildContext) => {
     const pf = await optional<PagefindModule>('pagefind', 'pagefind()')
     const rows = collect(ctx, options)
+    const { fields, store = [], filters = [] } = options
+    warnOnObjects(ctx, [...fields, ...store, ...filters], rows, 'pagefind')
     const language = options.language ?? 'en'
 
     const { index, errors: opened } = await pf.createIndex()
@@ -61,7 +63,7 @@ export function pagefind(options: PagefindOptions): AfterBuildHook {
       const owners = new Map<string, string>()
       const shadowed: string[] = []
       for (const row of rows) {
-        const url = options.url?.(row.document, row.collection) ?? `/${row.document._meta.path}`
+        const url = options.url?.(row.document, row.collection) ?? pageUrl(row.document._meta.path)
         const owner = owners.get(url)
         if (owner !== undefined) {
           shadowed.push(`${row.id} (${url}, as ${owner})`)
@@ -134,7 +136,12 @@ async function removeStale(out: string, bundle: ReadonlySet<string>): Promise<vo
   }
 }
 
-/** Pagefind metadata is strictly flat strings; anything else is dropped loudly. */
+/** `/<path>`, where a `#` in a file name is not the start of a fragment. */
+function pageUrl(path: string): string {
+  return `/${path.replace(/[%#?]/g, encodeURIComponent)}`
+}
+
+/** Pagefind metadata is strictly flat strings; `warnOnObjects` names what is not one. */
 function strings(row: Row, fields: readonly string[]): Record<string, string> {
   const out: Record<string, string> = {}
   for (const field of fields) {

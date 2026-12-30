@@ -51,7 +51,6 @@ describe('drafts', () => {
     ['`vite build` does whatever NODE_ENV says', 'development', { command: 'build' }, false],
     // Astro syncs content through a temporary Vite server while it builds.
     ['a server inside `astro build` leaves them out', 'production', { command: 'serve' }, false],
-    ['`vite preview` leaves them out', 'development', { command: 'serve', isPreview: true }, false],
     ['Vitest leaves them out', 'test', { command: 'serve' }, false]
   ] as const) {
     fixtureTest(what, async ({ fixture }) => {

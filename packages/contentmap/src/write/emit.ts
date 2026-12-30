@@ -1,16 +1,26 @@
 import { constants } from 'node:fs'
-import { access, mkdir, readdir, readFile, rename, rm, rmdir, writeFile } from 'node:fs/promises'
+import {
+  access,
+  mkdir,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  rmdir,
+  stat,
+  writeFile
+} from 'node:fs/promises'
 import { basename, dirname, join, relative, sep } from 'node:path'
 import type { Diagnostic, ResolvedConfig, StoreEntry, ResolvedCollection } from '../types.ts'
 import { digest } from '../utils/digest.ts'
 import { withFdRetry } from '../utils/fd.ts'
 import { mapLimit } from '../utils/limit.ts'
 import { setOwn } from '../utils/own.ts'
-import { toPosix } from '../utils/paths.ts'
-import { legacyPascalSingular, pascalSingular } from '../config/type-name.ts'
+import { relPosix, toPosix } from '../utils/paths.ts'
+import { pascalSingular } from '../config/type-name.ts'
 import type { DiagnosticBag } from '../diagnostics/index.ts'
 import { BODY_FIELD } from '../parsers/index.ts'
-import { inputJsonSchema } from '../validate/standard.ts'
+import { dropsUnknownFields, inputJsonSchema } from '../validate/standard.ts'
 import { moduleNameFor, serialize, SerializeError, serializeAt } from './serialize.ts'
 
 export interface EmitStats {
@@ -26,13 +36,23 @@ export interface EmitStats {
   /** `check` validates without producing artifacts. */
   dryRun: boolean
   emitted: Map<string, string>
+  /** What `stat` said of a file once we had written it, to tell it from another's. */
+  stamps: Map<string, string>
   sources: Map<string, string>
   /** Serialized index-row fragments, keyed by output path. */
   rows: Map<string, string>
 }
 
 export function createEmitStats(dryRun = false): EmitStats {
-  return { dryRun, written: 0, skipped: 0, emitted: new Map(), sources: new Map(), rows: new Map() }
+  return {
+    dryRun,
+    written: 0,
+    skipped: 0,
+    emitted: new Map(),
+    stamps: new Map(),
+    sources: new Map(),
+    rows: new Map()
+  }
 }
 
 /**
@@ -59,21 +79,27 @@ export async function emit(
     // We wrote exactly these bytes this session. Confirm the file is still
     // there — velite trusts an in-memory map alone, so a file deleted outside
     // the process is never restored — but skip the far costlier read+compare.
-    const there = present ? present.has(basename(path)) : await exists(path)
-    if (there) {
+    //
+    // An index is also checked for being the one we wrote. `contentmap build`
+    // in another terminal leaves the drafts out of it, and they were then
+    // missing from the running dev server until the index changed again.
+    const ours = present
+      ? present.has(basename(path))
+      : (await stampOf(path)) === stats.stamps.get(path)
+    if (ours) {
       stats.skipped++
       return
     }
-  } else {
-    try {
-      if ((await withFdRetry(() => readFile(path, 'utf8'))) === content) {
-        stats.emitted.set(path, hash)
-        stats.skipped++
-        return
-      }
-    } catch {
-      // missing or unreadable — fall through and write
+  }
+  try {
+    if ((await withFdRetry(() => readFile(path, 'utf8'))) === content) {
+      stats.emitted.set(path, hash)
+      if (!present) stats.stamps.set(path, await stampOf(path))
+      stats.skipped++
+      return
     }
+  } catch {
+    // missing or unreadable — fall through and write
   }
   await mkdir(dirname(path), { recursive: true })
   // A counter as well as the pid: two writes racing for the same path shared a
@@ -82,7 +108,14 @@ export async function emit(
   await withFdRetry(() => writeFile(tmp, content, 'utf8'))
   await withFdRetry(() => rename(tmp, path))
   stats.emitted.set(path, hash)
+  if (!present) stats.stamps.set(path, await stampOf(path))
   stats.written++
+}
+
+/** Which file is at a path, and as of when. Empty when there is none. */
+async function stampOf(path: string): Promise<string> {
+  const info = await stat(path).catch(() => undefined)
+  return info ? `${info.ino}:${info.mtimeMs}:${info.size}` : ''
 }
 
 export async function exists(path: string): Promise<boolean> {
@@ -153,6 +186,17 @@ export async function emitCollection({
   const present = stats.dryRun
     ? new Set<string>()
     : new Set<string>(await withFdRetry(() => readdir(dir)).catch(() => []))
+
+  // An index that is no longer ours means another process has built here, and
+  // the modules beside it may be its own as well: a link to the next post is
+  // another one without the drafts. Forgotten, they are compared again.
+  const index = join(dir, 'index.js')
+  if (stats.emitted.has(index) && (await stampOf(index)) !== stats.stamps.get(index)) {
+    for (const name of present) {
+      stats.emitted.delete(join(dir, name))
+      stats.sources.delete(join(dir, name))
+    }
+  }
 
   const format = collection.format ?? config.output.format
   const emitModules = format === 'modules'
@@ -237,6 +281,15 @@ export async function emitCollection({
   })
 
   if (emitModules) {
+    // Before anything is written: on macOS and Windows `about.js` and
+    // `About.js` are one file. After `about.md` became `About.md`, the new
+    // module was written over the old one, which was then removed as an orphan.
+    await removeOldCase(
+      dir,
+      present,
+      work.flatMap(item => (item ? [item.file] : [])),
+      stats
+    )
     // Bounded-parallel, not serial. Ten thousand sequential awaits was 88% of a
     // cold build; the filesystem is happy to take these concurrently.
     await mapLimit(work, WRITE_CONCURRENCY, async item => {
@@ -367,6 +420,30 @@ function caseSafeModuleNames(ids: readonly string[]): Map<string, string> {
   return out
 }
 
+/** Remove modules whose name differs from one about to be written by case alone. */
+async function removeOldCase(
+  dir: string,
+  present: Set<string>,
+  next: readonly string[],
+  stats: EmitStats
+): Promise<void> {
+  const names = new Set(next)
+  const folded = new Set(next.map(name => name.toLowerCase()))
+  for (const name of present) {
+    if (names.has(name) || name === 'index.js' || !folded.has(name.toLowerCase())) continue
+    await forget(join(dir, name), stats)
+    present.delete(name)
+  }
+}
+
+/** Delete a generated file, and what is remembered about it. */
+async function forget(path: string, stats: EmitStats): Promise<void> {
+  await rm(path, { force: true })
+  stats.emitted.delete(path)
+  stats.sources.delete(path)
+  stats.rows.delete(path)
+}
+
 /**
  * Delete generated modules whose document no longer exists.
  *
@@ -385,13 +462,7 @@ async function removeOrphans(
     name => name.endsWith('.js') && !expected.has(name) && name !== 'index.js'
   )
   if (stale.length === 0) return
-  await mapLimit(stale, WRITE_CONCURRENCY, async name => {
-    const path = join(dir, name)
-    await rm(path, { force: true })
-    stats.emitted.delete(path)
-    stats.sources.delete(path)
-    stats.rows.delete(path)
-  })
+  await mapLimit(stale, WRITE_CONCURRENCY, name => forget(join(dir, name), stats))
 }
 
 export async function emitBarrel(config: ResolvedConfig, stats: EmitStats): Promise<void> {
@@ -473,12 +544,6 @@ export async function emitTypes(config: ResolvedConfig, stats: EmitStats): Promi
     // "articles". Looking that up typed the whole collection `never`.
     const key = JSON.stringify(def.key)
     lines.push(`export type ${type} = ${InferDoc}<typeof __config, ${key}>\n`)
-    // Before 1.3.0 some names were singularised wrongly — `releases` became
-    // `Releas`. Code written against the old name keeps compiling.
-    const legacy = legacyPascalSingular(name)
-    const renamed = type === pascalSingular(name) && legacy !== type && !declared.has(legacy)
-    if (renamed) lines.push(deprecatedAlias(legacy, type, name))
-    const legacyIndex = renamed && !declared.has(`${legacy}Index`)
     if (def.single) {
       // A singleton is one document, not a queryable collection.
       lines.push(`export declare const ${name}: ${type}\n\n`)
@@ -491,14 +556,12 @@ export async function emitTypes(config: ResolvedConfig, stats: EmitStats): Promi
       // `row._meta.fileName` or a field outside `index` stopped compiling
       // though the value is there.
       lines.push(`export type ${type}Index = ${type}\n`)
-      if (legacyIndex) lines.push(deprecatedAlias(`${legacy}Index`, `${type}Index`, name))
       lines.push(
         `export declare const ${name}: ${Query}<${type}, keyof ${type}, keyof ${type}, ${type}['_meta']>\n\n`
       )
       continue
     }
     lines.push(`export type ${type}Index = ${InferIndex}<typeof __config, ${key}>\n`)
-    if (legacyIndex) lines.push(deprecatedAlias(`${legacy}Index`, `${type}Index`, name))
     lines.push(`export declare const ${name}: ${Query}<${type}, keyof ${type}Index>\n\n`)
   }
   lines.push('export {}\n')
@@ -507,6 +570,8 @@ export async function emitTypes(config: ResolvedConfig, stats: EmitStats): Promi
 
 /** No collection can claim this folder: a `-` is not part of an identifier. */
 const JSON_SCHEMAS = 'json-schema'
+/** Beside them, under a name no collection can have either. */
+const SCHEMA_MAP = 'schema-map.json'
 const GENERATED = 'Generated by contentmap. Do not edit.'
 
 /**
@@ -517,6 +582,7 @@ export async function emitJsonSchemas(config: ResolvedConfig, stats: EmitStats):
   const dir = join(config.output.dir, JSON_SCHEMAS)
   const written = new Set<string>()
   if (config.output.jsonSchema) {
+    const described: ResolvedCollection[] = []
     for (const collection of Object.values(config.collections)) {
       const schema = fileSchema(collection)
       if (schema === undefined) continue
@@ -524,6 +590,11 @@ export async function emitJsonSchemas(config: ResolvedConfig, stats: EmitStats):
       await emit(join(dir, name), `${JSON.stringify(schema, null, 2)}\n`, stats)
       // Without case, as macOS and Windows list a file by its first name.
       written.add(name.toLowerCase())
+      described.push(collection)
+    }
+    if (described.length > 0) {
+      await emit(join(dir, SCHEMA_MAP), schemaMap(described, config, dir), stats)
+      written.add(SCHEMA_MAP)
     }
   }
   if (stats.dryRun) return
@@ -537,6 +608,40 @@ export async function emitJsonSchemas(config: ResolvedConfig, stats: EmitStats):
     stats.emitted.delete(path)
   }
   if (written.size === 0) await rmdir(dir).catch(() => undefined)
+}
+
+/**
+ * Which files each schema is for, and what the build makes of a mistake.
+ *
+ * The config says so too, but it is code, and an editor should not have to run
+ * a project's code to complete a field name. `@contentmap/language-server`
+ * reads this instead. Paths are relative, so it is the same on every machine.
+ */
+function schemaMap(
+  collections: readonly ResolvedCollection[],
+  config: ResolvedConfig,
+  dir: string
+): string {
+  const list = (value: string | readonly string[] | undefined): readonly string[] =>
+    value === undefined ? [] : typeof value === 'string' ? [value] : value
+  const map = {
+    $comment: GENERATED,
+    version: 1,
+    root: relPosix(dir, config.root) || '.',
+    onValidationError: config.onValidationError,
+    onUnknownField: config.onUnknownField,
+    collections: collections.map(({ name, typeName, directory, include, exclude, ...rest }) => ({
+      name,
+      typeName: typeName ?? pascalSingular(name),
+      schema: `${name}.json`,
+      directory: relPosix(config.root, directory!) || '.',
+      include: list(include),
+      exclude: list(exclude),
+      parser: typeof rest.parser === 'string' ? rest.parser : rest.parser?.name,
+      dropsUnknownFields: dropsUnknownFields(rest.schema)
+    }))
+  }
+  return `${JSON.stringify(map, null, 2)}\n`
 }
 
 /** `*.md`, or `*.{md,mdx}`: files that hold one document each. */
@@ -579,13 +684,6 @@ function fileSchema(collection: ResolvedCollection): Record<string, unknown> | u
     then: { items: one },
     else: one
   }
-}
-
-function deprecatedAlias(alias: string, type: string, collection: string): string {
-  return (
-    `/** @deprecated Renamed to \`${type}\`. Versions before 1.3.0 singularised "${collection}" as "${alias}". */\n` +
-    `export type ${alias} = ${type}\n`
-  )
 }
 
 /**

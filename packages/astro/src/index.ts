@@ -1,3 +1,4 @@
+import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   BuildFailedError,
@@ -29,6 +30,7 @@ export interface AstroLoaderContext {
     on(event: string, cb: (path: string) => void): void
     off?(event: string, cb: (path: string) => void): void
     add?(paths: string | readonly string[]): void
+    unwatch?(paths: string | readonly string[]): void
   }
 }
 
@@ -47,7 +49,7 @@ interface Session {
   build: Promise<BuildResult>
   running: boolean
   builds: number
-  /** Dev only: each collection's way to take a rebuild into its store. */
+  /** Dev only: each Astro collection's way to take a rebuild into its store. */
   collections: Map<string, Subscription>
   timer?: ReturnType<typeof setTimeout> | undefined
   /** Rebuilds, one after another. */
@@ -84,6 +86,17 @@ interface Subscription {
  */
 const sessions = new Map<string, Session>()
 
+/**
+ * Keep the watcher from files on their way into place.
+ *
+ * Generated files are written as `index.js.123.4.tmp` and renamed. For the
+ * watcher that is a file to watch which is gone by then, and on Deno that ended
+ * `astro dev`: "Cannot add property watcherUnusable".
+ */
+function unwatchTemporary(watcher: AstroLoaderContext['watcher'], config: ResolvedConfig): void {
+  watcher?.unwatch?.(`${config.output.dir.replaceAll('\\', '/')}/**/*.tmp`)
+}
+
 /** Builds performed for a config path. Exposed for tests and diagnostics. */
 export function buildCountFor(configPath: string): number {
   return sessions.get(configPath)?.builds ?? 0
@@ -116,15 +129,13 @@ export function contentmapLoader(options: AstroLoaderOptions = {}): ContentmapAs
       const name = collectionName ?? context.collection
       const dev = context.watcher !== undefined
       // Astro's root, not the current directory: `astro build --root site`
-      // runs from elsewhere, and contentmap looked for its config there.
-      const root = context.config?.root
+      // runs from elsewhere, and contentmap looked for its config there. A
+      // relative `root` or `config` starts from it too.
+      const given = context.config?.root ?? '.'
+      const project = typeof given === 'string' ? given : fileURLToPath(given)
       const options: BuilderOptions = {
         ...builderOptions,
-        ...(builderOptions.root === undefined &&
-        builderOptions.config === undefined &&
-        root !== undefined
-          ? { root: typeof root === 'string' ? root : fileURLToPath(root) }
-          : {}),
+        root: resolve(project, builderOptions.root ?? ''),
         // Drafts under `astro dev` only, as under `contentmap dev`.
         drafts: builderOptions.drafts ?? dev
       }
@@ -135,7 +146,9 @@ export function contentmapLoader(options: AstroLoaderOptions = {}): ContentmapAs
       const session = await acquire(
         options,
         dev || Boolean(context.refreshContextData),
-        context.logger
+        context.logger,
+        context.refreshContextData,
+        context.watcher
       )
 
       const result = await session.build
@@ -171,17 +184,27 @@ export function contentmapLoader(options: AstroLoaderOptions = {}): ContentmapAs
   async function store(context: AstroLoaderContext, session: Session, name: string): Promise<void> {
     const documents = session.builder.documentsOf(name)
     if (documents.length === 0 && !session.builder.collectionNames().includes(name)) {
-      throw new Error(
-        `contentmap: no collection named "${name}". Known: ${session.builder.collectionNames().join(', ') || '(none)'}`
-      )
+      const known = Object.keys(session.config.collections)
+      if (!known.includes(name)) {
+        throw new Error(
+          `contentmap: no collection named "${name}". Known: ${known.join(', ') || '(none)'}`
+        )
+      }
+      // It has never been built: a remote source is down, say, which was
+      // reported. What Astro kept from the last time is the best there is.
+      return
     }
-    context.store.clear()
+    const entries: Parameters<AstroLoaderContext['store']['set']>[0][] = []
     for (const doc of documents as AnyDocument[]) {
       const meta = doc['_meta'] as { id: string } | undefined
       const id = meta?.id ?? String(doc['id'] ?? '')
       const data = await context.parseData({ id, data: doc })
-      context.store.set({ id, data, digest: context.generateDigest(doc) })
+      entries.push({ id, data, digest: context.generateDigest(JSON.stringify(doc, plain)) })
     }
+    // Only now: Astro's schema may reject a document, and `astro dev` goes on
+    // with what is in the store.
+    context.store.clear()
+    for (const entry of entries) context.store.set(entry)
     context.logger.info(`contentmap: ${documents.length} document(s) in "${name}"`)
   }
 
@@ -201,7 +224,7 @@ export function contentmapLoader(options: AstroLoaderOptions = {}): ContentmapAs
     name: string
   ): Promise<void> {
     const watcher = context.watcher!
-    session.collections.get(name)?.off()
+    session.collections.get(context.collection)?.off()
     const onEvent = (path: string): void => {
       const kind = classify(session, path)
       if (kind === undefined) return
@@ -217,7 +240,7 @@ export function contentmapLoader(options: AstroLoaderOptions = {}): ContentmapAs
     else await track(session)
     const events = ['add', 'change', 'unlink'] as const
     for (const event of events) watcher.on(event, onEvent)
-    session.collections.set(name, {
+    session.collections.set(context.collection, {
       refresh: async result => {
         report(context, session, result)
         await store(context, session, name)
@@ -254,6 +277,7 @@ export function contentmapLoader(options: AstroLoaderOptions = {}): ContentmapAs
       if (session.reload) {
         session.reload = false
         await renew(session)
+        unwatchTemporary(context.watcher, session.config)
       }
       start(session)
       const result = await session.build
@@ -280,18 +304,21 @@ export function contentmapLoader(options: AstroLoaderOptions = {}): ContentmapAs
   async function acquire(
     builderOptions: BuilderOptions,
     fresh: boolean,
-    logger: AstroLoaderContext['logger']
+    logger: AstroLoaderContext['logger'],
+    refresh?: Record<string, unknown>,
+    watcher?: AstroLoaderContext['watcher']
   ): Promise<Session> {
     const probe = createBuilder(builderOptions)
     const config = await probe.resolve()
     key = config.configPath
+    unwatchTemporary(watcher, config) // before the first build writes any
 
     const existing = sessions.get(config.configPath)
     // A session that includes drafts must never answer for a build without
     // them: `dev()` then `build()` in one process would publish them.
     if (existing && existing.config.drafts === config.drafts) {
       await probe.close()
-      if (fresh && !existing.running) start(existing)
+      if (fresh && !existing.running) start(existing, refresh)
       await existing.build.catch(() => undefined)
       return existing
     }
@@ -308,7 +335,7 @@ export function contentmapLoader(options: AstroLoaderOptions = {}): ContentmapAs
     }
     forward(session)
     sessions.set(config.configPath, session)
-    start(session)
+    start(session, refresh)
     await session.build.catch(() => undefined)
     return session
   }
@@ -316,10 +343,26 @@ export function contentmapLoader(options: AstroLoaderOptions = {}): ContentmapAs
   return loader
 }
 
-function start(session: Session): void {
+/**
+ * For `JSON.stringify`, which Astro digests a document with: it throws on a
+ * BigInt, and every Map and Set is the same empty object to it.
+ */
+function plain(_key: string, value: unknown): unknown {
+  if (typeof value === 'bigint') return String(value)
+  return value instanceof Map || value instanceof Set ? [...value] : value
+}
+
+/**
+ * Start a build. With the data of an Astro refresh it also fetches what a
+ * remote collection's `revalidate` would have kept: somebody, a CMS webhook
+ * say, has said that there is something new.
+ */
+function start(session: Session, refresh?: Record<string, unknown>): void {
   session.builds++
   session.running = true
-  session.build = session.builder.build().finally(() => {
+  const { builder } = session
+  const build = refresh ? builder.refreshContent({ context: refresh }) : builder.build()
+  session.build = build.finally(() => {
     session.running = false
   })
   // Handled here so a rebuild nobody awaits cannot crash the dev server.

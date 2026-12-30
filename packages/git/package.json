@@ -1,0 +1,33 @@
+{
+  "name": "@contentmap/git",
+  "version": "2.0.0",
+  "description": "Created and updated dates, authors and history for contentmap documents, read from git.",
+  "type": "module",
+  "license": "MIT",
+  "author": "Satvik Jagannath (https://github.com/satvikmaker)",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/satvikmaker/contentmap.git",
+    "directory": "packages/git"
+  },
+  "bugs": "https://github.com/satvikmaker/contentmap/issues",
+  "homepage": "https://github.com/satvikmaker/contentmap#readme",
+  "engines": {
+    "node": "^22.11.0 || >=24"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist"
+  ],
+  "sideEffects": false,
+  "scripts": {
+    "build": "tsdown",
+    "dev": "tsdown --watch"
+  }
+}

@@ -1,5 +1,6 @@
-import { Marked, type MarkedExtension } from 'marked'
+import { htmlToHeadings, htmlToPlain, slugify } from 'contentmap'
 import type { Renderer, RenderInput } from 'contentmap'
+import { Marked, type MarkedExtension, type Token } from 'marked'
 
 export interface MarkdownOptions {
   /** GitHub Flavored Markdown. Default true. */
@@ -59,7 +60,7 @@ function create(options: MarkdownOptions): Marked {
     breaks: options.breaks ?? false,
     async: false
   })
-  const { renderer, hooks } = headingIdExtension()
+  const { renderer, hooks } = headingIdExtension(marked)
   const headingIds = options.headingIds ?? true
   // marked asks the renderer added last first, so this one goes in before the
   // extensions: one that renders headings itself is the one to ask. Its
@@ -100,7 +101,7 @@ function perCallOptions(value: unknown): MarkdownOptions & object {
   return value as MarkdownOptions
 }
 
-function headingIdExtension(): Required<Pick<MarkedExtension, 'renderer' | 'hooks'>> {
+function headingIdExtension(marked: Marked): Required<Pick<MarkedExtension, 'renderer' | 'hooks'>> {
   const seen = new Map<string, number>()
   return {
     hooks: {
@@ -108,15 +109,24 @@ function headingIdExtension(): Required<Pick<MarkedExtension, 'renderer' | 'hook
         seen.clear()
         return source
       },
+      // An id somebody gave a heading written as HTML is that heading's,
+      // wherever it is. `## Intro` above or below `<h2 id="intro">` had it
+      // too, and a link went to whichever came first.
+      processAllTokens(tokens) {
+        marked.walkTokens(tokens, token => {
+          if (token.type === 'html') for (const id of ownIds(token.raw)) seen.set(id, 0)
+        })
+        return tokens
+      },
       // marked passes a heading written as HTML through as written, so it
       // has no id, and the TOC, which core reads from this HTML, linked it
       // to one it made up. It gets one here, once marked's own headings have
       // taken theirs, as rehype-slug does for raw HTML in @contentmap/unified.
       // Code is escaped by now, so only real tags match.
       postprocess(html: string) {
-        return html.replace(RAW_HEADING, (whole, depth: string, attrs = '', inner: string) => {
-          if (/\sid\s*=/i.test(attrs)) return whole
-          const text = decodeEntities(inner.replace(/<[^>]*>/g, '')).trim()
+        return html.replace(MARKUP, (whole, _text, depth?: string, attrs = '', inner = '') => {
+          if (depth === undefined || hasId(attrs)) return whole
+          const text = htmlToPlain(inner)
           if (text === '') return whole
           return `<h${depth} id="${escapeAttr(uniqueSlug(text, seen))}"${attrs}>${inner}</h${depth}>`
         })
@@ -124,8 +134,7 @@ function headingIdExtension(): Required<Pick<MarkedExtension, 'renderer' | 'hook
     },
     renderer: {
       heading(token) {
-        const text = stripInline(token.text)
-        const id = uniqueSlug(text, seen)
+        const id = uniqueSlug(htmlToPlain(shown(token.tokens)), seen)
         // `this.parser` renders inline markup inside the heading.
         const inner = (
           this as unknown as { parser: { parseInline(t: unknown): string } }
@@ -136,22 +145,27 @@ function headingIdExtension(): Required<Pick<MarkedExtension, 'renderer' | 'hook
   }
 }
 
-/** Remove inline markdown so a heading slug matches its visible text. */
-function stripInline(text: string): string {
-  return text
-    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .replace(/[*_~`]/g, '')
-    .trim()
-}
-
-function slugify(text: string): string {
-  return text
-    .normalize('NFKD')
-    .toLowerCase()
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^\p{L}\p{N}\s-]/gu, '')
-    .trim()
-    .replace(/\s+/g, '-')
+/**
+ * What a heading shows, as HTML, for its id to be made from.
+ *
+ * Read from the tokens. Taking the markdown out of the source by hand left
+ * some of it in: `## Q&amp;A` got the id `qampa`, and `## Setup <a id="old">`
+ * one with the tag in it. An image counts as its alt text, and a token of an
+ * extension as its source, since what it renders may show it twice, as KaTeX
+ * does for a formula.
+ */
+function shown(tokens: readonly Token[]): string {
+  return tokens
+    .map(token => {
+      if (token.type === 'html') return ''
+      if (token.type === 'br') return ' '
+      if (token.type === 'image') return escapeAttr(token.text)
+      if ('tokens' in token && token.tokens) return shown(token.tokens)
+      // Entities are still as written in text, and nowhere else.
+      if (token.type === 'text') return token.text.replace(/</g, '&lt;')
+      return escapeAttr('text' in token && typeof token.text === 'string' ? token.text : token.raw)
+    })
+    .join('')
 }
 
 /**
@@ -174,17 +188,39 @@ function uniqueSlug(text: string, seen: Map<string, number>): string {
   return id
 }
 
-/** An `<h1>`…`<h6>` element in rendered HTML: depth, attributes, content. */
-const RAW_HEADING = /<h([1-6])(\s[^>]*)?>([\s\S]*?)<\/h\1>/gi
+/** What stands between a tag's name and its `>`, which a quoted value may hold. */
+const ATTRIBUTES = /(?:[^<>=]|=\s*(?:"[^"]*"|'[^']*'|(?=[^\s"'])))*/.source
 
-const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" }
+/**
+ * An `<h1>`…`<h6>` element in rendered HTML: depth, attributes, content.
+ *
+ * Or, with no depth, something no heading is looked for in: a comment, an
+ * element whose content is text, or another tag. An id put into the string of
+ * `el.innerHTML = "<h2>Hi</h2>"` ended that string, and the script with it.
+ */
+const MARKUP = new RegExp(
+  [
+    '<!--[\\s\\S]*?(?:-->|$)',
+    `<(script|style|textarea|title)(?=[\\s>])${ATTRIBUTES}>[\\s\\S]*?</\\1`,
+    `<h([1-6])(\\s${ATTRIBUTES})?>([\\s\\S]*?)</h\\2>`,
+    `<[a-z]${ATTRIBUTES}>`
+  ].join('|'),
+  'gi'
+)
 
-function decodeEntities(text: string): string {
-  return text.replace(/&(#x[0-9a-f]+|#[0-9]+|[a-z]+);/gi, (whole, name: string) => {
-    if (name[0] !== '#') return ENTITIES[name.toLowerCase()] ?? whole
-    const code =
-      name[1] === 'x' || name[1] === 'X' ? parseInt(name.slice(2), 16) : parseInt(name.slice(1), 10)
-    return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : whole
+/** A quoted attribute value. */
+const VALUE = /=\s*(?:"[^"]*"|'[^']*')/g
+
+const hasId = (attributes: string): boolean => /\sid\s*=/i.test(attributes.replace(VALUE, '='))
+
+const HEADING_TAG = new RegExp(`^<h[1-6](\\s${ATTRIBUTES})>`, 'i')
+
+/** The ids headings have of their own in a piece of HTML, which may end inside one. */
+function ownIds(html: string): string[] {
+  if (!/<h[1-6]\s/i.test(html)) return []
+  return [...html.matchAll(MARKUP)].flatMap(([whole]) => {
+    const [tag, attributes = ''] = HEADING_TAG.exec(whole) ?? []
+    return hasId(attributes) ? htmlToHeadings(`${tag}x</h1>`).map(({ id }) => id) : []
   })
 }
 

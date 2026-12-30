@@ -46,14 +46,19 @@ async function stderrOf(run: () => Promise<unknown>): Promise<string> {
 }
 
 const MARKER = 'CONTENTMAP_NEXT_BUILD'
-let marker: string | undefined
+const OPTIONS = 'CONTENTMAP_NEXT_OPTIONS'
+const inherited = new Map<string, string | undefined>()
 beforeEach(() => {
-  marker = process.env[MARKER]
-  delete process.env[MARKER]
+  for (const name of [MARKER, OPTIONS]) {
+    inherited.set(name, process.env[name])
+    delete process.env[name]
+  }
 })
 afterEach(() => {
-  if (marker === undefined) delete process.env[MARKER]
-  else process.env[MARKER] = marker
+  for (const [name, value] of inherited) {
+    if (value === undefined) delete process.env[name]
+    else process.env[name] = value
+  }
 })
 
 describe('a function next.config', () => {
@@ -128,6 +133,57 @@ describe('a config another plugin copies', () => {
   })
 })
 
+describe('a config that is itself awaited', () => {
+  fixtureTest('a promise keeps the config it resolves to', async ({ fixture }) => {
+    // Next awaits its config, so plugins may return a promise of one. Spread
+    // like an object it copied nothing: `next build` ran without a single one
+    // of the project's settings, and passed.
+    await seed(fixture)
+    const withOther = async (config: object) => ({ ...config, distDir: 'out' })
+    const config = withContentmap(withOther({ basePath: '/docs' }), {
+      root: fixture.dir,
+      watch: false,
+      logging: false
+    })
+    expect(await config).toEqual({ basePath: '/docs', distDir: 'out' })
+    expect(await built(fixture.dir)).toBe(true)
+  })
+
+  fixtureTest('so does one that rejects', async ({ fixture }) => {
+    await seed(fixture)
+    const config = withContentmap(Promise.reject(new Error('no secrets file')), {
+      root: fixture.dir,
+      watch: false,
+      logging: false
+    })
+    await expect(Promise.resolve(config)).rejects.toThrow('no secrets file')
+  })
+
+  fixtureTest('a second withContentmap waits for the first', async ({ fixture }) => {
+    // A shared base config wraps one project, the app another. The outer
+    // `then` replaced the inner one, so nobody waited for the inner build and
+    // its errors were never seen.
+    await seed(fixture)
+    await fixture.write('base/contentmap.config.ts', await fixture.read('contentmap.config.ts'))
+    await fixture.write('base/content/a.md', '---\ntitel: A\n---\nbody')
+    const quiet = { watch: false, logging: false }
+    const inner = withContentmap(
+      { basePath: '/docs' },
+      { root: join(fixture.dir, 'base'), ...quiet }
+    )
+    const outer = withContentmap(inner, { root: fixture.dir, ...quiet })
+    await expect(Promise.resolve(outer)).rejects.toThrow('titel')
+
+    await fixture.write('ok/contentmap.config.ts', await fixture.read('contentmap.config.ts'))
+    await fixture.write('ok/content/a.md', '---\ntitle: A\n---\nbody')
+    const both = withContentmap(
+      withContentmap({ basePath: '/docs' }, { root: join(fixture.dir, 'ok'), ...quiet }),
+      { root: fixture.dir, ...quiet }
+    )
+    expect(await both).toEqual({ basePath: '/docs' })
+  })
+})
+
 describe('the project directory', () => {
   // Next does not chdir: `next build apps/web` from the repository root
   // evaluates apps/web/next.config with the root as cwd, and contentmap looked
@@ -178,6 +234,71 @@ describe('the project directory', () => {
 
     expect(await built(fixture.dir)).toBe(true)
     expect(await built(join(fixture.dir, 'elsewhere'))).toBe(false)
+  })
+
+  // `root` and `config` were resolved from the shell's directory while the
+  // default was not, so an option that worked in apps/web failed from the
+  // repository root, or found another project's content.
+  for (const [what, options, output] of [
+    ['`root`', "{ root: '../content-package', watch: false, logging: false }", 'content-package'],
+    [
+      '`config`',
+      "{ config: 'settings/contentmap.config.ts', watch: false, logging: false }",
+      'web/settings'
+    ]
+  ] as const) {
+    fixtureTest(`is what a relative ${what} starts from`, async ({ fixture }) => {
+      await seed(fixture)
+      const config = await fixture.read('contentmap.config.ts')
+      await fixture.write(`${output}/contentmap.config.ts`, config)
+      await fixture.write(`${output}/content/a.md`, '---\ntitle: A\n---\nbody')
+      const file = await fixture.write(
+        'web/next.config.mjs',
+        `export default globalThis.__withContentmap({}, ${options})\n`
+      )
+      process.chdir(fixture.dir)
+      const loaded = (await import(/* @vite-ignore */ pathToFileURL(file).href)) as {
+        default: unknown
+      }
+      await loaded.default
+      expect(await built(join(fixture.dir, output))).toBe(true)
+    })
+  }
+
+  fixtureTest('tells apart projects that name their config alike', async ({ fixture }) => {
+    // Two apps in one custom server, each with `config: 'cms.config.ts'`. The
+    // name alone said they were one project, and the second was never built.
+    await seed(fixture)
+    const config = await fixture.read('contentmap.config.ts')
+    for (const app of ['one', 'two']) {
+      await fixture.write(`${app}/cms.config.ts`, config)
+      await fixture.write(`${app}/content/a.md`, '---\ntitle: A\n---\nbody')
+      await withContentmap(
+        {},
+        { root: join(fixture.dir, app), config: 'cms.config.ts', watch: false, logging: false }
+      )
+      expect(await built(join(fixture.dir, app))).toBe(true)
+    }
+  })
+
+  fixtureTest('is the app, not a shared next.config it calls', async ({ fixture }) => {
+    // A monorepo keeps its common settings in a package, in a file that is
+    // often called next.config too. Both are on the stack, and the shared one
+    // is the nearer.
+    await seed(fixture)
+    await fixture.write(
+      'packages/next-config/next.config.mjs',
+      'export const create = config => globalThis.__withContentmap(config, { watch: false, logging: false })\n'
+    )
+    const file = await fixture.write(
+      'next.config.mjs',
+      "import { create } from './packages/next-config/next.config.mjs'\nexport default create({})\n"
+    )
+    const loaded = (await import(/* @vite-ignore */ pathToFileURL(file).href)) as {
+      default: unknown
+    }
+    await loaded.default
+    expect(await built(fixture.dir)).toBe(true)
   })
 
   fixtureTest('is still the root you give it', async ({ fixture }) => {
@@ -332,6 +453,30 @@ describe('the dev process', () => {
   })
   afterEach(() => {
     process.env['NODE_ENV'] = env
+  })
+
+  fixtureTest('says when a restarted server has options it cannot apply', async ({ fixture }) => {
+    // Next 13 to 15 evaluate next.config in the CLI's process, which builds
+    // and watches, and again in the server they fork. Editing next.config
+    // restarts only the server, so `drafts: false` saved there did nothing
+    // until `next dev` was stopped, and nothing said so.
+    await seed(fixture)
+    const options = { root: fixture.dir, watch: false, logging: false }
+    await withContentmap({}, options)
+    // The fork: its parent is the process that built, and its environment a copy.
+    process.env[MARKER] = process.env[MARKER]!.replace(/^\d+/, String(process.ppid))
+    const environment = { ...process.env }
+    expect(await stderrOf(async () => withContentmap({}, { ...options }))).toBe('')
+
+    Object.assign(process.env, environment)
+    const changed = { ...options, drafts: false }
+    const output = await stderrOf(async () => {
+      // A server may evaluate its config more than once.
+      withContentmap({}, changed)
+      process.env[MARKER] = environment[MARKER]
+      withContentmap({}, changed)
+    })
+    expect(output.match(/stop `next dev` and start it again/g)).toHaveLength(1)
   })
 
   fixtureTest('leaves Ctrl-C to whoever owns the process', async ({ fixture }) => {

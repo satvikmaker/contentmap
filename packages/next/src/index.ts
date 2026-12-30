@@ -1,5 +1,5 @@
 import { createRequire } from 'node:module'
-import { basename, dirname } from 'node:path'
+import { basename, dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isMainThread } from 'node:worker_threads'
 import {
@@ -42,6 +42,9 @@ const started = new Map<string, Promise<BuildResult>>()
  */
 const MARKER = 'CONTENTMAP_NEXT_BUILD'
 
+/** The options that process built with, beside its marker. */
+const OPTIONS = 'CONTENTMAP_NEXT_OPTIONS'
+
 /**
  * Run contentmap alongside Next.
  *
@@ -62,6 +65,10 @@ export function withContentmap<C extends (...args: never[]) => unknown>(
   nextConfig: C,
   options?: NextPluginOptions
 ): (...args: Parameters<C>) => Promise<Awaited<ReturnType<C>>>
+export function withContentmap<C extends object>(
+  nextConfig: Promise<C>,
+  options?: NextPluginOptions
+): PromiseLike<C>
 export function withContentmap<C extends object = {}>(
   nextConfig?: C,
   options?: NextPluginOptions
@@ -80,18 +87,20 @@ export function withContentmap(nextConfig: object = {}, options: NextPluginOptio
   const { watch = true, logging = true, ...given } = options
   // Next does not change directory: `next build apps/web` from the repository
   // root runs here with the root as cwd, where there is no contentmap config.
-  const builderOptions: BuilderOptions =
-    given.root === undefined && given.config === undefined
-      ? { ...given, root: projectDirectory() }
-      : given
-  const key = builderOptions.config ?? builderOptions.root ?? process.cwd()
+  // A `root` or `config` given as a relative path starts from the project
+  // too, or it means one thing in apps/web and another in the root.
+  const root = resolve(projectDirectory(), given.root ?? '')
+  const builderOptions: BuilderOptions = { ...given, root }
+  const key = given.config === undefined ? root : resolve(root, given.config)
 
-  const ready = shouldRun(key)
+  const optionsText = JSON.stringify(options)
+  const ready = shouldRun(key, optionsText)
     ? (started.get(key) ??
       (() => {
         // Before anything is awaited: Next takes what next.config set in the
         // environment once the module has evaluated, and passes it on.
         process.env[MARKER] = `${process.pid}:${key}`
+        process.env[OPTIONS] = optionsText
         const promise = run(builderOptions, { watch, logging })
         // Marked handled so a config nobody awaits cannot crash the process
         // with an unhandled rejection. Next awaits it, and sees the failure.
@@ -110,6 +119,17 @@ export function withContentmap(nextConfig: object = {}, options: NextPluginOptio
     }
   }
 
+  // A promise of a config, from a plugin that is async, or a config that is
+  // already wrapped. Spreading the first copies nothing, so Next ran with
+  // none of the project's settings; the `then` below replaces that of the
+  // second, and the build it stood for went unawaited, errors and all.
+  const awaited =
+    typeof (nextConfig as { then?: unknown }).then === 'function'
+      ? Promise.resolve(nextConfig as PromiseLike<NextConfigLike>)
+      : undefined
+  // It can reject while the content is still building; see `ready`.
+  awaited?.catch(() => undefined)
+
   // Enumerable, so it survives the plugins that copy a config. `@next/mdx`
   // returns `{ ...config, webpack }` and `@next/bundle-analyzer` uses
   // `Object.assign`; both left a non-enumerable `then` behind, so with
@@ -126,9 +146,9 @@ export function withContentmap(nextConfig: object = {}, options: NextPluginOptio
     ) {
       const self = typeof this === 'object' && this !== null ? this : nextConfig
       return Promise.resolve(ready)
-        .then(() => {
+        .then(async () => {
           const { then: _then, ...clean } = { ...self } as Record<string, unknown>
-          return clean as NextConfigLike
+          return { ...(await awaited), ...clean }
         })
         .then(onFulfilled, onRejected)
     }
@@ -146,6 +166,9 @@ const CONFIG_FILE = /^next\.config\.(?:[cm]?[jt]s|compiled\.js)$/
  * config, so it is read off the call: the caller's frame names the file Next
  * loaded — next.config.mjs as a file URL, next.config.ts under the name Next
  * compiles it to, or the source itself when Node strips the types.
+ *
+ * The outermost such frame: an app's next.config may call into one that a
+ * monorepo shares between its apps, and Next loaded the app's.
  */
 function projectDirectory(): string {
   const prepare = Error.prepareStackTrace
@@ -162,7 +185,7 @@ function projectDirectory(): string {
     Error.prepareStackTrace = prepare
     Error.stackTraceLimit = limit
   }
-  for (const frame of frames) {
+  for (const frame of frames.reverse()) {
     const name = frame.getFileName()
     if (!name) continue
     const file = name.startsWith('file:') ? fileURLToPath(name) : name
@@ -188,7 +211,7 @@ function projectDirectory(): string {
  * never built. Next forks its dev server with an IPC channel, which closes
  * when the parent exits, so an orphan is a child whose channel is gone.
  */
-function shouldRun(key: string): boolean {
+function shouldRun(key: string, options: string): boolean {
   const command = process.argv.slice(2).find(arg => !arg.startsWith('-'))
   if (command === 'start' || isCustomServer()) return false
   const isDev = process.env['NODE_ENV'] === 'development'
@@ -204,6 +227,16 @@ function shouldRun(key: string): boolean {
   ) {
     // Anything this worker starts in turn is covered too.
     process.env[MARKER] = `${process.pid}:${key}`
+    // Next 13 to 15 restart the server for an edit to next.config, but not
+    // the process above it, which is the one that builds and watches. Building
+    // here as well would have two watchers write one directory by turns.
+    if (isDev && process.env[OPTIONS] !== options) {
+      process.env[OPTIONS] = options
+      process.stderr.write(
+        'contentmap: warning: the options of withContentmap changed. ' +
+          'To apply them, stop `next dev` and start it again.\n'
+      )
+    }
     return false
   }
   return true

@@ -305,7 +305,10 @@ export interface TransformContext {
   cache<T>(input: unknown, fn: () => Promise<T> | T, options?: { key?: string }): Promise<T>
 
   // — escape hatches —
-  /** Write a file into the output directory; returns its path. */
+  /**
+   * Write a file to `<output.dir>/files/<name>`. Returns its path relative to
+   * the project root, with forward slashes on every system.
+   */
   emitFile(name: string, content: string | Uint8Array): Promise<string>
   /** Mark a file as a rebuild trigger for this document. */
   addWatchFile(path: string): void
@@ -334,9 +337,12 @@ export type CollectionRef = { readonly schema: StandardSchemaV1 } | { name: stri
 export type DocumentOf<C> =
   C extends CollectionDefinition<infer S, infer O>
     ? (unknown extends O ? InferOutput<S> : O) extends infer Data
-      ? Data extends Record<string, unknown>
-        ? Data & { _meta: Omit<DocumentMeta, 'digest'> }
-        : AnyDocument
+      ? // As InferDoc: `object`, so that an interface counts.
+        Data extends readonly unknown[]
+        ? AnyDocument
+        : Data extends object
+          ? Data & { _meta: Omit<DocumentMeta, 'digest'> }
+          : AnyDocument
       : AnyDocument
     : AnyDocument
 
@@ -494,12 +500,8 @@ export type HasUnserializable<T, Depth extends readonly unknown[] = []> = Depth[
 /**
  * `modules` writes one module per document behind a lazy index; `bundle`
  * inlines every document in the index.
- *
- * `both` is deprecated and will be removed in 2.0: it writes exactly what
- * `modules` writes. Setting it builds as `modules` and prints a
- * DeprecationWarning.
  */
-export type EmitFormat = 'modules' | 'bundle' | 'both'
+export type EmitFormat = 'modules' | 'bundle'
 
 export interface OutputOptions {
   dir?: string

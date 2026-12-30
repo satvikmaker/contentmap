@@ -31,7 +31,7 @@ const posts = await getCollection('posts')
 ---
 ```
 
-In `astro dev` the loader listens on Astro's file watcher, as Astro's own `glob()` loader does. Adding, editing or removing a content file, editing `contentmap.config.ts`, or editing a file a transform named with `ctx.addWatchFile()`, rebuilds the content and updates the collection in Astro's store. What counts as a change is what `contentmap dev` rebuilds on: a hidden folder or `node_modules` counts only where the collection's `include` would read it. A content sync Astro starts itself, for example after `src/content.config.ts` changes, rebuilds too. `contentmap.config.ts` is looked up in Astro's project root unless you pass `root` or `config`.
+In `astro dev` the loader listens on Astro's file watcher, as Astro's own `glob()` loader does. Adding, editing or removing a content file, editing `contentmap.config.ts`, or editing a file a transform named with `ctx.addWatchFile()`, rebuilds the content and updates the collection in Astro's store. What counts as a change is what `contentmap dev` rebuilds on: a hidden folder or `node_modules` counts only where the collection's `include` would read it. A content sync Astro starts itself, for example after `src/content.config.ts` changes, rebuilds too. An integration that calls Astro's `refreshContent({ context })`, from a CMS webhook for example, also has remote collections fetched again, whatever their `revalidate`, with `context` as the loader's `refreshContext`. `contentmap.config.ts` is looked up in Astro's project root. A relative `root` or `config` starts from there too, whatever directory the command runs in.
 
 ## Why use this rather than Astro's own loaders
 

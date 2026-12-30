@@ -187,8 +187,8 @@ If your site is fully static and you are happy to index the rendered pages, Page
 A hook that throws fails the build, and the report says which hook and why. Every document has already been written; only the index is missing or stale:
 
 ```txt
-  CM_AFTER_BUILD (1)
-  └─ (unknown)
+  afterBuild hook (1)
+  └─ (build)
                   afterBuild #1 failed: Cannot insert document due schema validation failure on "date" property.
                   Every document was written; only what this hook produces is missing or out of date.
 ```

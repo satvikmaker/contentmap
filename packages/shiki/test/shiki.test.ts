@@ -1,6 +1,12 @@
-import { describe, expect, it } from 'vitest'
+import { createHighlighter } from 'shiki'
+import { describe, expect, it, vi } from 'vitest'
 import { markdown } from '../../markdown/src/index.ts'
 import { shiki } from '../src/index.ts'
+
+vi.mock('shiki', async original => {
+  const actual = await original<typeof import('shiki')>()
+  return { ...actual, createHighlighter: vi.fn(actual.createHighlighter) }
+})
 
 const meta = {
   id: 'a',
@@ -18,6 +24,34 @@ async function render(body: string, options?: Parameters<typeof shiki>[0]): Prom
   const renderer = markdown({ extensions: [await shiki(options)] })
   return String(await renderer.toHtml({ body, path: '/a.md', meta }))
 }
+
+describe('the highlighter', () => {
+  it('is made once for the same themes and languages', async () => {
+    // Each edit of the config under `contentmap dev` calls shiki() again, and
+    // Node keeps the old config for good, so its grammars stayed in memory.
+    // From the tenth, Shiki printed "10 instances have been created".
+    const created = vi.mocked(createHighlighter)
+    created.mockClear()
+    const options = { langs: ['css', 'typescript'], theme: 'nord' } as const
+    // At once too: a config may highlight for more than one renderer.
+    await Promise.all([shiki(options), shiki(options)])
+    await shiki({ ...options, transformers: [] })
+    expect(created).toHaveBeenCalledTimes(1)
+  })
+
+  it('is not shared with one that loads other languages', async () => {
+    await shiki({ langs: ['css', 'typescript', 'rust'], theme: 'nord' })
+    const html = await render('```rust\nfn main() {}\n```', { langs: ['css'], theme: 'nord' })
+    expect(html).toContain('<span>fn main() {}</span>')
+  })
+
+  it('is asked for again after it could not be made', async () => {
+    vi.mocked(createHighlighter).mockRejectedValueOnce(new Error('EMFILE'))
+    const options = { langs: ['css'], theme: 'andromeeda' } as const
+    await expect(shiki(options)).rejects.toThrow('EMFILE')
+    await expect(shiki(options)).resolves.toHaveProperty('renderer')
+  })
+})
 
 describe('shiki highlighting', () => {
   it('colours a language it knows', async () => {

@@ -112,7 +112,7 @@ The lockfile is read once per process, so restart `contentmap dev` after an upgr
 npx contentmap build --cache-dir .cache/contentmap
 ```
 
-Or set `output.cacheDir` in the config. Relative paths resolve against the project root. Move it when CI mounts a cache volume somewhere specific, or when a bundler cleans the output directory and would take the cache with it. It cannot be the output directory itself: that is a config error, because `clean` could then neither remove the output nor keep the cache.
+Or set `output.cacheDir` in the config. The flag is relative to the current directory, the option to the project root. Move it when CI mounts a cache volume somewhere specific, or when a bundler cleans the output directory and would take the cache with it. It cannot be the output directory itself: that is a config error, because `clean` could then neither remove the output nor keep the cache.
 
 In CI, persist the cache directory between runs to keep `ctx.cache()` results and remote snapshots warm; [Diagnostics and CI](/contentmap/docs/guides/diagnostics-and-ci/#a-github-actions-job) has an example.
 
@@ -122,7 +122,7 @@ In CI, persist the cache directory between runs to keep `ctx.cache()` results an
 npx contentmap clean
 ```
 
-`clean` removes generated output and nothing else. When the cache is inside the output directory (the default), everything beside it is removed and the cache stays; when it is elsewhere, the whole output directory goes. The `--clean` flag (or `output.clean: true`) does the same at the start of every build, which under `dev` means every rebuild.
+`clean` removes generated output and nothing else. When the cache is inside the output directory (the default), everything beside it is removed and the cache stays; when it is elsewhere, the whole output directory goes. The `--clean` flag (or `output.clean: true`) does the same before a build; under `dev`, before the first one only.
 
 Keeping the cache is safe because its correctness comes from digests, not from the directory being fresh. It is also what lets `build --clean --frozen` work in CI: a clean that took the cache would throw away the only copy of the remote content, and `--frozen` would then forbid fetching it again.
 

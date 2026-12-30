@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { createBuilder } from '../src/builder.ts'
-import { legacyPascalSingular, pascalSingular } from '../src/config/type-name.ts'
+import { pascalSingular } from '../src/config/type-name.ts'
 import { fixtureTest } from './helpers.ts'
 
 const SRC = pathToFileURL(resolve(import.meta.dirname, '../src/index.ts')).href
@@ -53,13 +53,7 @@ describe('generated type names', () => {
     expect(pascalSingular(name)).toBe(expected)
   })
 
-  it('keeps the names earlier versions produced for the deprecated aliases', () => {
-    expect(legacyPascalSingular('releases')).toBe('Releas')
-    expect(legacyPascalSingular('series')).toBe('Sery')
-    expect(legacyPascalSingular('posts')).toBe('Post')
-  })
-
-  fixtureTest('emits the old name as a deprecated alias, and only when it changed', async ({ fixture }) => {
+  fixtureTest('no longer emits the name 1.2 gave the type', async ({ fixture }) => {
     await fixture.write(
       'contentmap.config.ts',
       `import { defineConfig, defineCollection } from ${JSON.stringify(SRC)}\n` +
@@ -73,10 +67,6 @@ describe('generated type names', () => {
 
     const dts = await readFile(join(fixture.dir, '.contentmap/index.d.ts'), 'utf8')
     expect(dts).toContain('export type Release = InferDoc<typeof __config, "releases">')
-    expect(dts).toContain('export type Releas = Release')
-    expect(dts).toContain('export type ReleasIndex = ReleaseIndex')
-    expect(dts).toMatch(/@deprecated Renamed to `Release`/)
-    // `posts` was always `Post`; nothing to alias.
-    expect(dts).not.toMatch(/export type \w+ = Post\b/)
+    expect(dts).not.toMatch(/\bReleas\b|\bReleasIndex\b|@deprecated/)
   })
 })

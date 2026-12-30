@@ -113,15 +113,15 @@ export default defineConfig({ collections: { authors } })
 
 The documents get the file's id with the item's position appended, `team[0]` and `team[1]`. A validation error names the file and the field; the item's id is in the `documentId` of `--json` output. They share the file's `_meta.path` and `_meta.slug`, so give each item an identifier of its own, as `id` does above.
 
-<Aside type="caution">
-A file whose array has exactly one item keeps the plain file id, `team`, not `team[0]`. Adding a second item renames the first document to `team[0]`. If anything refers to these documents by `_meta.id`, refer to them by a field of your own instead.
-</Aside>
+An array with one item gives `team[0]` too, so adding a second item renames nothing. Before 2.0 it was `team`.
 
 ### Completion in your editor
 
-Every build writes a JSON Schema for each collection to `.contentmap/json-schema/<collection>.json`. With it, an editor completes the field names and allowed values of a data file, and marks what does not fit, as you type.
+Every build writes a JSON Schema for each collection to `.contentmap/json-schema/<collection>.json`. With it, an editor completes field names and allowed values, and marks what does not fit, as you type.
 
-VS Code reads the association from the workspace settings. YAML files need the [YAML extension](https://marketplace.visualstudio.com/items?itemName=redhat.vscode-yaml); JSON support is built in:
+**In Markdown and MDX frontmatter**, [`@contentmap/language-server`](/contentmap/docs/packages/language-server/) does that, in VS Code, Neovim, Helix and other editors. It finds the schemas by itself.
+
+**In YAML and JSON data files**, your editor's own support for those formats does, once it knows which schema goes with which file. VS Code reads that from the workspace settings. YAML files need the [YAML extension](https://marketplace.visualstudio.com/items?itemName=redhat.vscode-yaml); JSON support is built in:
 
 ```json title=".vscode/settings.json"
 {
@@ -146,10 +146,6 @@ In any editor that runs the same YAML language server, a comment on the first li
 ```
 
 The validator has to be able to describe itself, which zod can from 4.2 and arktype from 2.1.28. With valibot or effect no file is written. A field JSON has no type for, such as a date, is listed and accepts anything; the build still checks it. Set [`output.jsonSchema`](/contentmap/docs/reference/configuration/#output-options) to `false` to write none.
-
-<Aside type="note">
-This covers YAML and JSON files. VS Code's YAML extension [does not look inside Markdown yet](https://github.com/redhat-developer/vscode-yaml/issues/207), so frontmatter gets no completion there. Its schema is written all the same, for a linter or an editor that can use it.
-</Aside>
 
 ## Identity: ids and `_meta`
 
@@ -201,7 +197,7 @@ const heroes = defineCollection({
 import type { Hero, HeroIndex } from 'contentmap/generated'
 ```
 
-Before 1.3.0 the rule got more words wrong: `releases` was `Releas`, `courses` was `Cours` and `series` was `Sery`. Those names are still exported as deprecated aliases of the new ones, so code written against them keeps compiling and your editor points at the replacement.
+Before 1.3.0 the rule got more words wrong: `releases` was `Releas`, `courses` was `Cours` and `series` was `Sery`. Those names were kept as deprecated aliases until 2.0, which removed them. Import the new name, or set `typeName` to the old one.
 
 ## `single`: one document, not a list
 
@@ -296,7 +292,6 @@ The comparator receives documents after the transform, with `_meta`, typed loose
 | --- | --- | --- |
 | `'modules'` (default) | A module per document, plus an index of light rows that imports them lazily | Anything a client might import, and any collection of real size |
 | `'bundle'` | One index holding every whole document, and no per-document modules | Small collections you always need in full: authors, tags, a glossary |
-| `'both'` | Deprecated: the same as `'modules'`, with a warning | Nothing; use `'modules'`. It will be removed in 2.0 |
 
 ```ts
 const authors = defineCollection({
@@ -333,6 +328,6 @@ The query API is the same in every format. Under `bundle`, `load()` resolves fro
 | `index` | `readonly string[]` | Every field that is not heavy |
 | `heavy` | `readonly string[]` | `['content', 'html', 'mdx', 'body', 'raw']` |
 | `sort` | `(a: AnyDocument, b: AnyDocument) => number` | Id order |
-| `format` | `'modules' \| 'bundle'` (`'both'` is deprecated) | `output.format`, which defaults to `'modules'` |
+| `format` | `'modules' \| 'bundle'` | `output.format`, which defaults to `'modules'` |
 
 The exact signatures are in the [configuration reference](/contentmap/docs/reference/configuration/).

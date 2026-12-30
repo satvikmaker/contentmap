@@ -17,8 +17,11 @@ import {
 } from '../ts.ts'
 import { isBoundWithin, isReference, topLevelBindings } from '../carry.ts'
 import {
+  BLANK_DATE,
   propertyKey,
   reindent,
+  spreadOptions,
+  textDates,
   UNFILLED_DEFAULT,
   type CollectionPlan,
   type ConfigProp,
@@ -57,13 +60,16 @@ const HELPERS: Record<string, Helper> = {
     message: 'became z.coerce.date()',
     hint:
       'velite stored an ISO string; this gives you a real Date. To keep the string, use ' +
-      '`z.coerce.date().transform(d => d.toISOString())`.'
+      `\`z.coerce.date().transform(d => d.toISOString())\`. ${BLANK_DATE}`
   },
   slug: {
     schema: 'z.string().optional()',
     kind: 'review',
     message: 'contentmap derives a slug for you',
-    hint: 'Use `ctx.meta.slug` in a transform and drop the field, unless the frontmatter sets it.'
+    hint:
+      'Use `ctx.meta.slug` in a transform and drop the field, unless the frontmatter sets it. velite ' +
+      'also refused one that was not unique, was reserved, or was not 3 to 200 letters, digits and ' +
+      'hyphens; nothing checks that now.'
   },
   markdown: {
     nested: 'z.string()',
@@ -127,10 +133,10 @@ const HELPERS: Record<string, Helper> = {
     hint: 'contentmap hands the body to the transform rather than to a schema field.'
   },
   path: {
-    schema: 'z.string().optional()',
+    nested: 'z.string().optional()',
     kind: 'review',
-    message: 'contentmap exposes the path as `ctx.meta.path`',
-    hint: 'Set it in a transform rather than validating it.'
+    message: 'is filled in transform, with `ctx.meta.path`',
+    hint: 'Nothing in the frontmatter holds the path. `ctx.meta.slug` may be all you need.'
   },
   unique: {
     // Kept as the string it is. Dropping it took the value off every
@@ -150,9 +156,8 @@ const HELPERS: Record<string, Helper> = {
 
 /** `s.path()` with a function chained on it, which the transform runs. */
 const PATH_CHAIN: Helper = {
-  kind: 'review',
-  message: 'is filled in transform, by running what was chained on it with `ctx.meta.path`',
-  hint: 'Nothing in the frontmatter holds the path. `ctx.meta.slug` may be all you need.'
+  ...HELPERS['path']!,
+  message: 'is filled in transform, by running what was chained on it with `ctx.meta.path`'
 }
 
 /**
@@ -189,6 +194,7 @@ export function migrateVelite(file: ts.SourceFile): EmitPlan {
   // `defineConfig` only adds types, and velite loads a plain object as well.
   const configCall = callsTo(file, 'defineConfig')[0]
   const configObject = resolveObject(file, configCall ? configCall.arguments[0] : exported(file))
+  notes.push(...spreadOptions(file, configObject))
   const rootExpr = configObject && prop(configObject, 'root')
   const root = stringOf(rootExpr) ?? (rootExpr ? { code: text(rootExpr) } : 'content')
   if (rootExpr) context.carry.push(rootExpr)
@@ -226,6 +232,7 @@ export function migrateVelite(file: ts.SourceFile): EmitPlan {
       exclude: UNDERSCORED,
       fields: []
     }
+    notes.push(...spreadOptions(file, object, key))
     const typeName = stringOf(prop(object, 'name'))
     if (typeName !== undefined) plan.typeName = typeName
     const pattern = prop(object, 'pattern')
@@ -263,6 +270,8 @@ export function migrateVelite(file: ts.SourceFile): EmitPlan {
       message: `every collection has \`exclude: '${UNDERSCORED}'\`, because velite never read a file whose name starts with \`_\``,
       hint: 'Remove it from a collection that should read them.'
     })
+    const dates = textDates(file, 'velite')
+    if (dates) notes.push(dates)
   }
 
   const configProps: ConfigProp[] = []
@@ -333,15 +342,16 @@ export function migrateVelite(file: ts.SourceFile): EmitPlan {
     if (mapped.length) configProps.push(`output: { ${mapped.join(', ')} }`)
     // A key with no equivalent would otherwise go the way the whole block used
     // to: not read, not reported, and quietly not doing what it says.
-    for (const member of outputObject.properties) {
-      const named = member.name && ts.isIdentifier(member.name) ? member.name.text : undefined
-      if (named !== undefined && named in EQUIVALENT) continue
+    const unknown = (what: string): void => {
       notes.push({
         kind: 'unsupported',
         subject: 'output',
-        message: `\`${named ?? short(member)}\` has no equivalent on contentmap's output`,
+        message: `\`${what}\` has no equivalent on contentmap's output`,
         hint: 'Not carried over. contentmap maps data, assets, base, name and clean.'
       })
+    }
+    for (const { name } of entriesOf(file, outputObject, node => unknown(short(node)))) {
+      if (!(name in EQUIVALENT)) unknown(name)
     }
   } else if (output) {
     notes.push({
@@ -523,6 +533,10 @@ function schemaToZod(code: string, s: string, defineSchema: string | undefined):
       ) {
         insert(argument.getStart(), 'z.string(), ')
       }
+      // `updated:` left blank is null, and a coerced null is 1 January 1970.
+      if (name.text === 'optional' && isCoercedDate(target, true)) {
+        edits.push({ start: name.getStart(), end: name.getEnd(), text: 'nullish' })
+      }
       if (name.text === 'default' && argument && isCoercedDate(target)) {
         const [before, after] = dateDefault(argument)
         insert(argument.getStart(), before)
@@ -617,12 +631,12 @@ function readsMeta(node: ts.Expression): boolean {
 }
 
 /** Whether a method chain starts at `z.coerce.date()`, which `s.isodate()` has become. */
-function isCoercedDate(node: ts.Expression): boolean {
+function isCoercedDate(node: ts.Expression, orWasOne = false): boolean {
   let base = node
   while (ts.isCallExpression(base) && ts.isPropertyAccessExpression(base.expression)) {
     const { expression: target, name } = base.expression
     // Whatever a `.transform()` returns is no longer the date.
-    if (name.text === 'transform' || name.text === 'pipe') return false
+    if (!orWasOne && (name.text === 'transform' || name.text === 'pipe')) return false
     if (name.text === 'date' && ts.isPropertyAccessExpression(target)) {
       return target.name.text === 'coerce'
     }
@@ -782,13 +796,21 @@ function translateSchema(
     if (root) {
       if (root.helper === 'markdown' || root.helper === 'mdx') needsBody = true
       if (root.helper === 'raw') filled.push([name, 'ctx.body'])
-      // `s.path().transform(p => p.replace('posts/', ''))`. The path is not
-      // in the frontmatter, so as a schema field that function was called
-      // with undefined and threw. Given the path, the chain does its work.
-      if (root.helper === 'path' && readsPath) {
-        const chain = context.toZod(code.replace(HELPERS['path']!.schema!, 'z.string()'))
+      // The path is not in the frontmatter, so as a schema field it was
+      // missing from every document, and the function in
+      // `s.path().transform(p => p.replace('posts/', ''))` was called with
+      // undefined and threw. Given the path, the chain does its work.
+      if (root.helper === 'path') {
+        const path = keepsIndex(value, context.s)
+          ? "ctx.meta.filePath.replace(/\\.[^.]+$/, '')"
+          : 'ctx.meta.path'
+        if (!readsPath) {
+          filled.push([name, path])
+          continue
+        }
+        const chain = context.toZod(`z.string()${code}`)
         const parsed = /\basync\b/.test(chain) ? ['await ', 'parseAsync'] : ['', 'parse']
-        filled.push([name, `${parsed[0]}${chain}.${parsed[1]}(ctx.meta.path)`])
+        filled.push([name, `${parsed[0]}${chain}.${parsed[1]}(${path})`])
         context.carry.push(value)
         continue
       }
@@ -830,6 +852,14 @@ function readsItsPath(value: ts.Expression, s: string): boolean {
     base = base.expression
   }
   return false
+}
+
+/** Whether a field is `s.path({ removeIndex: false })`, which leaves `/index` on the path. */
+function keepsIndex(value: ts.Expression, s: string): boolean {
+  return callsTo(value, 'path').some(call => {
+    const options = helperOf(call, s) === 'path' ? objectOf(call.arguments[0]) : undefined
+    return options !== undefined && booleanOf(prop(options, 'removeIndex')) === false
+  })
 }
 
 interface ObjectSchema {

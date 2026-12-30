@@ -9,8 +9,11 @@
 import { decodeEntities } from '../render/derive.ts'
 import { tagsOf } from '../render/html.ts'
 
-/** Attributes that address a resource. */
-const URL_ATTRIBUTES = ['src', 'href', 'poster', 'data-src'] as const
+/** Attributes that address a resource. `<object>` has `data` as well. */
+const URL_ATTRIBUTES = new Set(['src', 'href', 'poster', 'data-src', 'xlink:href'])
+
+/** Attributes that hold a list of them, each with a descriptor. */
+const SRCSET_ATTRIBUTES = new Set(['srcset', 'data-srcset', 'imagesrcset'])
 
 const ATTRIBUTE = /([a-zA-Z_:][-a-zA-Z0-9_:.]*)\s*=\s*("([^"]*)"|'([^']*)'|([^\s"'>`]+))/g
 
@@ -74,7 +77,7 @@ export async function rewriteHtml(html: string, handlers: RewriteHandlers): Prom
         (attr[2] ?? '').length +
         (quoted === undefined ? 0 : 1)
 
-      if (name === 'srcset') {
+      if (SRCSET_ATTRIBUTES.has(name)) {
         const rewritten = await rewriteSrcset(raw, handlers, referenced)
         if (rewritten !== raw) {
           edits.push({
@@ -85,7 +88,7 @@ export async function rewriteHtml(html: string, handlers: RewriteHandlers): Prom
         }
         continue
       }
-      if (!(URL_ATTRIBUTES as readonly string[]).includes(name)) continue
+      if (!URL_ATTRIBUTES.has(name) && !(name === 'data' && tagName === 'object')) continue
 
       const resolved = await handlers.resolve(decodeEntities(raw), name, tagName)
       if (!resolved) continue

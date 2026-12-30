@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { readFile, rm, writeFile } from 'node:fs/promises'
 import { EventEmitter } from 'node:events'
 import { basename, join, resolve } from 'node:path'
@@ -197,6 +198,122 @@ export default defineConfig({ collections: { posts } })
       await until(async () => {
         const index = await readFile(join(fixture.dir, '.contentmap/posts/index.js'), 'utf8')
         expect(index).not.toContain('"a"')
+      }, activity)
+    } finally {
+      await builder.close()
+    }
+  })
+
+  fixtureTest('notices what was saved before it began to watch', async ({ fixture }) => {
+    // Every dev session builds first and watches then. What was saved in
+    // between, while the first build ran, sent no event anyone heard.
+    const data = JSON.stringify(join(fixture.dir, 'data.txt'))
+    await fixture.write(
+      'contentmap.config.ts',
+      `import { readFileSync } from 'node:fs'
+import { VERSION } from './version.mjs'
+const posts = {
+  directory: 'content', include: '*.md',
+  schema: { '~standard': { version: 1, vendor: 'test', validate: value => ({ value }) } },
+  transform: (doc, ctx) => {
+    ctx.addWatchFile(${data})
+    return { ...doc, data: readFileSync(${data}, 'utf8'), version: VERSION }
+  }
+}
+export default { collections: { posts } }
+`
+    )
+    await fixture.write('version.mjs', 'export const VERSION = 1\n')
+    await fixture.write('data.txt', 'one')
+    for (const id of ['a', 'b']) await fixture.write(`content/${id}.md`, `---\ntitle: ${id}\n---\n`)
+
+    const saved: Record<string, () => Promise<unknown>> = {
+      'an edit': () => fixture.write('content/a.md', '---\ntitle: edited\n---\n'),
+      'a new file': () => fixture.write('content/c.md', '---\ntitle: new\n---\n'),
+      'a deleted file': () => rm(join(fixture.dir, 'content/b.md')),
+      'a watched file': () => fixture.write('data.txt', 'two'),
+      'an import of the config': () => fixture.write('version.mjs', 'export const VERSION = 2\n')
+    }
+    const watcher = Object.assign(new EventEmitter(), { add: () => {}, unwatch: () => {} })
+    const options = { watcher: watcher as unknown as FSWatcher, debounce: 1 }
+    for (const [what, save] of Object.entries(saved)) {
+      const builder = createBuilder({ root: fixture.dir })
+      try {
+        await builder.build()
+        const before = JSON.stringify(builder.documentsOf('posts'))
+        await new Promise(resolve => setTimeout(resolve, 20))
+        await save()
+        await builder.watch(options)
+        await vi.waitFor(
+          () => expect(JSON.stringify(builder.documentsOf('posts')), what).not.toBe(before),
+          { timeout: 5_000 }
+        )
+      } finally {
+        await builder.close()
+      }
+    }
+
+    // And does not build again when there was nothing.
+    const builder = createBuilder({ root: fixture.dir })
+    try {
+      await builder.build()
+      let builds = 0
+      builder.on(event => void (event.type === 'build:start' && builds++))
+      const replayed = builds
+      await builder.watch(options)
+      await new Promise(resolve => setTimeout(resolve, 60))
+      expect(builds).toBe(replayed)
+    } finally {
+      await builder.close()
+    }
+  })
+
+  fixtureTest('watches what comes back, or was not there yet', async ({ fixture }) => {
+    // chokidar does not look again at a path that was not there, or that went
+    // away. A folder made after dev had started was never seen, and after a
+    // `git checkout` of a branch without the content and back, nothing was.
+    await fixture.write(
+      'contentmap.config.mjs',
+      `const schema = { '~standard': { version: 1, vendor: 'test', validate: value => ({ value }) } }
+export default { collections: { posts: { directory: 'content/posts', include: '*.md', schema } } }`
+    )
+    const builder = createBuilder({ root: fixture.dir })
+    const activity = record(builder)
+    const titles = (): unknown[] => builder.documentsOf('posts').map(d => d['title'])
+    const post = (title: string) =>
+      fixture.write('content/posts/a.md', `---\ntitle: ${title}\n---\nx`)
+    const shows = (title: string) => until(() => expect(titles()).toEqual([title]), activity)
+    const edit = async (title: string): Promise<void> => {
+      const touch = periodically(2_000)
+      await until(async () => {
+        await touch(() => post(title))
+        expect(titles()).toEqual([title])
+      }, activity)
+    }
+    try {
+      await builder.build()
+      await builder.watch({ debounce: 20 })
+
+      // One write each: a page made with its folder is written once.
+      await post('first page')
+      await shows('first page')
+      await edit('edited')
+
+      await rm(join(fixture.dir, 'content'), { recursive: true })
+      await until(() => expect(titles()).toEqual([]), activity)
+      await post('restored')
+      await shows('restored')
+      await edit('edited again')
+
+      // Deleted and made again in one go, it was never seen to be missing.
+      rmSync(join(fixture.dir, 'content'), { recursive: true })
+      mkdirSync(join(fixture.dir, 'content/posts'), { recursive: true })
+      writeFileSync(join(fixture.dir, 'content/posts/a.md'), '---\ntitle: replaced\n---\nx')
+      await shows('replaced')
+      const touch = periodically(2_000)
+      await until(async () => {
+        await touch(() => fixture.write('content/posts/b.md', '---\ntitle: new\n---\nx'))
+        expect(titles()).toEqual(['replaced', 'new'])
       }, activity)
     } finally {
       await builder.close()
@@ -547,6 +664,60 @@ export default defineConfig({ collections: { posts, notes } })
         const index = await readFile(join(fixture.dir, '.contentmap/notes/index.js'), 'utf8')
         expect(index).toContain('"n2"')
       }, activity)
+    } finally {
+      await builder.close()
+    }
+  })
+
+  fixtureTest('watches what a config that cannot be built imports', async ({ fixture }) => {
+    // The new files were watched only once a reload had gone through, and
+    // here the mistake that stops it is in them: mending it did nothing, and
+    // neither did anything else but saving the config again.
+    const schema = `{ '~standard': { version: 1, vendor: 'test', validate: value => ({ value }) } }`
+    const configOf = (imports: string, transform: string): string =>
+      `${imports}
+const schema = ${schema}
+export default { collections: {
+  posts: { directory: 'content', include: '*.md', schema, transform: ${transform} },
+  notes: { directory: 'notes', include: '*.md', schema, transform: async (doc, ctx) => ({ ...doc, posts: (await ctx.documents('posts')).length }) }
+} }`
+    await fixture.write('contentmap.config.mjs', configOf('', 'doc => doc'))
+    await fixture.write('content/a.md', '---\ntitle: A\n---\nx')
+    await fixture.write('notes/n.md', '---\ntitle: N\n---\nx')
+
+    const watcher = Object.assign(new EventEmitter(), { add: () => {}, unwatch: () => {} })
+    const builder = createBuilder({ root: fixture.dir })
+    const said: string[] = []
+    builder.on(event => void (event.type === 'log' && said.push(event.message)))
+    const title = (): unknown => builder.documentsOf('posts')[0]?.['title']
+    const save = async (file: string, text: string): Promise<void> => {
+      watcher.emit('all', 'change', await fixture.write(file, text))
+    }
+    try {
+      await builder.build()
+      const handle = await builder.watch({ watcher: watcher as unknown as FSWatcher, debounce: 1 })
+
+      // One that cannot be loaded.
+      await fixture.write('upper.mjs', 'export const = 1')
+      await save(
+        'contentmap.config.mjs',
+        configOf(
+          "import { upper } from './upper.mjs'",
+          'doc => ({ ...doc, title: upper(doc.title) })'
+        )
+      )
+      await vi.waitFor(() => expect(said.join()).toContain('config reload failed'))
+      expect(handle.classify(join(fixture.dir, 'upper.mjs'))).toBe('config')
+      await save('upper.mjs', "export const upper = text => text + '!'")
+      await vi.waitFor(() => expect(title()).toBe('A!'))
+
+      // One that loads, and whose build stops at a cycle.
+      await fixture.write('cycle.mjs', "export const more = (doc, ctx) => ctx.documents('notes')")
+      await save('contentmap.config.mjs', configOf("import { more } from './cycle.mjs'", 'more'))
+      await vi.waitFor(() => expect(said.join()).toContain('rebuild failed'))
+      expect(handle.classify(join(fixture.dir, 'cycle.mjs'))).toBe('config')
+      await save('cycle.mjs', "export const more = doc => ({ ...doc, title: 'mended' })")
+      await vi.waitFor(() => expect(title()).toBe('mended'))
     } finally {
       await builder.close()
     }
@@ -956,6 +1127,70 @@ describe('changes that arrive with a failure', () => {
     change('content/b.md')
     await until(() => expect(rebuilt).toEqual([['b.md']]))
     await handle.close()
+  })
+})
+
+describe('a watch session that is still starting', () => {
+  // How many sessions listen is counted on a watcher of ours: exact, and
+  // without waiting to see that nothing happens.
+  const setUp = async (fixture: Fixture) => {
+    await fixture.write('contentmap.config.ts', CONFIG)
+    await fixture.write('content/a.md', '---\ntitle: A\n---\nx')
+    const events = Object.assign(new EventEmitter(), { add: () => {}, unwatch: () => {} })
+    const watcher = events as unknown as FSWatcher
+    const builder = createBuilder({ root: fixture.dir })
+    return { builder, watcher, listening: () => events.listenerCount('all') }
+  }
+
+  fixtureTest('is one session for two calls at once', async ({ fixture }) => {
+    const { builder, watcher, listening } = await setUp(fixture)
+    await builder.build()
+    const [one, two] = await Promise.all([builder.watch({ watcher }), builder.watch({ watcher })])
+    expect(two).toBe(one)
+    expect(listening()).toBe(1)
+    await builder.close()
+    expect(listening()).toBe(0)
+  })
+
+  fixtureTest('is closed with the builder', async ({ fixture }) => {
+    const { builder, watcher, listening } = await setUp(fixture)
+    await builder.build()
+    const starting = builder.watch({ watcher })
+    const closing = builder.close()
+    // Asked for after the close, so not what it closes.
+    const next = builder.watch({ watcher })
+    await Promise.all([starting, closing, next])
+    expect(listening()).toBe(1)
+    await builder.close()
+    expect(listening()).toBe(0)
+  })
+
+  fixtureTest('ends when its signal is aborted', async ({ fixture }) => {
+    const { builder, watcher, listening } = await setUp(fixture)
+    const controller = new AbortController()
+    const starting = builder.watch({ watcher, signal: controller.signal })
+    controller.abort()
+    await starting
+    expect(listening()).toBe(0)
+  })
+
+  fixtureTest('can be asked for again after its handle was closed', async ({ fixture }) => {
+    const { builder, watcher, listening } = await setUp(fixture)
+    const first = await builder.watch({ watcher })
+    await first.close()
+    expect(await builder.watch({ watcher })).not.toBe(first)
+    expect(listening()).toBe(1)
+    await builder.close()
+  })
+
+  fixtureTest('can be asked for again after it failed', async ({ fixture }) => {
+    const { builder, watcher, listening } = await setUp(fixture)
+    await fixture.write('contentmap.config.ts', 'export default {}')
+    await expect(builder.watch({ watcher })).rejects.toThrow('does not define any collections')
+    await fixture.write('contentmap.config.ts', CONFIG)
+    await builder.watch({ watcher })
+    expect(listening()).toBe(1)
+    await builder.close()
   })
 })
 

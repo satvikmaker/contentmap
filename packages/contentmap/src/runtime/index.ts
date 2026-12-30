@@ -73,7 +73,8 @@ export interface Query<T, K extends keyof T = keyof T, I extends keyof T = K, M 
 }
 
 interface State<T> {
-  readonly index: readonly Record<string, unknown>[]
+  /** The row with this id, whatever the query was narrowed to. */
+  readonly find: (id: string) => Record<string, unknown> | undefined
   readonly modules: Record<string, ModuleLoader<T>>
   readonly keys: readonly string[] | null
   readonly rows: readonly Record<string, unknown>[]
@@ -103,6 +104,17 @@ function project(
  */
 function same(a: unknown, b: unknown): boolean {
   return a === b || (a instanceof Date && b instanceof Date && a.getTime() === b.getTime())
+}
+
+/**
+ * Nothing, NaN or an invalid date, which have no place in an order. Said to be
+ * greater than everything and less than nothing, one of them left the rows
+ * around it unsorted.
+ */
+function isUnordered(value: unknown): boolean {
+  if (value === undefined || value === null) return true
+  const n = value instanceof Date ? value.getTime() : value
+  return n !== n
 }
 
 /** Identity lives in `_meta.id`; there is no synthetic top-level `id` field. */
@@ -138,9 +150,9 @@ function make<T, K extends keyof T, I extends keyof T, M>(state: State<T>): Quer
         const y = b[key]
         // A tie must be 0 both ways, or the stable sort may reorder it.
         if (same(x, y)) return 0
-        if (x === undefined || x === null) return 1
-        if (y === undefined || y === null) return -1
-        return (x < y ? -1 : 1) * sign
+        const last = isUnordered(x)
+        if (last || isUnordered(y)) return last ? (isUnordered(y) ? 0 : 1) : -1
+        return ((x as number) < (y as number) ? -1 : 1) * sign
       })
       return make({ ...state, rows })
     },
@@ -199,7 +211,7 @@ function make<T, K extends keyof T, I extends keyof T, M>(state: State<T>): Quer
       // `bundle` output inlines whole documents into the index instead of
       // emitting a module per document, so resolve from there. Keeping one
       // Query surface across both formats is why this fallback exists.
-      const row = state.index.find(r => idOf(r) === id)
+      const row = state.find(id)
       if (row) return row as T
       throw new Error(`contentmap: no document with id "${id}"`)
     },
@@ -215,5 +227,12 @@ export function collection<T>(
   index: readonly Record<string, unknown>[],
   modules: Record<string, ModuleLoader<T>>
 ): Query<T> {
-  return make<T, keyof T, keyof T, IndexMeta>({ index, modules, keys: null, rows: index })
+  // Made on the first use. Reading through the index for each document made
+  // `loadAll()` of 40,000 take seconds.
+  let byId: Map<string, Record<string, unknown>> | undefined
+  const find = (id: string): Record<string, unknown> | undefined => {
+    if (!byId) byId = new Map(index.map(row => [idOf(row), row]))
+    return byId.get(id)
+  }
+  return make<T, keyof T, keyof T, IndexMeta>({ find, modules, keys: null, rows: index })
 }

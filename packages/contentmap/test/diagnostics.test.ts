@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { resolve } from 'node:path'
+import { rm } from 'node:fs/promises'
+import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { createBuilder } from '../src/builder.ts'
 import { DiagnosticBag, renderDiagnostics } from '../src/diagnostics/index.ts'
 import { codeFrame, findKeyPosition, normalizeParserError } from '../src/diagnostics/frame.ts'
-import { fixtureTest } from './helpers.ts'
+import { fixtureTest, type Fixture } from './helpers.ts'
 
 const SRC = pathToFileURL(resolve(import.meta.dirname, '../src/index.ts')).href
 
@@ -30,17 +31,39 @@ describe('code frames', () => {
     const long = 'x'.repeat(500)
     expect(codeFrame(long, { line: 1 }, 40).length).toBeLessThan(120)
   })
+
+  it('shows the part of a long line the caret is about', () => {
+    // A minified JSON file is one line. Its start was shown, with the caret
+    // under the last character of it.
+    const long = `${'x'.repeat(300)}!${'y'.repeat(300)}`
+    const [text, caret] = codeFrame(long, { line: 1, column: 301 }, 40).split('\n') as [
+      string,
+      string
+    ]
+    expect(text[caret.indexOf('^')]).toBe('!')
+    expect(text.length).toBeLessThan(60)
+  })
+
+  it('keeps the tabs before the caret', () => {
+    // One space per tab put the caret left of the character it is under.
+    const [text, caret] = codeFrame('a\tb\t!', { line: 1, column: 5 }).split('\n') as [
+      string,
+      string
+    ]
+    expect(text).toBe('> 1 | a\tb\t!')
+    expect(caret).toBe('    |  \t \t^')
+  })
 })
 
 describe('findKeyPosition', () => {
-  const source = '---\ntitle: Hi\n  nested:\n    deep: 1\n---\nbody'
+  const source = '---\ntitle: Hi\nnested:\n  deep: 1\n---\nbody'
 
   it('locates a top-level key', () => {
     expect(findKeyPosition(source, 'title')).toEqual({ line: 2, column: 1 })
   })
 
   it('locates the root of a nested path', () => {
-    expect(findKeyPosition(source, 'nested.deep')).toEqual({ line: 3, column: 3 })
+    expect(findKeyPosition(source, 'nested.deep')).toEqual({ line: 3, column: 1 })
   })
 
   it('locates the root of an indexed path', () => {
@@ -67,6 +90,23 @@ describe('findKeyPosition', () => {
 
   it('returns undefined when there is no frontmatter at all', () => {
     expect(findKeyPosition('title: not frontmatter', 'title')).toBeUndefined()
+  })
+
+  it('takes the key of the document, not one of the same name below it', () => {
+    // The first of any depth was taken: `seo.title` for a wrong `title`, or a
+    // line of text in a block scalar.
+    expect(findKeyPosition('---\nseo:\n  title: x\ntitle: y\n---', 'title')?.line).toBe(4)
+    expect(findKeyPosition('---\nabout: |\n  title: x\ntitle: y\n---', 'title')?.line).toBe(4)
+    expect(findKeyPosition('---\nseo:\n  title: x\n---', 'title')).toBeUndefined()
+    // JSON has every key indented.
+    const json = ';;;\n{\n  "seo": {\n    "title": "x"\n  },\n  "title": 5\n}\n;;;'
+    expect(findKeyPosition(json, 'title')).toEqual({ line: 6, column: 3 })
+  })
+
+  it('finds a key in TOML', () => {
+    expect(findKeyPosition('+++\ndate = 1\ntitle = 2\n+++', 'title')?.line).toBe(3)
+    // One in a table is not the document's own.
+    expect(findKeyPosition('+++\n[seo]\ntitle = 2\n+++', 'title')).toBeUndefined()
   })
 
   it('is not fooled by a substring key', () => {
@@ -102,6 +142,65 @@ describe('normalizeParserError', () => {
       message: 'plain',
       position: undefined
     })
+  })
+})
+
+describe('where a file is wrong', () => {
+  const shown = async (fixture: Fixture, file: string, text: string): Promise<unknown[]> => {
+    await fixture.write(
+      'contentmap.config.ts',
+      `import { defineConfig, defineCollection } from ${JSON.stringify(SRC)}
+import { z } from 'zod'
+const docs = defineCollection({
+  directory: 'content', include: '**/*', schema: z.object({ title: z.string(), name: z.string().optional() })
+})
+export default defineConfig({ collections: { docs } })`
+    )
+    await fixture.write(`content/${file}`, text)
+    const { diagnostics } = await createBuilder({ root: fixture.dir }).build()
+    return diagnostics.map(d => [d.line, d.column, d.message, d.frame?.includes(`> ${d.line} |`)])
+  }
+
+  // Each of these named the file and no line.
+  fixtureTest('a syntax error in TOML frontmatter has its line', async ({ fixture }) => {
+    const text = '+++\ntitle = "x"\ntags = [1, 2\nname = "n"\n+++\nbody'
+    expect(await shown(fixture, 'a.md', text)).toEqual([
+      [3, 12, 'Invalid TOML document: cannot find end of structure', true]
+    ])
+  })
+
+  fixtureTest('and one in JSON, in frontmatter or a file', async ({ fixture }) => {
+    const json = '{\n  "title": "x",\n  "name":\n}'
+    expect(await shown(fixture, 'a.json', json)).toEqual([
+      [4, 1, "JSON5: invalid character '}'", true]
+    ])
+    await rm(join(fixture.dir, 'content/a.json'))
+    expect(await shown(fixture, 'a.md', `;;;\n${json}\n;;;\nbody`)).toEqual([
+      [5, 1, "JSON5: invalid character '}'", true]
+    ])
+  })
+
+  fixtureTest('a broken .jsonc file is an error, not part of its data', async ({ fixture }) => {
+    // What could be read of it was used: a file cut off in the middle, or a
+    // key without quotes, lost fields and the build passed.
+    const broken: [string, string, number, number][] = [
+      ['{ "title": "x", // cut off here\n', 'a property name in double quotes is expected', 2, 1],
+      ['{\n  "title": "x"\n  "name": "n"\n}', 'a comma is expected', 3, 3],
+      ['{\n  "title": "x",\n  name: "n"\n}', 'invalid character', 3, 3]
+    ]
+    for (const [text, message, line, column] of broken) {
+      expect(await shown(fixture, 'a.jsonc', text)).toEqual([
+        [line, column, `JSONC: ${message}`, true]
+      ])
+    }
+    const fine = '// the site\n{\n  "title": "x", /* and */\n  "name": "n",\n}\n'
+    expect(await shown(fixture, 'a.jsonc', fine)).toEqual([])
+  })
+
+  fixtureTest('an item of a list is not located at another one', async ({ fixture }) => {
+    const text = '---\n- title: A\n  name: fine\n- title: B\n  name: 5\n'
+    const [[line]] = (await shown(fixture, 'a.yaml', text)) as [unknown[]]
+    expect(line).toBeUndefined()
   })
 })
 

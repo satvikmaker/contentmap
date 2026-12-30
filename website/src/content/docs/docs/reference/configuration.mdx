@@ -113,7 +113,7 @@ Infers the document type from the schema and the transform. If the transform ret
 | `heavy` | `string[]` | `['content', 'html', 'mdx', 'body', 'raw']` | Fields kept out of the index, available only through `load()`. Replaces the default. |
 | `index` | `string[]` | every field not in `heavy` | Fields carried in the index. When set, the index holds only these and `_meta`, and its type narrows to match. |
 | `sort` | `(a, b) => number` | by id | Order of the documents in the output, applied after the default sort by id. Receives each transformed document with `_meta`, typed loosely as `AnyDocument`, so fields are `unknown` and read with brackets. |
-| `format` | `'modules' \| 'bundle'` | `output.format` | Override the output format for this collection. `'both'` is deprecated. |
+| `format` | `'modules' \| 'bundle'` | `output.format` | Override the output format for this collection. |
 
 ### Built-in parsers
 
@@ -135,7 +135,7 @@ For a parser with a body, the text after the frontmatter is passed to the schema
 
 ### Ids and _meta
 
-Every document has an id, its path relative to `directory` without the extension, with a trailing `/index` removed: `2026/hello.md` is `2026/hello`, `guide/index.md` is `guide`. A file holding several records gives `tags[0]`, `tags[1]`, and so on. A loader supplies its own ids.
+Every document has an id, its path relative to `directory` without the extension, with a trailing `/index` removed: `2026/hello.md` is `2026/hello`, `guide/index.md` is `guide`. A file whose top level is a list gives `tags[0]`, `tags[1]`, and so on, also when the list has one item. A loader supplies its own ids.
 
 Each generated document carries `_meta`:
 
@@ -155,7 +155,7 @@ Index rows carry `id`, `path`, `slug` and `filePath`. The absolute source path i
 
 Names become export names, so a name must match `/^[A-Za-z_$][A-Za-z0-9_$]*$/` and must not be one of `default`, `import`, `export`, `const`, `let`, `var`, `function`, `class`, `return`, `new`, `typeof`, `void`, `null`, `true`, `false`, `await` or `collection`. Two collections may not share a name or a type name.
 
-The default type name is the name made singular: `posts` gives `Post`, `categories` gives `Category`, and irregular plurals such as `people` give `Person`. Set `typeName` yourself when the default still reads badly, as with `heroes`, which gives `Heroe`. The names versions before 1.3.0 produced, such as `Releas` for `releases`, are kept as deprecated aliases.
+The default type name is the name made singular: `posts` gives `Post`, `categories` gives `Category`, and irregular plurals such as `people` give `Person`. Set `typeName` yourself when the default still reads badly, as with `heroes`, which gives `Heroe`.
 
 ## Output options
 
@@ -168,10 +168,10 @@ The default type name is the name made singular: `posts` gives `Post`, `categori
 | `assets` | `string` | `'public/_content'` | Where `ctx.asset()`, `ctx.image()` and rewritten markdown links copy files to. |
 | `assetsBase` | `string` | `'/_content/'` | The public URL prefix of `assets`. |
 | `assetsName` | `string` | `'[name]-[hash:8].[ext]'` | File name template for copied assets. `[hash:N]` takes the first N characters of the content hash. |
-| `format` | `'modules' \| 'bundle'` | `'modules'` | How each collection is written. `'both'` is deprecated. |
+| `format` | `'modules' \| 'bundle'` | `'modules'` | How each collection is written. |
 | `types` | `'trampoline' \| false` | `'trampoline'` | Emit `index.d.ts`, which imports your config's types rather than restating them. `false` emits none. `'explicit'` is reserved and raises a config error. |
-| `jsonSchema` | `boolean` | `true` | Write `<dir>/json-schema/<collection>.json` for every collection read from files, for [completion in your editor](/contentmap/docs/guides/collections/#completion-in-your-editor). Needs zod 4.2 or arktype 2.1.28, or later. |
-| `clean` | `boolean` | `false` | Remove the output, keeping the cache, at the start of every build. |
+| `jsonSchema` | `boolean` | `true` | Write `<dir>/json-schema/<collection>.json` for every collection read from files, and a `schema-map.json` that says which files each is for, for [completion in your editor](/contentmap/docs/guides/collections/#completion-in-your-editor). Needs zod 4.2 or arktype 2.1.28, or later. |
+| `clean` | `boolean` | `false` | Remove the output, keeping the cache, before the first build. |
 
 | `format` | Index | Per-document modules | `load(id)` |
 | --- | --- | --- | --- |
@@ -180,8 +180,6 @@ The default type name is the name made singular: `posts` gives `Post`, `categori
 
 `'bundle'` is for small collections that are always shown whole, where one module is cheaper than many.
 
-`'both'` is deprecated and will be removed in 2.0. It always wrote exactly what `'modules'` writes; from 1.3.0 it builds as `'modules'` and prints a `DeprecationWarning` (`CM_FORMAT_BOTH`). Use `'modules'`, or leave the option out.
-
 ## Path resolution
 
 | Value | Resolved against |
@@ -189,7 +187,8 @@ The default type name is the name made singular: `posts` gives `Post`, `categori
 | `--config`, an integration's `config` | the current directory, or the integration's `root` |
 | `root` in the config | the config file's directory |
 | `directory`, `output.dir`, `output.cacheDir`, `output.assets` | `root` |
-| `--outdir`, `--cache-dir`, `outDir`, `cacheDir` | `root`, not the current directory |
+| `--outdir`, `--cache-dir` | the current directory, as `--config` is |
+| `outDir`, `cacheDir` of an integration or `createBuilder` | `root` |
 | `ctx.asset()`, `ctx.image()`, links in markdown | the document's own file |
 | `ctx.addWatchFile()` | the document's own directory; the project root for loader documents |
 | `ctx.emitFile()` | `<output.dir>/files` |
@@ -207,7 +206,7 @@ Options passed to the CLI as flags, to every framework integration, and to `crea
 | `cacheDir` | `string` | `output.cacheDir` | Cache directory. |
 | `concurrency` | `number` | `concurrency` | Maximum parallel transforms. |
 | `format` | `EmitFormat` | `output.format` | Output format. |
-| `clean` | `boolean` | `output.clean` | Remove the output at the start of every build. |
+| `clean` | `boolean` | `output.clean` | Remove the output before the first build. |
 | `onValidationError` | `Severity` | `onValidationError` | Validation policy. |
 | `drafts` | `boolean` | on in dev servers, off in builds | Include [drafts](/contentmap/docs/guides/drafts/). `undefined` keeps the default. Since 1.5.0. |
 | `frozen` | `boolean` | `false` | Never fetch remote content. A remote collection with no cached data fails the build. |
@@ -234,7 +233,7 @@ const result = await builder.build()
 | `build(options?)` | `Promise<BuildResult>` | Build once. Throws only when the config cannot be loaded or is invalid, or on a reference cycle; problems with content come back as diagnostics in the result. |
 | `watch(options?)` | `Promise<WatchHandle>` | Watch and rebuild. Resolves once the watcher is ready. Calling it again returns the same handle. |
 | `refreshContent(options?)` | `Promise<BuildResult>` | Rebuild, refetching remote collections regardless of their revalidate window. `loaders` limits it to some collections; `context` reaches each loader as `refreshContext`. For CMS webhooks. |
-| `on(listener)` | `() => void` | Subscribe to events. A late subscriber first receives every event emitted so far, in order. Returns an unsubscribe function. |
+| `on(listener)` | `() => void` | Subscribe to events. A late subscriber first receives, in order, what was emitted so far; once a build has finished, only since the latest one began. Returns an unsubscribe function. |
 | `documentsOf(name)` | `AnyDocument[]` | The documents the last build produced for a collection, in output order. |
 | `collectionNames()` | `string[]` | Collections the last build produced, sorted. |
 | `resolve()` | `Promise<ResolvedConfig>` | Load and validate the config without building. |

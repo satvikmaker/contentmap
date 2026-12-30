@@ -1,0 +1,124 @@
+---
+title: '@contentmap/git'
+description: Created and updated dates, authors and history of each document, read from git. Renames, co-authors, shallow clones in CI, and what is left undefined.
+sidebar:
+  order: 9
+---
+import { Aside } from '@astrojs/starlight/components'
+import Install from '~/components/Install.astro'
+
+When each document was created and last updated, and by whom, from the history your repository already has. New in 2.0.
+
+<Install pkg="@contentmap/git" />
+
+```ts title="contentmap.config.ts"
+import { defineConfig, defineCollection } from 'contentmap'
+import { gitInfo } from '@contentmap/git'
+import { z } from 'zod'
+
+const posts = defineCollection({
+  directory: 'content/posts',
+  include: '**/*.md',
+  schema: z.object({ title: z.string(), content: z.string() }),
+  index: ['title', 'updated'],
+  transform: async (doc, ctx) => ({ ...doc, ...(await gitInfo(ctx)) })
+})
+
+export default defineConfig({ collections: { posts } })
+```
+
+It needs git 2.22 or later where the site is built, and has no dependencies.
+
+## `gitInfo(ctx, options?)`
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `created` | `Date \| undefined` | The first commit of the file, through renames |
+| `updated` | `Date \| undefined` | The last commit that changed it |
+| `authors` | `{ name, commits }[]` | Everyone who changed it, those with the most commits first. `Co-authored-by:` lines count, and `.mailmap` is applied |
+
+Both dates are when a commit became part of the history, as `git log` sorts it, not when it was first written. They are the same unless a commit was rebased, squashed or cherry-picked.
+
+A merge counts as a change when it left the file different from every branch it joined, as after a conflict. It is then in the history and can be what `updated` says, but whoever merged is not made an author. An edit on a branch that the merge did not keep is not counted.
+
+A file that is not committed yet has no dates and no authors, and neither has a document from a loader. The types say so, so a page has to decide what to show. A date in the frontmatter can come first or second:
+
+```ts
+transform: async (doc, ctx) => {
+  const { created, updated } = await gitInfo(ctx)
+  return { ...doc, date: doc.date ?? created, updated }
+}
+```
+
+A data file with several documents gives each of them the dates of the file.
+
+## `gitHistory(ctx, options?)`
+
+Every commit that changed the document, newest first: `hash`, `date`, `authored`, `subject` and `authors`.
+
+```ts
+transform: async (doc, ctx) => ({
+  ...doc,
+  changes: (await gitHistory(ctx)).map(({ date, subject }) => ({ date, subject }))
+})
+```
+
+<Aside type="caution">
+What a transform returns is in your site's data. Commit messages are not always written for readers, so pick the fields a page shows.
+</Aside>
+
+## Options
+
+| Option | Default | |
+| --- | --- | --- |
+| `ignore` | none | `commit => boolean`. Commits that say nothing about the content |
+| `onIncomplete` | `'warn'` | What to do when the history is not all here: `'fail'`, `'warn'` or `'ignore'` |
+| `emails` | `false` | Include each author's email address |
+
+Reformatting every file makes the whole site look updated. Leave such commits out, and bots with them:
+
+```ts
+await gitInfo(ctx, {
+  ignore: ({ subject, authors }) =>
+    subject.startsWith('style:') || authors.some(author => author.name.endsWith('[bot]'))
+})
+```
+
+They still count for `created`. A file that only such commits touched was updated when it was created.
+
+## Shallow clones
+
+Most hosts fetch only the last few commits to build from. The oldest of those has no parent there, and git shows it as having created every file in the repository. A tool that asks git for the last change to a file is then told a recent date, and nothing says that it is wrong.
+
+contentmap knows which commits those are and does not use them. A date it cannot be sure of is `undefined`, the ones it can be sure of are right, and the build says once that something is missing. To have them all, fetch the whole history:
+
+| Host | |
+| --- | --- |
+| GitHub Actions | `fetch-depth: 0` for [`actions/checkout`](https://github.com/actions/checkout#usage) |
+| Vercel | `VERCEL_DEEP_CLONE=true` in the project's environment variables. Vercel [clones ten commits](https://vercel.com/docs/builds/configure-a-build) by default. The variable is widely used, but not part of its documentation |
+| Elsewhere | `git fetch --unshallow` before the build |
+
+```yaml title=".github/workflows/deploy.yml"
+- uses: actions/checkout@v7
+  with:
+    fetch-depth: 0
+```
+
+A partial clone, as from `git clone --filter=blob:none`, has every commit but not the old contents, so git cannot compare them. There `created` is `undefined` for a file from a commit that also removed one, since it may have been renamed and edited in it. The build says so once.
+
+With `onIncomplete: 'fail'`, a build that lacks the history stops instead. The same goes for content outside a repository, as in a container that `.git` was not copied into, and for a machine without git.
+
+## What it costs
+
+The history is read once for all documents, on the first call. For 5,000 documents and 20,000 commits, a fifth of them merges, that takes about 3 seconds on an M1 Max, and each document after it well under a millisecond.
+
+In dev, a document's dates are read when the document is built. Committing it does not build it again, so its new date shows after the next edit or restart.
+
+## Renames
+
+A renamed file keeps its history, also when it was edited in the same commit, as long as about half of it stayed the same. That is git's own rule. A change of format is followed too, between `.md`, `.mdx` and `.markdown`, and between the data formats. A new file under an old name starts a new history if the old one was renamed.
+
+Two cases look different to git than they do to you:
+
+- Two files that traded names in one commit are two edited files to it, so the dates stay with the names.
+- When one commit moves and edits more than 5,000 files, git does not compare them. `created` is then `undefined` for those files, with a warning. Move files in one commit and edit them in the next, and each keeps its history.

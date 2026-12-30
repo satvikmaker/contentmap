@@ -40,7 +40,7 @@ pnpm verify:docs        # the READMEs still describe the real API
 pnpm verify:migrate     # migrated configs still build
 ```
 
-`pnpm verify:examples` builds Next, Nuxt, Astro and webpack against their real toolchains. It is slow, and it is the only thing that catches an adapter breaking.
+`pnpm verify:examples` builds Next, Nuxt, Astro and webpack against their real toolchains. `pnpm verify:majors` does the same on the older majors each integration declares, and on Rspack. They are slow, and they are the only thing that catches an adapter breaking.
 
 `pnpm verify:runtime bun` and `pnpm verify:runtime deno` pack every package, install them into a fresh project, and run each CLI command, the builder API and the generated modules on that runtime, then build the examples on it. They need `bun` or `deno` on your `PATH`; add `project` or `frameworks` to run half.
 

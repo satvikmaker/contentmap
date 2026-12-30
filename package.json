@@ -16,6 +16,7 @@
   },
   "scripts": {
     "build": "pnpm -r --filter \"./packages/*\" --fail-if-no-match run build",
+    "build:editors": "pnpm -r --filter \"./editors/*\" --fail-if-no-match run typecheck && pnpm -r --filter \"./editors/*\" --fail-if-no-match run build",
     "dev": "pnpm -r --parallel --filter \"./packages/*\" --fail-if-no-match run dev",
     "test": "vitest run",
     "test:watch": "vitest",
@@ -36,6 +37,7 @@
     "verify:migrate": "node --experimental-strip-types scripts/verify-migrate.mjs",
     "verify:examples": "pnpm -r --workspace-concurrency=1 --filter \"./examples/*\" --fail-if-no-match run build",
     "verify:runtime": "node scripts/verify-runtime.mjs",
+    "verify:majors": "node scripts/verify-majors.mjs",
     "bench:compare": "node scripts/bench-compare.mjs 1000",
     "bench:suite": "node scripts/bench-suite.mjs",
     "bench:docker": "bash scripts/bench-docker.sh",

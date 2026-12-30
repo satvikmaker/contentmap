@@ -1,13 +1,15 @@
 import { describe, expect, it } from 'vitest'
-import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, posix, win32 } from 'node:path'
 import { mapLimit } from '../src/utils/limit.ts'
 import { applySort } from '../src/builder.ts'
+import { TransformCache } from '../src/cache/transforms.ts'
 import { writeFileAtomic } from '../src/utils/fd.ts'
 import { stableStringify } from '../src/utils/digest.ts'
 import { cacheFileName, idFromPath, isIdentifier, isWithin, suggest } from '../src/utils/paths.ts'
 import { splitFrontmatter, parseFrontmatterBlock } from '../src/parsers/frontmatter.ts'
+import { frontmatterParser } from '../src/parsers/index.ts'
 import { serialize, SerializeError, moduleNameFor } from '../src/write/serialize.ts'
 import { dotPath } from '../src/validate/standard.ts'
 import { collection } from '../src/runtime/index.ts'
@@ -55,6 +57,27 @@ describe('mapLimit', () => {
     // no workers at all, so every result came back undefined and a build
     // reported 0 documents with exit code 0.
     expect(await mapLimit([1, 2, 3], Number.NaN, async n => n * 2)).toEqual([2, 4, 6])
+  })
+})
+
+describe('TransformCache', () => {
+  it('reads its file once for documents that start together', async () => {
+    // Each of them read and parsed all of it: a warm build of 3,000 documents
+    // took a gigabyte. A file that cannot be read is reported per read.
+    const dir = await mkdtemp(join(tmpdir(), 'contentmap-transforms-'))
+    try {
+      await writeFile(join(dir, `${cacheFileName('posts')}.json`), '{ "a": ')
+      const warnings: string[] = []
+      const cache = new TransformCache(dir, 'config', message => warnings.push(message))
+      const ids = ['a', 'b', 'c', 'd']
+      const results = await Promise.all(
+        ids.map(id => cache.through('posts', id, id, () => id + id))
+      )
+      expect(results).toEqual(['aa', 'bb', 'cc', 'dd'])
+      expect(warnings).toHaveLength(1)
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
   })
 })
 
@@ -263,6 +286,45 @@ describe('frontmatter', () => {
     expect(data['country']).toBe('NO')
   })
 
+  describe('that would be lost', () => {
+    const parse = (content: string) => frontmatterParser.parse({ content, path: 'a.md' })
+
+    for (const [name, content] of [
+      ['YAML', '---\ntitle: Secret\ndraft: true\n\nNot ready.\n'],
+      ['a closing line that is too long', '---\ntitle: Secret\n----\n\nNot ready.\n'],
+      ['Windows line ends', '---\r\ntitle: Secret\r\n\r\nNot ready.\r\n'],
+      ['TOML', '+++\ntitle = "Secret"\n\nNot ready.\n'],
+      ['JSON', ';;;\n{ "title": "Secret" }\n\nNot ready.\n']
+    ] as const) {
+      it(`is an error when it is not closed: ${name}`, () => {
+        expect(() => parse(content)).toThrow(/is not closed/)
+      })
+    }
+
+    it('is an error below an empty line, and names the line', () => {
+      expect(() => parse('\n\n---\ntitle: Secret\n---\n\nNot ready.\n')).toThrow(
+        expect.objectContaining({
+          message: 'Frontmatter has to begin on the first line of the file',
+          line: 3
+        })
+      )
+    })
+
+    it('is not seen in a file that begins with a rule', () => {
+      for (const content of [
+        '---\n\nNote: this page is old.\n',
+        '---\n# Heading\n',
+        '---\nJust text.\n',
+        '---\nhttps://example.com\n',
+        '---',
+        'Text\n\n---\ntitle: in the middle\n',
+        '```yaml\n---\ntitle: in code\n```\n'
+      ]) {
+        expect(parse(content)).toMatchObject({ data: {}, body: content.trim() })
+      }
+    })
+  })
+
   it('rejects non-mapping frontmatter', () => {
     expect(() => parseFrontmatterBlock('- a\n- b', 'yaml')).toThrow(/must be a mapping/)
   })
@@ -419,6 +481,41 @@ describe('runtime Query', () => {
 
     expect(q.sortBy('date').ids()).toEqual(['c', 'a', 'b', 'd'])
     expect(q.sortBy('date', 'desc').ids()).toEqual(['a', 'b', 'd', 'c'])
+  })
+
+  it('loads every document of a bundle without reading the index for each', async () => {
+    let reads = 0
+    const rows = Array.from({ length: 500 }, (_, i) => ({
+      get _meta() {
+        reads += 1
+        return { id: String(i) }
+      }
+    }))
+    const all = await collection<(typeof rows)[number]>(rows, {}).loadAll()
+    expect(all).toEqual(rows)
+    expect(all[499]).toBe(rows[499])
+    // It was the sum of 1 to 500, and as many again for the ids.
+    expect(reads).toBeLessThan(5_000)
+  })
+
+  it('sorts around a value that has no order', () => {
+    // NaN is neither less nor greater, so the comparator contradicted itself
+    // and the rows around one were left as they were.
+    const sorted = (values: unknown[], direction?: 'asc' | 'desc') =>
+      collection<{ n: unknown; _meta: { id: string } }>(
+        values.map((n, i) => ({ n, _meta: { id: String(i) } })),
+        {}
+      )
+        .sortBy('n', direction)
+        .ids()
+        .join()
+    expect(sorted([3, Number.NaN, 1, 2, Number.NaN, 0])).toBe('5,2,3,0,1,4')
+    expect(sorted([3, Number.NaN, 1, 2, Number.NaN, 0], 'desc')).toBe('0,3,2,5,1,4')
+    const dates = ['2024', 'x', '2022', '2023', '2021'].map(date => new Date(date))
+    expect(sorted(dates)).toBe('4,2,3,0,1')
+    // Ties, so in the order they were in.
+    expect(sorted([null, undefined, null, undefined, 1])).toBe('4,0,1,2,3')
+    expect(sorted([undefined, null, 1, undefined], 'desc')).toBe('2,0,1,3')
   })
 
   it('sorts null and undefined last', () => {

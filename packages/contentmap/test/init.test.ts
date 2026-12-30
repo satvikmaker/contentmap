@@ -1,6 +1,7 @@
 import { describe, expect } from 'vitest'
 import { readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { parseJSONC, type JSONCParseError } from 'confbox'
 import { init } from '../src/cli/init.ts'
 import { fixtureTest } from './helpers.ts'
 
@@ -94,6 +95,51 @@ describe('init', () => {
     expect((await init({ root: fixture.dir })).updated).toContain('tsconfig.json')
     const written = await readFile(join(fixture.dir, 'tsconfig.json'), 'utf8')
     expect(JSON.parse(written)).toHaveProperty('compilerOptions.paths')
+  })
+
+  fixtureTest('writes the alias from the baseUrl of a tsconfig', async ({ fixture }) => {
+    // Where TypeScript reads it from. "./.contentmap" was `src/.contentmap`.
+    for (const [options, target] of [
+      ['"baseUrl": "./src", "paths": { "@/*": ["./*"] }', '../.contentmap'],
+      ['"baseUrl": "src/app"', '../../.contentmap'],
+      ['"baseUrl": "."', './.contentmap'],
+      ['"strict": true', './.contentmap']
+    ]) {
+      await fixture.write('tsconfig.json', `{ "compilerOptions": { ${options} } }`)
+      await init({ root: fixture.dir })
+      const text = await readFile(join(fixture.dir, 'tsconfig.json'), 'utf8')
+      expect(JSON.parse(text).compilerOptions.paths['contentmap/generated']).toEqual([target])
+    }
+  })
+
+  fixtureTest('leaves the comments of a tsconfig alone', async ({ fixture }) => {
+    // As `tsc --init` writes it. The alias went into the commented `paths`, on
+    // a line of its own, and the file was no longer JSON.
+    await fixture.write(
+      'tsconfig.json',
+      `{
+  "compilerOptions": {
+    /* Modules */
+    // "paths": {},                /* Specify a set of entries. */
+    "module": "esnext",            // "compilerOptions": {
+    "baseUrl": "."
+  }
+}
+`
+    )
+    const { updated } = await init({ root: fixture.dir })
+    expect(updated).toContain('tsconfig.json')
+    const text = await readFile(join(fixture.dir, 'tsconfig.json'), 'utf8')
+    const errors: JSONCParseError[] = []
+    expect(parseJSONC(text, { errors })).toEqual({
+      compilerOptions: {
+        paths: { 'contentmap/generated': ['./.contentmap'] },
+        module: 'esnext',
+        baseUrl: '.'
+      }
+    })
+    expect(errors).toEqual([])
+    expect(text).toContain('    // "paths": {},                /* Specify a set of entries. */\n')
   })
 
   fixtureTest('is idempotent', async ({ fixture }) => {

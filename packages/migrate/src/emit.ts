@@ -1,5 +1,6 @@
-import type { Node } from 'typescript'
+import type { Node, ObjectLiteralExpression, SourceFile } from 'typescript'
 import type { Carried } from './carry.ts'
+import { callsTo, short, unfollowedSpreads } from './ts.ts'
 import type { Field, Note } from './types.ts'
 
 /**
@@ -80,6 +81,41 @@ export const UNFILLED_DEFAULT: Pick<Note, 'kind' | 'message' | 'hint'> = {
   hint: 'Under zod 4 write `.prefault(…)` for that outer `.default(…)`. zod 3 still fills them in.'
 }
 
+/** For a date that has to be there. An optional one is `.nullish()`, which leaves `null` alone. */
+export const BLANK_DATE =
+  'A blank one, `date:`, is `null`, which `z.coerce.date()` reads as 1 January 1970.'
+
+/**
+ * For the tools that read YAML 1.2, which has no dates: `date: 2024-01-02` was
+ * text there, and is a `Date` here. Undefined when no schema asks for text.
+ */
+export function textDates(file: SourceFile, tool: string): Note | undefined {
+  if (callsTo(file, 'string').length === 0) return undefined
+  return {
+    kind: 'review',
+    subject: 'dates',
+    message: `an unquoted date in YAML, \`date: 2024-01-02\`, was text in ${tool}; it is a \`Date\` here, which \`z.string()\` refuses`,
+    hint:
+      'Declare such a field `z.coerce.date()`, or keep the text with ' +
+      '`z.preprocess(v => (v instanceof Date ? v.toISOString().slice(0, 10) : v), z.string())`.'
+  }
+}
+
+/** For the options, of the config or of a collection, that come from another file. */
+export function spreadOptions(
+  file: SourceFile,
+  object: ObjectLiteralExpression | undefined,
+  collection?: string
+): Note[] {
+  return (object ? unfollowedSpreads(file, object) : []).map(node => ({
+    kind: 'manual',
+    ...(collection === undefined ? {} : { collection }),
+    subject: 'options',
+    message: `\`${short(node)}\` could not be followed, so the options it sets were not carried over`,
+    hint: 'Look at what it holds, and set the same by hand.'
+  }))
+}
+
 const quote = (s: string): string => `'${s.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`
 
 const list = (value: string | string[] | Code): string => {
@@ -137,25 +173,14 @@ function backticks(line: string): number {
  * Kept in step with the resolver's own list — a codemod that emits a config the
  * tool then rejects is worse than one that renames and says so.
  */
-const RESERVED = new Set([
-  'default',
-  'import',
-  'export',
-  'const',
-  'let',
-  'var',
-  'function',
-  'class',
-  'return',
-  'new',
-  'typeof',
-  'void',
-  'null',
-  'true',
-  'false',
-  'await',
-  'collection'
-])
+const RESERVED = new Set(
+  (
+    'arguments await break case catch class const continue debugger default delete do else enum ' +
+    'eval export extends false finally for function if implements import in instanceof interface ' +
+    'let new null package private protected public return static super switch this throw true try ' +
+    'typeof undefined var void while with yield collection'
+  ).split(' ')
+)
 
 function toIdentifier(raw: string): string {
   const cleaned = raw.replace(/[^A-Za-z0-9_$]/g, '_').replace(/^([0-9])/, '_$1')

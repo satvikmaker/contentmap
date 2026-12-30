@@ -48,10 +48,16 @@ export function short(node: ts.Node, max = 60): string {
  * Property of an object literal, by name.
  *
  * Handles shorthand (`{ posts }`) as well as `{ posts: posts }`, because both
- * appear in real configs.
+ * appear in real configs, and looks into a spread of an object it can follow.
+ * Read from the end, since the last one to set a property wins.
  */
 export function prop(object: ts.ObjectLiteralExpression, name: string): ts.Expression | undefined {
-  for (const member of object.properties) {
+  for (const member of [...object.properties].reverse()) {
+    if (ts.isSpreadAssignment(member)) {
+      const spread = resolveObject(object.getSourceFile(), member.expression)
+      const value = spread && spread !== object ? prop(spread, name) : undefined
+      if (value) return value
+    }
     if (ts.isPropertyAssignment(member) && nameOf(member.name) === name) return member.initializer
     if (ts.isShorthandPropertyAssignment(member) && member.name.text === name) return member.name
     if (ts.isMethodDeclaration(member) && nameOf(member.name) === name) {
@@ -61,6 +67,18 @@ export function prop(object: ts.ObjectLiteralExpression, name: string): ts.Expre
     }
   }
   return undefined
+}
+
+/** The spreads in an object literal that lead somewhere the config does not show. */
+export function unfollowedSpreads(
+  file: ts.SourceFile,
+  object: ts.ObjectLiteralExpression
+): ts.Node[] {
+  return object.properties.filter(ts.isSpreadAssignment).flatMap(member => {
+    const spread = resolveObject(file, member.expression)
+    if (!spread) return [member]
+    return spread === object ? [] : unfollowedSpreads(file, spread)
+  })
 }
 
 export function nameOf(name: ts.PropertyName): string | undefined {
@@ -178,8 +196,32 @@ export function resolveObject(
   // none in it, which is the worst thing a migration can do.
   if (ts.isCallExpression(inner)) return fromCall(inner)
 
+  if (ts.isPropertyAccessExpression(inner)) {
+    return resolveObject(file, memberOf(file, inner), depth + 1)
+  }
   if (!ts.isIdentifier(inner)) return undefined
   return resolveObject(file, declarationOf(file, inner.text)?.initializer, depth + 1)
+}
+
+/**
+ * What `shared.fields` stands for, when `shared` is an object literal.
+ *
+ * Only then: `base.shape` is not a property of the object that `base`, an
+ * `s.object({ … })`, was given.
+ */
+function memberOf(
+  file: ts.SourceFile,
+  node: ts.PropertyAccessExpression
+): ts.Expression | undefined {
+  const owner = unwrap(node.expression)
+  if (!owner) return undefined
+  const value = ts.isPropertyAccessExpression(owner)
+    ? memberOf(file, owner)
+    : ts.isIdentifier(owner)
+      ? declarationOf(file, owner.text)?.initializer
+      : owner
+  const object = objectOf(value)
+  return object && prop(object, node.name.text)
 }
 
 /** Array literal, following a binding the same way `resolveObject` does. */
@@ -191,6 +233,9 @@ export function resolveArray(
   const inner = unwrap(node)
   if (!inner || depth > 8) return undefined
   if (ts.isArrayLiteralExpression(inner)) return inner
+  if (ts.isPropertyAccessExpression(inner)) {
+    return resolveArray(file, memberOf(file, inner), depth + 1)
+  }
   if (!ts.isIdentifier(inner)) return undefined
   return resolveArray(file, declarationOf(file, inner.text)?.initializer, depth + 1)
 }

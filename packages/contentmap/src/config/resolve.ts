@@ -51,16 +51,18 @@ export const CONFIG_NAMES: readonly string[] = [
 export async function findConfig(root: string): Promise<string> {
   for (const name of CONFIG_NAMES) {
     const candidate = resolve(root, name)
-    try {
-      const s = await stat(candidate)
-      if (s.isFile()) return candidate
-    } catch {
-      // next candidate
-    }
+    if (await isFile(candidate)) return candidate
   }
   throw new ConfigError(
     `No contentmap config found in ${root}`,
     `Create one of: ${CONFIG_NAMES.join(', ')} — or pass --config <path>.`
+  )
+}
+
+async function isFile(path: string): Promise<boolean> {
+  return await stat(path).then(
+    s => s.isFile(),
+    () => false
   )
 }
 
@@ -73,6 +75,14 @@ export async function resolveConfig(options: BuilderOptions = {}): Promise<Resol
       ? options.config
       : resolve(cwd, options.config)
     : await findConfig(cwd)
+  // Reading it failed with a bare ENOENT, or EISDIR for a folder, and the CLI
+  // showed the line of its own source that had tried.
+  if (options.config !== undefined && !(await isFile(configPath))) {
+    throw new ConfigError(
+      `No contentmap config at ${configPath}`,
+      isAbsolute(options.config) ? undefined : `A relative path is read from ${cwd}.`
+    )
+  }
 
   const loaded = await loadModule(configPath)
   const user = loaded.value as UserConfig | undefined
@@ -273,34 +283,24 @@ export function notOneOf(
 }
 
 /**
- * `notOneOf` for an emit format. `both` is accepted while it is deprecated,
- * and left out of the did-you-mean list so nobody is pointed at it.
+ * `notOneOf` for an emit format. `both` was removed in 2.0, and no spelling of
+ * it is close to what replaces it, so it is told what to write instead.
  */
 export function notAFormat(
   label: string,
   value: unknown
 ): { message: string; hint: string } | undefined {
-  if (value === 'both') return undefined
-  return notOneOf(label, value, FORMATS)
+  const problem = notOneOf(label, value, FORMATS)
+  if (!problem || value !== 'both') return problem
+  return {
+    ...problem,
+    hint: '"both" was removed in 2.0. It wrote exactly what "modules" writes: use that, or leave the option out.'
+  }
 }
 
-/**
- * Validate an emit format, and turn the deprecated `both` into `modules`.
- *
- * `both` wrote exactly what `modules` writes, and nothing documented what else
- * it was meant to do. 1.x deprecates before it removes, so a config that sets
- * it keeps building, byte for byte the same, and is told what to write.
- */
 function formatOf(label: string, value: unknown, configPath?: string): EmitFormat {
   const problem = notAFormat(label, value)
   if (problem) throw new ConfigError(problem.message, problem.hint, configPath)
-  if (value === 'both') {
-    process.emitWarning(
-      `${label} "both" is deprecated and will be removed in 2.0. It writes exactly what "modules" writes: use "modules", the default, and the output stays the same.`,
-      { type: 'DeprecationWarning', code: 'CM_FORMAT_BOTH' }
-    )
-    return 'modules'
-  }
   return value as EmitFormat
 }
 

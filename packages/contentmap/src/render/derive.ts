@@ -86,8 +86,7 @@ export function htmlToPlain(html: string): string {
 
 /** Extract headings, preferring an `id` the renderer already emitted. */
 export function htmlToHeadings(html: string): Heading[] {
-  const out: Heading[] = []
-  const seen = new Map<string, number>()
+  const found: { depth: number; text: string; id: string | undefined }[] = []
   let open: Tag | undefined
   for (const tag of tagsOf(html)) {
     if (!HEADING.test(tag.name)) continue
@@ -97,16 +96,20 @@ export function htmlToHeadings(html: string): Heading[] {
       const id = ID_ATTR.exec(open.attributes)
       const explicit = id?.[1] ?? id?.[2] ?? id?.[3]
       if (text !== '') {
-        out.push({
+        found.push({
           depth: Number(open.name[1]),
           text,
-          id: explicit === undefined ? uniqueSlug(text, seen) : decodeEntities(explicit)
+          id: explicit === undefined ? undefined : decodeEntities(explicit)
         })
       }
     }
     open = tag.closing ? undefined : tag
   }
-  return out
+  // Those the page has come first, wherever they are: one made up here must
+  // not lead to a heading that was given that id.
+  const seen = new Map<string, number>()
+  for (const { id } of found) if (id !== undefined) seen.set(id, 0)
+  return found.map(({ depth, text, id }) => ({ depth, text, id: id ?? uniqueSlug(text, seen) }))
 }
 
 /**
@@ -116,13 +119,22 @@ export function htmlToHeadings(html: string): Heading[] {
  * lowercase, strip punctuation, spaces to hyphens, numeric suffix on collision.
  */
 export function slugify(text: string): string {
-  return text
-    .normalize('NFKD')
-    .toLowerCase()
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^\p{L}\p{N}\s-]/gu, '')
-    .trim()
-    .replace(/\s+/g, '-')
+  return (
+    text
+      .normalize('NFKD')
+      .toLowerCase()
+      .replace(/[\u0300-\u036f]/g, '')
+      // Put back together what NFKD took apart: it splits a Korean syllable into
+      // its letters, and a link typed by hand no longer matched the id.
+      .normalize('NFC')
+      // What picks an emoji's style is a mark too, and invisible in a link.
+      .replace(/[\ufe00-\ufe0f]/g, '')
+      // Other marks stay (Mn, Mc). In Hindi, Thai or Japanese they are vowels
+      // and consonants, and without them the id is a different word.
+      .replace(/[^\p{L}\p{Mn}\p{Mc}\p{N}\s_-]/gu, '')
+      .trim()
+      .replace(/\s+/g, '-')
+  )
 }
 
 function uniqueSlug(text: string, seen: Map<string, number>): string {

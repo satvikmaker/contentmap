@@ -188,49 +188,48 @@ describe('cli', () => {
     expect(failed.err).not.toContain('catgeory')
   })
 
-  fixtureTest(
-    'format "both" still builds, as "modules", with a deprecation warning',
-    async ({ fixture }) => {
-      // `both` wrote exactly what `modules` writes, and nothing documented what
-      // else it should have done. 1.x deprecates before it removes: it keeps
-      // building, the output is the same, and the warning says what to write.
-      const path = `${fixture.dir}/contentmap.config.ts`
-      await fixture.write('content/a.md', '---\ntitle: A\n---\nBody')
-      await fixture.write('contentmap.config.ts', config(POSTS))
-      const modules = await capture(() => run(['build', '--format', 'modules', '--config', path]))
-      expect(modules.code).toBe(0)
-      const expected = await fixture.read('.contentmap/posts/index.js')
+  fixtureTest('format "both" is refused, and the error says what to use', async ({ fixture }) => {
+    // Deprecated in 1.3 and removed in 2.0. It is not close to either format
+    // that is left, so "did you mean" had nothing to offer.
+    const path = `${fixture.dir}/contentmap.config.ts`
+    await fixture.write('content/a.md', '---\ntitle: A\n---\nBody')
+    await fixture.write('contentmap.config.ts', config(POSTS))
+    const flag = await capture(() => run(['build', '--format', 'both', '--config', path]))
+    expect(flag.code).toBe(1)
+    expect(flag.err).toContain('"both" was removed in 2.0')
 
-      const warnings: Error[] = []
-      const onWarning = (w: Error) => warnings.push(w)
-      process.on('warning', onWarning)
-      try {
-        const flag = await capture(() => run(['build', '--format', 'both', '--config', path]))
-        expect(flag.code).toBe(0)
-        expect(await fixture.read('.contentmap/posts/index.js')).toBe(expected)
-
-        for (const edit of [
-          "collections: { posts }, output: { format: 'both' }",
-          "collections: { posts: { ...posts, format: 'both' } }"
-        ]) {
-          await fixture.write(
-            'contentmap.config.ts',
-            config(POSTS.replace('collections: { posts }', edit))
-          )
-          await createBuilder({ root: fixture.dir }).build()
-          expect(await fixture.read('.contentmap/posts/index.js')).toBe(expected)
-        }
-        // Warnings are delivered on the next tick.
-        await new Promise(r => setImmediate(r))
-      } finally {
-        process.off('warning', onWarning)
-      }
-      const ours = warnings.filter(w => (w as { code?: string }).code === 'CM_FORMAT_BOTH')
-      expect(ours).toHaveLength(3)
-      expect(ours[0]!.name).toBe('DeprecationWarning')
-      expect(ours[0]!.message).toContain('use "modules"')
+    for (const edit of [
+      "collections: { posts }, output: { format: 'both' }",
+      "collections: { posts: { ...posts, format: 'both' } }"
+    ]) {
+      await fixture.write(
+        'contentmap.config.ts',
+        config(POSTS.replace('collections: { posts }', edit))
+      )
+      await expect(createBuilder({ root: fixture.dir }).build()).rejects.toMatchObject({
+        name: 'ConfigError',
+        hint: expect.stringContaining('It wrote exactly what "modules" writes')
+      })
     }
-  )
+  })
+
+  fixtureTest('-o and --cache-dir start from where the command runs', async ({ fixture }) => {
+    // `-c` always did. The other two started from the config's directory, so
+    // in a monorepo one command line used two starting points.
+    await fixture.write('apps/web/content/a.md', '---\ntitle: A\n---\nBody')
+    await fixture.write('apps/web/contentmap.config.ts', config(POSTS))
+    const cwd = process.cwd()
+    process.chdir(fixture.dir)
+    try {
+      const flags = ['-c', 'apps/web/contentmap.config.ts', '-o', 'out', '--cache-dir', 'cache']
+      expect((await capture(() => run(['build', ...flags]))).code).toBe(0)
+    } finally {
+      process.chdir(cwd)
+    }
+    await expect(fixture.read('out/posts/index.js')).resolves.toContain('"A"')
+    await expect(stat(`${fixture.dir}/cache`)).resolves.toBeTruthy()
+    await expect(stat(`${fixture.dir}/apps/web/out`)).rejects.toThrow()
+  })
 
   fixtureTest('warns about an option that does not exist', async ({ fixture }) => {
     // The types refuse it, but a build only strips them, so a misspelt option
