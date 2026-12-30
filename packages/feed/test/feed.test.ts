@@ -160,6 +160,21 @@ describe('feed()', () => {
     )
   })
 
+  it('reads links whose characters are written as references', async () => {
+    // As rehype-stringify, and so @contentmap/unified, writes `&` and `'`.
+    const { json } = await render([
+      post({
+        content:
+          '<img src="/_next/image?url=%2Fa.png&#x26;w=64" srcset="/i?a=1&#38;b=2 1x"><a href=\'/it&#x27;s\'>x</a>' +
+          '<a href="&#47;a?x=1&amp;copy=2">x</a><a href="&#109;ailto:a@b.c">x</a>'
+      })
+    ])
+    expect(JSON.parse(json).items[0].content_html).toBe(
+      '<img src="https://example.com/_next/image?url=%2Fa.png&amp;w=64" srcset="https://example.com/i?a=1&amp;b=2 1x"><a href=\'https://example.com/it%27s\'>x</a>' +
+        '<a href="https://example.com/a?x=1&amp;copy=2">x</a><a href="&#109;ailto:a@b.c">x</a>'
+    )
+  })
+
   it('stays well-formed whatever the text holds', async () => {
     const title = 'A < B & "C" ]]> \u0007\ud800 it’s 👩‍💻'
     const { rss, atom } = await render([post({ title, content: '<p>]]>\u0000</p>' })])

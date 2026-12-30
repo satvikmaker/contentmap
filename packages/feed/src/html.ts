@@ -16,15 +16,14 @@ const ATTRIBUTE = /([^\s=<>/"']+)(\s*=\s*)("[^"]*"|'[^']*'|[^\s>]+)/g
  * on the page. `#section` becomes a link to that section of the page.
  */
 export function absoluteLinks(html: string, base: string): string {
-  const to = (url: string): string => {
-    // One that is whole already stays as written. So does one with a character
-    // reference ("&#x2F;"): it is not decoded here, so what it spells is
-    // unknown.
-    if (url.trim() === '' || url.includes('&#') || /^\s*[a-z][a-z\d+.-]*:/i.test(url)) return url
+  const to = (written: string): string => {
+    const url = decode(written)
+    // One that is whole already stays as written.
+    if (url.trim() === '' || /^\s*[a-z][a-z\d+.-]*:/i.test(url)) return written
     try {
-      return new URL(url, base).href.replaceAll('"', '%22')
+      return new URL(url, base).href.replaceAll('"', '%22').replaceAll("'", '%27')
     } catch {
-      return url
+      return written
     }
   }
   return html.replace(TAG, (tag, raw?: string) => {
@@ -38,6 +37,22 @@ export function absoluteLinks(html: string, base: string): string {
       return `${name}${equals}${quote || '"'}${list ? srcset(value, to) : to(value)}${quote || '"'}`
     })
   })
+}
+
+/**
+ * Character references by number, as characters. Some renderers write `&` as
+ * `&#x26;` in a link and `'` as `&#x27;`, and to a URL that starts a fragment.
+ * An ampersand stays a reference, since a name may follow it: `&amp;copy=1`.
+ */
+function decode(text: string): string {
+  return text.replace(
+    /&#(?:x([\da-f]{1,6})|(\d{1,7}));?/gi,
+    (whole, hex?: string, dec?: string) => {
+      const code = hex === undefined ? Number(dec) : parseInt(hex, 16)
+      if (code === 38) return '&amp;'
+      return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : whole
+    }
+  )
 }
 
 /**
