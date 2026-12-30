@@ -305,7 +305,10 @@ export interface TransformContext {
   cache<T>(input: unknown, fn: () => Promise<T> | T, options?: { key?: string }): Promise<T>
 
   // — escape hatches —
-  /** Write a file into the output directory; returns its path. */
+  /**
+   * Write a file to `<output.dir>/files/<name>`. Returns its path relative to
+   * the project root, with forward slashes on every system.
+   */
   emitFile(name: string, content: string | Uint8Array): Promise<string>
   /** Mark a file as a rebuild trigger for this document. */
   addWatchFile(path: string): void

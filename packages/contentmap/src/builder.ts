@@ -40,7 +40,7 @@ import type { StandardSchemaV1 } from '@standard-schema/spec'
 import type { LoadedRecord, LoaderContext } from './loaders/types.ts'
 import { redactSecrets, screener } from './security/secrets.ts'
 import { copyPlain } from './utils/own.ts'
-import { isWithin, suggest, toPosix } from './utils/paths.ts'
+import { isWithin, relPosix, suggest, toPosix } from './utils/paths.ts'
 import {
   coveredByCollections,
   startWatch,
@@ -1689,7 +1689,10 @@ export class Builder {
           await mkdir(dirname(target), { recursive: true })
           await writeFile(target, content)
         }
-        return target
+        // Relative, because a transform often stores it: an absolute path put
+        // the build machine's directories into the output, and made two
+        // checkouts of one project disagree.
+        return relPosix(config.root, target)
       },
       addWatchFile: path => {
         watchFiles.push(resolve(directoryOf(documentMeta, collection, config), path))

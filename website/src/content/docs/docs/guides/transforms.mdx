@@ -134,13 +134,13 @@ transform: async (post, ctx) => ({
   ...post,
   cover: await ctx.image(post.cover), // { src, width, height, aspectRatio, placeholder?, … }
   download: await ctx.asset('./slides.pdf'), // "/_content/slides-1a2b3c4d.pdf"
-  rawFile: await ctx.emitFile(`${ctx.meta.slug}.txt`, ctx.body) // absolute path on disk
+  rawFile: await ctx.emitFile(`${ctx.meta.slug}.txt`, ctx.body) // ".contentmap/files/hello.txt"
 })
 ```
 
 - **`asset(path)`** copies a file referenced relative to this document into the assets directory (`public/_content` by default) and returns its public URL. The path must stay inside the project root, and its extension must be in `assetExtensions`, an allowlist that keeps `./other.md` from being treated as a file to copy.
 - **`image(path)`** does the same and measures the image with the configured `images` processor from [`@contentmap/image`](/contentmap/docs/packages/image/), returning `src`, `size`, `width`, `height`, `format`, `aspectRatio`, and a `placeholder` data URI and average `color` when the processor produces them.
-- **`emitFile(name, content)`** writes a file under `files/` in the output directory (`.contentmap/files/` by default) and returns its absolute path. It is an escape hatch for build artefacts, not a way to publish files: for a public URL, use `asset()`.
+- **`emitFile(name, content)`** writes a file under `files/` in the output directory (`.contentmap/files/` by default) and returns its path relative to the project root, the same on every machine. It is an escape hatch for build artefacts, not a way to publish files: for a public URL, use `asset()`.
 
 A path that does not resolve to a file fails the document with `Asset not found relative to this document: …` or `Image not found relative to this document: …`. Images and assets are covered in depth in [Images and assets](/contentmap/docs/guides/images-and-assets/).
 

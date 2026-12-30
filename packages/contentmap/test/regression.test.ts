@@ -641,6 +641,9 @@ export default defineConfig({ collections: { posts } })`)
     await expect(readFile(join(fixture.dir, '.contentmap/files/og/a.txt'), 'utf8')).resolves.toBe(
       'x'
     )
+    // Stored in the document here, as people do. It was absolute, so the
+    // output named a directory of the machine that built it.
+    expect(builder.documentsOf('posts')[0]?.['file']).toBe('.contentmap/files/og/a.txt')
   })
 })
 
