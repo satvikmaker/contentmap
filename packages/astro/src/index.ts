@@ -86,6 +86,17 @@ interface Subscription {
  */
 const sessions = new Map<string, Session>()
 
+/**
+ * Keep the watcher from files on their way into place.
+ *
+ * Generated files are written as `index.js.123.4.tmp` and renamed. For the
+ * watcher that is a file to watch which is gone by then, and on Deno that ended
+ * `astro dev`: "Cannot add property watcherUnusable".
+ */
+function unwatchTemporary(watcher: AstroLoaderContext['watcher'], config: ResolvedConfig): void {
+  watcher?.unwatch?.(`${config.output.dir.replaceAll('\\', '/')}/**/*.tmp`)
+}
+
 /** Builds performed for a config path. Exposed for tests and diagnostics. */
 export function buildCountFor(configPath: string): number {
   return sessions.get(configPath)?.builds ?? 0
@@ -136,7 +147,8 @@ export function contentmapLoader(options: AstroLoaderOptions = {}): ContentmapAs
         options,
         dev || Boolean(context.refreshContextData),
         context.logger,
-        context.refreshContextData
+        context.refreshContextData,
+        context.watcher
       )
 
       const result = await session.build
@@ -224,10 +236,6 @@ export function contentmapLoader(options: AstroLoaderOptions = {}): ContentmapAs
     // `session.add`; a watcher Astro has just replaced gets everything again.
     // Tracked before listening: the watch handle is what classifies events.
     session.add = paths => watcher.add?.(paths)
-    // Generated files are written as `index.js.123.4.tmp` and renamed. For the
-    // watcher that is a file to watch which is gone by then, and on Deno that
-    // ended `astro dev`: "Cannot add property watcherUnusable".
-    watcher.unwatch?.(`${session.config.output.dir.replaceAll('\\', '/')}/**/*.tmp`)
     if (session.watched) session.add(session.watched.paths)
     else await track(session)
     const events = ['add', 'change', 'unlink'] as const
@@ -269,6 +277,7 @@ export function contentmapLoader(options: AstroLoaderOptions = {}): ContentmapAs
       if (session.reload) {
         session.reload = false
         await renew(session)
+        unwatchTemporary(context.watcher, session.config)
       }
       start(session)
       const result = await session.build
@@ -296,11 +305,13 @@ export function contentmapLoader(options: AstroLoaderOptions = {}): ContentmapAs
     builderOptions: BuilderOptions,
     fresh: boolean,
     logger: AstroLoaderContext['logger'],
-    refresh?: Record<string, unknown>
+    refresh?: Record<string, unknown>,
+    watcher?: AstroLoaderContext['watcher']
   ): Promise<Session> {
     const probe = createBuilder(builderOptions)
     const config = await probe.resolve()
     key = config.configPath
+    unwatchTemporary(watcher, config) // before the first build writes any
 
     const existing = sessions.get(config.configPath)
     // A session that includes drafts must never answer for a build without
