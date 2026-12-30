@@ -247,6 +247,52 @@ describe('checks', () => {
     ])
   })
 
+  fixtureTest(
+    'refuses a date where the schema wants text, as the build does',
+    async ({ fixture }) => {
+      const source = CONFIG(
+        "onValidationError: 'warn',",
+        '',
+        `z.object({
+        text: z.string().optional(), iso: z.iso.date().optional(), list: z.array(z.string()).optional(),
+        date: z.coerce.date().optional(), either: z.union([z.string(), z.date()]).optional(),
+        number: z.number().optional()
+      })`
+      )
+      const refused = [
+        'text: 2026-01-02',
+        'text: 2026-1-2 10:00:00',
+        'text: 2026-01-02T10:00:00.5+01:00 # when',
+        'iso: 2026-01-02',
+        'list: [a, 2026-01-02]',
+        'list:\n  - 2026-01-02',
+        'number: 2026-01-02'
+      ]
+      const accepted = [
+        'text: "2026-01-02"',
+        'text: 2026-01',
+        'text: 2026-1-2',
+        'text: 2026-01-02 is a day',
+        'text: !!str 2026-01-02',
+        'date: 2026-01-02',
+        'either: 2026-01-02'
+      ]
+      const texts = [...refused, ...accepted].map(text => `---\n${text}\n---\n`)
+      for (const [i, text] of texts.entries()) await fixture.write(`content/${i}.md`, text)
+      const { check } = await edit(fixture.dir, { source })
+      const { diagnostics } = await createBuilder({ root: fixture.dir }).build()
+      const built = new Set(diagnostics.map(d => d.file))
+      for (const [i, text] of texts.entries()) {
+        const { found } = await check(text)
+        expect({ text, marks: found.length }).toEqual({ text, marks: i < refused.length ? 1 : 0 })
+        expect({ text, built: built.has(`${i}.md`) }).toEqual({ text, built: i < refused.length })
+      }
+      expect((await check('---\ntext: 2026-01-02\n---\n')).lines).toEqual([
+        '1:6-16 YAML reads 2026-01-02 as a date, and the schema wants text. Put it in quotes.'
+      ])
+    }
+  )
+
   fixtureTest('points at a field the build would drop, and fixes it', async ({ fixture }) => {
     const { check } = await edit(fixture.dir)
     const { found, lines, fixes } = await check(`---\n${VALID}tgas: [news]\nzebra: 1\n---\n`)

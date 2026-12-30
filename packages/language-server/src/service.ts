@@ -236,8 +236,43 @@ export class Frontmatter {
     )
     if (syntax.length > 0) return report(syntax, DiagnosticSeverity.Error)
     const refused = problems.filter(({ source }) => source?.startsWith('yaml-schema'))
-    const found = invalid === undefined ? [] : report(refused, invalid)
+    const found =
+      invalid === undefined
+        ? []
+        : report([...refused, ...(await this.#dates(region.yaml, refused))], invalid)
     return [...found, ...unknownFields(region, matches)]
+  }
+
+  /**
+   * Unquoted dates where the schema wants text.
+   *
+   * The build reads `date: 2026-01-02` as a date, so `z.string()` refuses it.
+   * The YAML service reads text and saw nothing wrong. It is asked again with
+   * a list in the place of each date: what accepts any value, as a date field
+   * does, accepts that too.
+   */
+  async #dates(yaml: TextDocument, refused: readonly Diagnostic[]): Promise<Diagnostic[]> {
+    const text = yaml.getText()
+    const dates = new Map<number, Diagnostic>()
+    let other = text
+    visit(parseDocument(text, { logLevel: 'silent' }), {
+      Scalar: (place, { range, type, tag, source }) => {
+        if (place === 'key' || type !== 'PLAIN' || tag || !range || !DATE.test(source ?? '')) return
+        const [from, to] = range
+        dates.set(from, {
+          range: { start: yaml.positionAt(from), end: yaml.positionAt(to) },
+          message: `YAML reads ${source} as a date, and the schema wants text. Put it in quotes.`
+        })
+        other = `${other.slice(0, from)}[${' '.repeat(to - from - 2)}]${other.slice(to)}`
+      }
+    })
+    if (dates.size === 0) return []
+    const starts = (problems: readonly Diagnostic[]): number[] =>
+      problems.map(({ range }) => yaml.offsetAt(range.start))
+    const problems = await this.#yaml.doValidation(this.#fresh(yaml, other), false)
+    // What refuses text as well has been reported.
+    for (const at of starts(refused)) dates.delete(at)
+    return [...new Set(starts(problems))].flatMap(at => dates.get(at) ?? [])
   }
 
   /** Rename a misspelt field to the one it looks like. */
@@ -309,6 +344,10 @@ function insideText(yaml: string, offset: number): boolean {
   })
   return found
 }
+
+/** What the build's YAML parser makes a date of. */
+const DATE =
+  /^\d{4}-(?:\d\d-\d\d|\d\d?-\d\d?(?:[Tt]|[ \t]+)\d\d?:\d\d:\d\d(?:\.\d*)?(?:[ \t]*(?:Z|[-+]\d\d?(?::\d\d)?))?)$/
 
 const NOT_SCHEMA = '\uff04schema'
 
