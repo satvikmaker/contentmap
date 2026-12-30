@@ -383,6 +383,27 @@ describe('dev', () => {
     }
   )
 
+  fixtureTest(
+    'updates every Astro collection made from one of contentmap’s',
+    async ({ fixture }) => {
+      // `posts` and `titles` in src/content.config.ts, both of
+      // `contentmapLoader({ collection: 'posts' })` with a schema each. The
+      // second to load took the place of the first, which kept the content
+      // `astro dev` had started with.
+      await seed(fixture)
+      const watcher = new FakeWatcher()
+      const loader = () => contentmapLoader({ root: fixture.dir, collection: 'posts' })
+      const posts = contextFor('posts', { watcher })
+      const titles = contextFor('titles', { watcher })
+      await loader().load(posts.context as never)
+      await loader().load(titles.context as never)
+
+      watcher.emit('add', await fixture.write('content/b.md', '---\ntitle: B\n---\nbody'))
+      expect(await until(() => titles.store.has('b'))).toBe(true)
+      expect(await until(() => posts.store.has('b'))).toBe(true)
+    }
+  )
+
   fixtureTest('loading again replaces its listener rather than adding one', async ({ fixture }) => {
     // A refresh that names this loader re-runs load() without Astro removing
     // the listeners first.

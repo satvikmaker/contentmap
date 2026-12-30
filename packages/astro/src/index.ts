@@ -47,7 +47,7 @@ interface Session {
   build: Promise<BuildResult>
   running: boolean
   builds: number
-  /** Dev only: each collection's way to take a rebuild into its store. */
+  /** Dev only: each Astro collection's way to take a rebuild into its store. */
   collections: Map<string, Subscription>
   timer?: ReturnType<typeof setTimeout> | undefined
   /** Rebuilds, one after another. */
@@ -201,7 +201,7 @@ export function contentmapLoader(options: AstroLoaderOptions = {}): ContentmapAs
     name: string
   ): Promise<void> {
     const watcher = context.watcher!
-    session.collections.get(name)?.off()
+    session.collections.get(context.collection)?.off()
     const onEvent = (path: string): void => {
       const kind = classify(session, path)
       if (kind === undefined) return
@@ -217,7 +217,7 @@ export function contentmapLoader(options: AstroLoaderOptions = {}): ContentmapAs
     else await track(session)
     const events = ['add', 'change', 'unlink'] as const
     for (const event of events) watcher.on(event, onEvent)
-    session.collections.set(name, {
+    session.collections.set(context.collection, {
       refresh: async result => {
         report(context, session, result)
         await store(context, session, name)
