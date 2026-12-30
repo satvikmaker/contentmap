@@ -78,15 +78,13 @@ export interface ViteEnvLike {
  * Is this the server someone is writing content in front of?
  *
  * `command` alone does not say. `astro build` syncs its content through a
- * temporary Vite server, so "serve" means drafts in a production build;
- * `vite preview` serves one that is already built, and Vitest runs on a server
- * too. NODE_ENV tells them apart: Vite defaults it before any plugin runs, and
- * Astro and Vitest set their own.
+ * temporary Vite server, so "serve" means drafts in a production build, and
+ * Vitest runs on a server too. NODE_ENV tells them apart: Vite defaults it
+ * before any plugin runs, and Astro and Vitest set their own. `vite preview`
+ * never gets here.
  */
 function isDevServer(env: ViteEnvLike | undefined): boolean {
-  return (
-    env?.command === 'serve' && env.isPreview !== true && process.env['NODE_ENV'] === 'development'
-  )
+  return env?.command === 'serve' && process.env['NODE_ENV'] === 'development'
 }
 
 /**
@@ -143,7 +141,7 @@ export interface VitePluginLike {
   name: string
   enforce?: 'pre' | 'post'
   sharedDuringBuild?: boolean
-  config?: (config: unknown, env?: ViteEnvLike) => Promise<ViteConfigAdditions>
+  config?: (config: unknown, env?: ViteEnvLike) => Promise<ViteConfigAdditions | undefined>
   configResolved?: (config: ResolvedViteConfig) => void | Promise<void>
   configureServer?: (server: ViteServerLike) => void | Promise<void>
   buildEnd?: () => void | Promise<void>
@@ -196,6 +194,7 @@ export function contentmap(options: ContentmapPluginOptions = {}): VitePluginLik
   let generatedDir: string | undefined
   let sessionKey: string | undefined
   let enabled = true
+  let previewing = false
   let held = false
   /** Under `vite build --watch`, where one bundle ending is not the end. */
   let bundling = false
@@ -211,6 +210,11 @@ export function contentmap(options: ContentmapPluginOptions = {}): VitePluginLik
     // discovered here. Returning an alias whose target is still undefined makes
     // Vite's alias plugin reject the whole config.
     async config(userConfig: unknown, env?: ViteEnvLike) {
+      // `vite preview` serves a finished build and resolves no module. It
+      // built the content again, hooks and all, and did not start where the
+      // sources are not deployed beside the build.
+      previewing = env?.isPreview === true
+      if (previewing) return undefined
       const root =
         builderOptions.root ?? (userConfig as { root?: string } | undefined)?.root ?? process.cwd()
       const drafts = builderOptions.drafts ?? isDevServer(env)
@@ -248,6 +252,7 @@ export function contentmap(options: ContentmapPluginOptions = {}): VitePluginLik
     },
 
     async configResolved(config: ResolvedViteConfig) {
+      if (previewing) return
       enabled = isEnabled ? isEnabled(config) : true
       if (!builder || !sessionKey) {
         const root = builderOptions.root ?? config.root

@@ -5,6 +5,6 @@
 - ContentmapPluginOptions  interface ContentmapPluginOptions extends BuilderOptions { isEnabled?: (config: ResolvedViteConfig) => boolean; logging?: boolean; }
 - ViteConfigAdditions  interface ViteConfigAdditions { optimizeDeps: { exclude: string[]; }; resolve: { alias: Record<string, string>; }; }
 - ViteEnvLike  interface ViteEnvLike { command: "build" | "serve"; isPreview?: boolean | undefined; }
-- VitePluginLike  interface VitePluginLike { name: string; enforce?: "pre" | "post"; sharedDuringBuild?: boolean; config?: (config: unknown, env?: ViteEnvLike) => Promise<ViteConfigAdditions>; configResolved?: (config: ResolvedViteConfig) => void | Promise<void>; configureServer?: (server: ViteServerLike) => void | Promise<void>; buildEnd?: () => void | Promise<void>; closeWatcher?: () => void | Promise<void>; }
+- VitePluginLike  interface VitePluginLike { name: string; enforce?: "pre" | "post"; sharedDuringBuild?: boolean; config?: (config: unknown, env?: ViteEnvLike) => Promise<ViteConfigAdditions | undefined>; configResolved?: (config: ResolvedViteConfig) => void | Promise<void>; configureServer?: (server: ViteServerLike) => void | Promise<void>; buildEnd?: () => void | Promise<void>; closeWatcher?: () => void | Promise<void>; }
 - contentmap  declare function contentmap(options?: ContentmapPluginOptions): VitePluginLike;
 - default  declare function contentmap(options?: ContentmapPluginOptions): VitePluginLike;
