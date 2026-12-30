@@ -18,7 +18,10 @@ export function textAsHtml(node: unknown): string {
     children?: readonly unknown[]
   }
   if (type === 'text') return escaped(value ?? '')
-  if (type === 'mdxTextExpression' || type === 'mdxFlowExpression') return escaped(literal(node))
+  if (type === 'mdxTextExpression' || type === 'mdxFlowExpression') {
+    const shown = literal(node)
+    return typeof shown === 'string' || typeof shown === 'number' ? escaped(String(shown)) : ''
+  }
 
   const inside = (children ?? []).map(textAsHtml).join('')
   if (type === 'root') return inside
@@ -34,7 +37,12 @@ export function textAsHtml(node: unknown): string {
       name?: string | null
       attributes?: readonly { name?: string; value?: unknown }[]
     }
-    const attribute = (wanted: string) => attributes.find(a => a.name === wanted)?.value
+    const attribute = (wanted: string): unknown => {
+      const found = attributes.find(a => a.name === wanted)
+      if (found === undefined || typeof found.value === 'string') return found?.value
+      // `aria-hidden` with no value is `aria-hidden={true}`.
+      return found.value === null || found.value === undefined ? true : literal(found.value)
+    }
     if (hidden(attribute('aria-hidden'))) return ''
     // An HTML element written as JSX is what it says. A component on lines of
     // its own ends the paragraph before it, whatever it renders.
@@ -53,13 +61,23 @@ function wrapped(tag: string, id: unknown, inside: string): string {
   return `<${tag}${typeof id === 'string' ? ` id="${escaped(id)}"` : ''}>${inside}</${tag}>`
 }
 
-/** The text of `{' '}` or `{"a"}`. Any other expression is known only when it runs. */
-function literal(node: unknown): string {
+/** What `{' '}`, `{"a"}` or `{true}` holds. Any other expression is known only when it runs. */
+function literal(node: unknown): unknown {
   const body = (
-    node as { data?: { estree?: { body?: readonly { expression?: { value?: unknown } }[] } } }
+    node as { data?: { estree?: { body?: readonly { expression?: Expression }[] } | null } }
   ).data?.estree?.body
-  const value = body?.length === 1 ? body[0]?.expression?.value : undefined
-  return typeof value === 'string' || typeof value === 'number' ? String(value) : ''
+  const expression = body?.length === 1 ? body[0]?.expression : undefined
+  if (expression?.type === 'TemplateLiteral' && expression.expressions?.length === 0) {
+    return expression.quasis?.[0]?.value.cooked
+  }
+  return expression?.value
+}
+
+interface Expression {
+  type?: string
+  value?: unknown
+  expressions?: readonly unknown[]
+  quasis?: readonly { value: { cooked?: string } }[]
 }
 
 const escaped = (text: string): string =>

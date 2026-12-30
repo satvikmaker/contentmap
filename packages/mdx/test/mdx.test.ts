@@ -89,6 +89,25 @@ Last <span id="x" aria-hidden="true">icon</span>words.
     expect(version).toMatchObject({ text: 'Version', id: 'own-h2', children: [{ id: 'deep' }] })
   })
 
+  it('reads an attribute however it is written', async () => {
+    // Only `id="…"` was read. The page had `id="setup"` for each of these,
+    // and the contents list linked to one made from the text.
+    const ctx = context(
+      [
+        "<h2 id={'setup'}>Getting set up</h2>",
+        '<h2 id={`next`}>What next</h2>',
+        '## Usage <span aria-hidden>#</span><i aria-hidden={true}>#</i>'
+      ].join('\n\n'),
+      { rehypePlugins: [slug] }
+    )
+    const toc = await ctx.toc()
+    expect(toc.map(({ id, text }) => [id, text])).toEqual([
+      ['setup', 'Getting set up'],
+      ['next', 'What next'],
+      ['own-h2', 'Usage']
+    ])
+  })
+
   it('compiles once for the code and everything derived', async () => {
     let runs = 0
     const count = () => () => void runs++
