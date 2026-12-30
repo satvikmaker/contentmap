@@ -61,7 +61,7 @@ export interface WatchHandle {
   classify(path: string): 'config' | 'content' | undefined
 }
 
-/** What the builder has of a handle, and a caller does not. */
+/** What `startWatch()` gives the builder, and its public type leaves out. */
 export interface StartedWatch extends WatchHandle {
   readonly closed: boolean
   /** Handle a change the watcher was not there to report. */
@@ -90,7 +90,7 @@ export async function startWatch(
   config: ResolvedConfig,
   hooks: WatchHooks,
   options: WatchOptions = {}
-): Promise<StartedWatch> {
+): Promise<WatchHandle> {
   const debounceMs = options.debounce ?? 50
   const owned = options.watcher === undefined
 
@@ -321,7 +321,7 @@ export async function startWatch(
   // Aborted while the watcher started, it says so no more.
   if (options.signal?.aborted) await close()
 
-  return {
+  const handle: StartedWatch = {
     close,
     sync,
     classify,
@@ -333,6 +333,7 @@ export async function startWatch(
       return [...current].sort()
     }
   }
+  return handle
 }
 
 /**

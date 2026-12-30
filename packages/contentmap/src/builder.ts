@@ -456,7 +456,7 @@ export class Builder {
 
   async #startWatching(options: WatchOptions): Promise<StartedWatch> {
     const config = this.#config ?? (await this.#time('config', () => this.resolve()))
-    const handle = await startWatch(
+    const handle = (await startWatch(
       config,
       {
         logger: this.#logger,
@@ -505,7 +505,7 @@ export class Builder {
           })
       },
       options
-    )
+    )) as StartedWatch
     this.#watchHandle = handle
     // A build that already ran knows which external files transforms asked to
     // watch; the handle was created from the config alone and does not.
