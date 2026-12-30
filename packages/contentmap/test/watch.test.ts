@@ -1118,6 +1118,70 @@ describe('changes that arrive with a failure', () => {
   })
 })
 
+describe('a watch session that is still starting', () => {
+  // How many sessions listen is counted on a watcher of ours: exact, and
+  // without waiting to see that nothing happens.
+  const setUp = async (fixture: Fixture) => {
+    await fixture.write('contentmap.config.ts', CONFIG)
+    await fixture.write('content/a.md', '---\ntitle: A\n---\nx')
+    const events = Object.assign(new EventEmitter(), { add: () => {}, unwatch: () => {} })
+    const watcher = events as unknown as FSWatcher
+    const builder = createBuilder({ root: fixture.dir })
+    return { builder, watcher, listening: () => events.listenerCount('all') }
+  }
+
+  fixtureTest('is one session for two calls at once', async ({ fixture }) => {
+    const { builder, watcher, listening } = await setUp(fixture)
+    await builder.build()
+    const [one, two] = await Promise.all([builder.watch({ watcher }), builder.watch({ watcher })])
+    expect(two).toBe(one)
+    expect(listening()).toBe(1)
+    await builder.close()
+    expect(listening()).toBe(0)
+  })
+
+  fixtureTest('is closed with the builder', async ({ fixture }) => {
+    const { builder, watcher, listening } = await setUp(fixture)
+    await builder.build()
+    const starting = builder.watch({ watcher })
+    const closing = builder.close()
+    // Asked for after the close, so not what it closes.
+    const next = builder.watch({ watcher })
+    await Promise.all([starting, closing, next])
+    expect(listening()).toBe(1)
+    await builder.close()
+    expect(listening()).toBe(0)
+  })
+
+  fixtureTest('ends when its signal is aborted', async ({ fixture }) => {
+    const { builder, watcher, listening } = await setUp(fixture)
+    const controller = new AbortController()
+    const starting = builder.watch({ watcher, signal: controller.signal })
+    controller.abort()
+    await starting
+    expect(listening()).toBe(0)
+  })
+
+  fixtureTest('can be asked for again after its handle was closed', async ({ fixture }) => {
+    const { builder, watcher, listening } = await setUp(fixture)
+    const first = await builder.watch({ watcher })
+    await first.close()
+    expect(await builder.watch({ watcher })).not.toBe(first)
+    expect(listening()).toBe(1)
+    await builder.close()
+  })
+
+  fixtureTest('can be asked for again after it failed', async ({ fixture }) => {
+    const { builder, watcher, listening } = await setUp(fixture)
+    await fixture.write('contentmap.config.ts', 'export default {}')
+    await expect(builder.watch({ watcher })).rejects.toThrow('does not define any collections')
+    await fixture.write('contentmap.config.ts', CONFIG)
+    await builder.watch({ watcher })
+    expect(listening()).toBe(1)
+    await builder.close()
+  })
+})
+
 describe('an error from a running watcher', () => {
   it('is a warning, once for each kind', () => {
     const watcher = new EventEmitter()

@@ -51,6 +51,7 @@ import { isWithin, relPosix, suggest, toPosix } from './utils/paths.ts'
 import {
   coveredByCollections,
   startWatch,
+  type StartedWatch,
   type WatchHandle,
   type WatchOptions
 } from './watch/index.ts'
@@ -192,7 +193,9 @@ export class Builder {
   /** Collections to refetch regardless of their revalidate window. */
   #forced: ReadonlySet<string> | undefined
   #refreshContext: Record<string, unknown> | undefined
-  #watchHandle: WatchHandle | undefined
+  #watchHandle: StartedWatch | undefined
+  /** The same, from the moment it is asked for. */
+  #watching: Promise<StartedWatch> | undefined
   /** Files afterBuild hooks wrote, which the watcher must not react to. */
   #hookOutputs = new Set<string>()
   /** `output.clean` has run; it runs before the first build only. */
@@ -437,9 +440,22 @@ export class Builder {
    * module passes none and gets its own.)
    */
   async watch(options: WatchOptions = {}): Promise<WatchHandle> {
-    const config = this.#config ?? (await this.#time('config', () => this.resolve()))
-    if (this.#watchHandle) return this.#watchHandle
+    // Closed by its own `close()`, or by the signal.
+    if (this.#watchHandle?.closed) this.#watching = this.#watchHandle = undefined
+    // Kept while it starts, not once it has: two calls at the same time each
+    // started a watcher, and `close()` knew of one. The other built on every
+    // save from then on, and kept the process from ending.
+    const watching = (this.#watching ??= this.#startWatching(options))
+    try {
+      return await watching
+    } catch (error) {
+      if (this.#watching === watching) this.#watching = undefined
+      throw error
+    }
+  }
 
+  async #startWatching(options: WatchOptions): Promise<StartedWatch> {
+    const config = this.#config ?? (await this.#time('config', () => this.resolve()))
     const handle = await startWatch(
       config,
       {
@@ -604,8 +620,12 @@ export class Builder {
 
   async close(): Promise<void> {
     this.#abort.abort()
-    await this.#watchHandle?.close()
-    this.#watchHandle = undefined
+    const watching = this.#watching
+    this.#watching = undefined
+    // One that is still starting has nothing to close yet.
+    const handle = await watching?.catch(() => undefined)
+    await handle?.close()
+    if (this.#watchHandle === handle) this.#watchHandle = undefined
   }
 
   /**

@@ -61,6 +61,13 @@ export interface WatchHandle {
   classify(path: string): 'config' | 'content' | undefined
 }
 
+/** What the builder has of a handle, and a caller does not. */
+export interface StartedWatch extends WatchHandle {
+  readonly closed: boolean
+  /** Handle a change the watcher was not there to report. */
+  notice(path: string): void
+}
+
 /** How often the paths watched by name are looked for. */
 const REVISIT_MS = 1_000
 
@@ -83,7 +90,7 @@ export async function startWatch(
   config: ResolvedConfig,
   hooks: WatchHooks,
   options: WatchOptions = {}
-): Promise<WatchHandle & { notice(path: string): void }> {
+): Promise<StartedWatch> {
   const debounceMs = options.debounce ?? 50
   const owned = options.watcher === undefined
 
@@ -311,13 +318,17 @@ export async function startWatch(
   }
 
   options.signal?.addEventListener('abort', () => void close(), { once: true })
+  // Aborted while the watcher started, it says so no more.
+  if (options.signal?.aborted) await close()
 
   return {
     close,
     sync,
     classify,
-    /** Handle a change the watcher was not there to report. */
     notice: path => onEvent('change', path),
+    get closed() {
+      return closed
+    },
     get paths() {
       return [...current].sort()
     }
