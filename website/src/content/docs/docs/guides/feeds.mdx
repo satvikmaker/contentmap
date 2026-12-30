@@ -101,7 +101,7 @@ Each hook takes a function that returns plain objects. Two collections in one fe
 Sitemap: https://example.com/sitemap.xml
 ```
 
-Give `lastmod` only when you know it. Search engines compare it with the page, and stop using the dates of a site that says everything changed today. There is no option for `changefreq` or `priority`: Google ignores both.
+Give `lastmod` only when you know it. Search engines compare it with the page, and stop using the dates of a site that says everything changed today. There is no option for `changefreq` or `priority`: Google ignores both. [`@contentmap/git`](/contentmap/docs/packages/git/) knows it: `gitInfo()` gives a document the date of its last commit.
 
 For a page in several languages, list each version with `alternates`, itself included. For a site past 50,000 pages, the file becomes an index of `sitemap-1.xml`, `sitemap-2.xml` and so on, at the same address.
 

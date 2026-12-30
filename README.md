@@ -124,6 +124,7 @@ Content Collections is the closest alternative and a good tool; contentmap's dif
 | **After the build**     | A hook with every document in hand — search indexes, feeds, tag counts — run identically by the CLI and every integration                                             |
 | **Search**              | Pagefind, Orama or MiniSearch indexes from your collections — [`@contentmap/search`](packages/search)                                                                 |
 | **Feeds**               | RSS, Atom, JSON Feed, `sitemap.xml` and `llms.txt` — [`@contentmap/feed`](packages/feed)                                                                              |
+| **Dates from git**      | Created, updated and authors, through renames, and never a wrong date from a shallow clone — [`@contentmap/git`](packages/git)                                        |
 | **Editor support**      | Completion, hover and checks inside Markdown frontmatter, from your schemas — [`@contentmap/language-server`](packages/language-server)                               |
 | **Diagnostics**         | Grouped by kind, with code frames, did-you-mean hints, and `--json` for CI                                                                                            |
 
@@ -187,6 +188,7 @@ All thirteen are versioned and released together. Everything beyond the core is 
 | [`@contentmap/mdx`](packages/mdx)                         | MDX compilation, compatible with mdx-bundler's runtime                                |
 | [`@contentmap/shiki`](packages/shiki)                     | Build-time syntax highlighting                                                        |
 | [`@contentmap/image`](packages/image)                     | Image dimensions and thumbhash placeholders                                           |
+| [`@contentmap/git`](packages/git)                         | Created and updated dates, authors and history from git                               |
 | [`@contentmap/search`](packages/search)                   | Pagefind, Orama and MiniSearch indexes                                                |
 | [`@contentmap/feed`](packages/feed)                       | RSS, Atom, JSON Feed, `sitemap.xml` and `llms.txt`                                    |
 | [`@contentmap/language-server`](packages/language-server) | Completion for frontmatter in your editor, with a [VS Code extension](editors/vscode) |

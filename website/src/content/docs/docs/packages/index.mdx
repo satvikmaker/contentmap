@@ -58,11 +58,12 @@ Each adapter runs the same build as `contentmap build`, inside your framework's 
 | [`@contentmap/mdx`](/contentmap/docs/packages/mdx/) | MDX compiled at build time, components in and values out, with an mdx-bundler compatibility mode. | `@contentmap/mdx` |
 | [`@contentmap/shiki`](/contentmap/docs/packages/shiki/) | Syntax highlighting with VS Code grammars and themes, light and dark, for `@contentmap/markdown`. | `@contentmap/shiki` |
 
-## Assets, search and feeds
+## Assets, dates, search and feeds
 
 | Package | What it is for | Install |
 | --- | --- | --- |
 | [`@contentmap/image`](/contentmap/docs/packages/image/) | Image dimensions read at build time, and thumbhash placeholders, so pages stop jumping. | `@contentmap/image` |
+| [`@contentmap/git`](/contentmap/docs/packages/git/) | Created and updated dates, authors and history of each document, read from git. | `@contentmap/git` |
 | [`@contentmap/search`](/contentmap/docs/packages/search/) | Pagefind, Orama and MiniSearch indexes built from your collections after every build. | `@contentmap/search` plus one engine |
 | [`@contentmap/feed`](/contentmap/docs/packages/feed/) | RSS, Atom, JSON Feed, `sitemap.xml` and `llms.txt` from your collections after every build. | `@contentmap/feed` |
 
@@ -82,6 +83,7 @@ Each adapter runs the same build as `contentmap build`, inside your framework's 
 - **`.mdx` files with JSX and components** → [`@contentmap/mdx`](/contentmap/docs/packages/mdx/). It takes remark and rehype plugins itself, so you do not need unified as well.
 - **Highlighted code blocks** → with markdown, [`@contentmap/shiki`](/contentmap/docs/packages/shiki/). With unified or MDX, a rehype plugin such as `@shikijs/rehype` in `rehypePlugins` instead.
 - **Images referenced from content** → copying and URL rewriting are built into core. Add [`@contentmap/image`](/contentmap/docs/packages/image/) when you also want `width`, `height` and a placeholder.
+- **"Last updated" and authors** → [`@contentmap/git`](/contentmap/docs/packages/git/), called in a transform.
 - **Search** → [`@contentmap/search`](/contentmap/docs/packages/search/) plus one engine: `minisearch`, `@orama/orama` with `@orama/plugin-data-persistence`, or `pagefind`.
 - **A framework** → its adapter from the table above. Anything not listed: run `contentmap build` before your own build, as described in [other frameworks](/contentmap/docs/frameworks/other/).
 - **Moving from another tool** → `npx @contentmap/migrate`. It installs nothing into your project.

@@ -28,7 +28,8 @@ const DOCS = [
   'packages/migrate/README.md',
   'packages/search/README.md',
   'packages/feed/README.md',
-  'packages/language-server/README.md'
+  'packages/language-server/README.md',
+  'packages/git/README.md'
 ]
 
 /** Hand-written release notes; the GitHub releases are published from these. */
@@ -77,7 +78,7 @@ try {
   await mkdir(join(root, 'node_modules'), { recursive: true })
   await symlink(join(repo, 'packages/contentmap'), join(root, 'node_modules/contentmap'), 'dir')
   await symlink(join(repo, 'node_modules/zod'), join(root, 'node_modules/zod'), 'dir')
-  for (const pkg of ['markdown', 'unified', 'image', 'mdx', 'shiki', 'search', 'feed']) {
+  for (const pkg of ['markdown', 'unified', 'image', 'mdx', 'shiki', 'search', 'feed', 'git']) {
     await mkdir(join(root, 'node_modules/@contentmap'), { recursive: true }).catch(() => {})
     await symlink(
       join(repo, 'packages', pkg),

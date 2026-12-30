@@ -52,7 +52,7 @@ There is no codemod for this. `npx @contentmap/migrate` converts Contentlayer, C
 | `page.data.structuredData` | `structure(doc.content)` from `fumadocs-core/mdx-plugins/remark-structure`, in the adapter |
 | `page.data.getText('raw')` | the `content` field: the body, without frontmatter |
 | `page.data.getText('processed')` | no equivalent |
-| `lastModified: true` | no equivalent yet; `@contentmap/git` is on the [roadmap](/contentmap/roadmap/) |
+| `lastModified: true` | `...(await gitInfo(ctx))` in the transform, from [`@contentmap/git`](/contentmap/docs/packages/git/), which gives `updated` |
 | relative images in the body, through `remarkImage` | images under `public/`, referenced by rooted paths; `ctx.image()` for images named in frontmatter ([images and assets](/contentmap/docs/guides/images-and-assets/)) |
 
 ## Before
@@ -261,7 +261,7 @@ export const { GET } = createFromSource(source)
 - **Images in the body.** `@contentmap/mdx` does not copy images referenced by relative path from an MDX body, and nothing turns them into imports. Move them under `public/` and use rooted paths such as `/images/setup.png`.
 - **`import` in MDX.** An `import` inside a page becomes a runtime `import()` that works only on the server, from the checkout that built it. Pass components through the `components` prop instead ([details](/contentmap/docs/packages/mdx/#what-ctxmdx-returns)).
 - **`.md` pages.** The config above matches `.mdx` only. If you keep pages as `.md`, add that pattern to `include` and check those pages after building.
-- **No equivalent yet:** `getText('processed')` and `lastModified`.
+- **No equivalent yet:** `getText('processed')`.
 - **Internationalised sites.** The adapter on this page was checked on a single-language docs tree, not with Fumadocs's i18n. Check the page tree for every locale before you switch.
 
 ## Checking the result

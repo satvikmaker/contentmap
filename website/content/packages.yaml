@@ -78,6 +78,12 @@
   summary: RSS, Atom, JSON Feed, sitemap.xml and llms.txt from your collections, the same on every machine.
   install: npm i @contentmap/feed
 
+- name: '@contentmap/git'
+  slug: git
+  group: Assets and search
+  summary: Created and updated dates, authors and history from git, through renames, and never a wrong date from a shallow clone.
+  install: npm i @contentmap/git
+
 - name: '@contentmap/language-server'
   slug: language-server
   group: Tooling

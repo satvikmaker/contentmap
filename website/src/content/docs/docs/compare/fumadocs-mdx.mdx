@@ -130,7 +130,7 @@ Fumadocs's `loader()` accepts any list of pages and meta files, not only Fumadoc
 
 ## Where Fumadocs MDX is the better choice
 
-- **A Fumadocs docs site and nothing else.** `docs.toFumadocsSource()` is one line. With contentmap you keep a small adapter, and some things Fumadocs MDX includes you supply yourself or go without: `getText('processed')`, `lastModified` dates, and search data, which the adapter computes with Fumadocs's `structure()`.
+- **A Fumadocs docs site and nothing else.** `docs.toFumadocsSource()` is one line. With contentmap you keep a small adapter, and some things Fumadocs MDX includes you supply yourself or go without: `getText('processed')`, `lastModified` dates, which take [`@contentmap/git`](/contentmap/docs/packages/git/), and search data, which the adapter computes with Fumadocs's `structure()`.
 - **MDX that imports by relative path.** Fumadocs MDX compiles inside your bundler, so `import` lines and relative images in a page resolve like any other module, and `remarkImage` sizes the images. `@contentmap/mdx` compiles outside it: an `import` becomes a runtime `import()` that works only on the server, and relative images in the body are not copied ([limits](/contentmap/docs/packages/mdx/#limits-worth-knowing)).
 
 ## Moving over
