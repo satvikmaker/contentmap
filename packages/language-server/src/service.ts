@@ -217,9 +217,17 @@ export class Frontmatter {
       list.map(({ range, message }) => ({ range, message, severity, source: SOURCE }))
     // YAML that does not parse fails the build under every policy. What the
     // schema makes of the half that was read is noise until that is fixed.
-    const syntax = problems.filter(problem => !problem.source?.startsWith('yaml-schema'))
+    const syntax = problems.filter(
+      ({ source, severity, range }) =>
+        !source?.startsWith('yaml-schema') &&
+        // An anchor nothing refers to is a hint to that service and fine with
+        // the build, which does refuse a reference to no anchor.
+        (severity !== DiagnosticSeverity.Information ||
+          text[region.yaml.offsetAt(range.start)] === '*')
+    )
     if (syntax.length > 0) return report(syntax, DiagnosticSeverity.Error)
-    const found = invalid === undefined ? [] : report(problems, invalid)
+    const refused = problems.filter(({ source }) => source?.startsWith('yaml-schema'))
+    const found = invalid === undefined ? [] : report(refused, invalid)
     return [...found, ...unknownFields(region, matches)]
   }
 

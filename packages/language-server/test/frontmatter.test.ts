@@ -218,6 +218,19 @@ describe('checks', () => {
     expect(found[0]!.message).toMatch(/Flow sequence/)
   })
 
+  fixtureTest('does not mind an anchor that nothing refers to', async ({ fixture }) => {
+    const { check } = await edit(fixture.dir)
+    const text = `---\n${VALID}author: &me { name: A }\n---\n`
+    expect((await check(text)).found).toEqual([])
+    // It hid what the build does refuse.
+    expect((await check(text.replace('post', 'psot'))).lines).toEqual([
+      expect.stringMatching(/^3:6-10 Value is not accepted/)
+    ])
+    expect((await check(`---\n${VALID}author: *me\n---\n`)).lines).toEqual([
+      expect.stringMatching(/^4:8-11 Unresolved alias/)
+    ])
+  })
+
   fixtureTest('points at a field the build would drop, and fixes it', async ({ fixture }) => {
     const { check } = await edit(fixture.dir)
     const { found, lines, fixes } = await check(`---\n${VALID}tgas: [news]\nzebra: 1\n---\n`)
