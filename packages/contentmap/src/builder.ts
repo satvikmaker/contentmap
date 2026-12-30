@@ -142,6 +142,8 @@ export class Builder {
   #extraWatched = new Map<string, Set<string>>()
   /** Files declared by documents this build could not transform, with a collection. */
   #failedWatch = new Map<string, string>()
+  /** Files holding a document whose transform failed or skipped it this build. */
+  #unfinished = new Set<string>()
   /** Per-document reference and watch records, harvested after each transform. */
   #refsFor = new Map<string, { collection: string; id: string; digest: string }[]>()
   #watchFor = new Map<string, string[]>()
@@ -286,6 +288,7 @@ export class Builder {
     this.#assets.reset()
     this.#emittedFiles.clear()
     this.#failedWatch.clear()
+    this.#unfinished.clear()
     this.#built.clear()
     this.#inFlight.clear()
     this.#waits.clear()
@@ -844,10 +847,16 @@ export class Builder {
 
     const finalEntries = unique
     this.#cache.set(collection.name, finalEntries)
+    // A failed document leaves no entry, so its file is read again. A data file
+    // still had the entries of its other records: one whose reference was
+    // missing stayed an error after the document it names had been added.
+    const settled = finalEntries.filter(
+      e => !this.#unfinished.has(refKey(collection.name, e.meta.filePath))
+    )
     this.#previous.set(
       collection.name,
       new Map(
-        finalEntries.map(
+        settled.map(
           e => [e.meta.filePath, { mtimeMs: e.mtimeMs, size: e.size, digest: e.digest }] as const
         )
       )
@@ -2101,6 +2110,7 @@ export class Builder {
         )
         if (transformed === undefined) {
           this.#forgetFailed(collection.name, pending.id)
+          this.#unfinished.add(refKey(collection.name, file.relativePath))
           continue
         }
         data = transformed

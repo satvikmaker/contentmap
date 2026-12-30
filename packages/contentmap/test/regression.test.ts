@@ -1022,6 +1022,41 @@ export default defineConfig({ collections: { tags, posts } })`)
     expect(second.errors).toBe(1)
     expect(second.diagnostics[0]?.file).toBe('all.yaml')
   })
+  fixtureTest('a failed record in a data file is tried again', async ({ fixture }) => {
+    // Its file counted as built, because the other records were. Adding the
+    // tag it asked for changed nothing: the old error was reported until the
+    // data file itself was saved.
+    await fixture.write(
+      'contentmap.config.ts',
+      config(`
+const tags = defineCollection({
+  directory: 'tags', include: '*.yaml', schema: z.object({ label: z.string() })
+})
+const people = defineCollection({
+  directory: 'people', include: '*.yaml', schema: z.object({ name: z.string(), tag: z.string() }),
+  transform: async (person, ctx) => {
+    if (person.tag === 'maybe' && (await ctx.documents('tags')).length < 2) ctx.skip()
+    if (person.tag === 'maybe') return { name: person.name, tag: 'some' }
+    return { name: person.name, tag: (await ctx.resolve('tags', person.tag)).label }
+  }
+})
+export default defineConfig({ collections: { tags, people } })`)
+    )
+    await fixture.write('tags/a.yaml', 'label: A')
+    await fixture.write(
+      'people/team.yaml',
+      '- { name: Ada, tag: a }\n- { name: Bob, tag: b }\n- { name: Cy, tag: maybe }\n'
+    )
+    const builder = createBuilder({ root: fixture.dir })
+    expect((await builder.build()).errors).toBe(1)
+    expect(builder.documentsOf('people').map(d => d['name'])).toEqual(['Ada'])
+
+    await fixture.write('tags/b.yaml', 'label: B')
+    expect((await builder.build()).errors).toBe(0)
+    expect(builder.documentsOf('people').map(d => d['name'])).toEqual(['Ada', 'Bob', 'Cy'])
+    // And reused again, now that all of it is built.
+    expect((await builder.build()).cacheHits).toBe(3)
+  })
 })
 
 describe('a document named __proto__', () => {
