@@ -146,9 +146,9 @@ A table of contents is only useful if its links land. Each renderer assigns head
 
 - **`@contentmap/markdown`** gives every heading an id (`headingIds: true`). The TOC is read back out of the rendered HTML, so a heading written as HTML, or one an extension renders, is listed with the id it has on the page.
 - **`@contentmap/unified`** runs `rehype-slug`. The TOC is read back out of the rendered HTML, keeping whatever id each heading ended up with, so a rehype plugin that changes ids changes the TOC to match.
-- **`@contentmap/mdx`** assigns none unless you add `rehype-slug`. With it, `ctx.toc()` returns the ids it gave; without it, slugs of the heading text for your own heading component to match. No `renderer` is needed for an `.mdx` document.
+- **`@contentmap/mdx`** assigns none to a heading written as Markdown unless you add `rehype-slug`. With it, `ctx.toc()` returns the ids it gave; without it, slugs of the heading text for your own heading component to match. A heading written as JSX, `<h2>Usage</h2>`, gets one either way, because neither `rehype-slug` nor your heading component sees it. No `renderer` is needed for an `.mdx` document.
 
-Either way, ids are lowercase with punctuation removed and spaces turned into hyphens: `## Getting Started` is `getting-started`, and a repeated heading gets a suffix, `getting-started-1`. The two differ on accented letters: `@contentmap/markdown` strips the accent (`café` becomes `cafe`), while `rehype-slug` keeps the letter as written.
+Either way, ids are lowercase with punctuation removed and spaces turned into hyphens: `## Getting Started` is `getting-started`, and a repeated heading gets a suffix, `getting-started-1`. An id you write yourself, `<h2 id="intro">`, stays with that heading: `## Intro` on the same page is then `intro-1`. The two differ on accented letters: `@contentmap/markdown` strips the accent (`café` becomes `cafe`), while `rehype-slug` keeps the letter as written.
 
 ## Keep rendered output out of the index
 

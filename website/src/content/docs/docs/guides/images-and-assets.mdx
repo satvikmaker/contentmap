@@ -102,7 +102,7 @@ public/_content
 
 ## What the HTML rewrite touches
 
-`ctx.markdown()` runs one pass over the rendered HTML, after the renderer, so it works the same with every renderer. It looks at these attributes on any element: `src`, `href`, `poster`, `data-src`, and each candidate in `srcset`.
+`ctx.markdown()` runs one pass over the rendered HTML, after the renderer, so it works the same with every renderer. It looks at these attributes on any element: `src`, `href`, `poster`, `data-src` and `xlink:href`, the `data` of an `<object>`, and each candidate in `srcset`, `data-srcset` and `imagesrcset`.
 
 ```md
 ![Diagram](./hello/diagram.svg)

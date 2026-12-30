@@ -244,6 +244,20 @@ describe('assets', () => {
     )
   })
 
+  it('reads the attributes a lazy loader, an <object> and an old SVG use', async () => {
+    host.asked = []
+    await mdx({ assets: true }).compile(
+      input(`<img data-src="./a.png" data-srcset="./b.png 2x" />
+<object data="./c.pdf"></object>
+<svg><image xlinkHref="./d.png" /><image xlink:href="./e.png" /></svg>
+<p data="./no.png">x</p>
+`),
+      undefined,
+      host
+    )
+    expect(host.asked).toEqual(['./a.png', './b.png', './c.pdf', './d.png', './e.png'])
+  })
+
   it('copies nothing unless asked to, or for the text alone', async () => {
     host.asked = []
     expect(await mdx().compile(input(BODY), undefined, host)).toContain('src: "./a.png"')

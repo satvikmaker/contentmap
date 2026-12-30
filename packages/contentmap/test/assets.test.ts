@@ -95,6 +95,19 @@ describe('html rewriting', () => {
     expect(html).toContain('/out/b_mp4 2x')
   })
 
+  it('reads the attributes a lazy loader, an <object> and an old SVG use', async () => {
+    const { html } = await rewriteHtml(
+      '<img data-srcset="a.png 1x"><link imagesrcset="a.png 2x"><object data="a.png"></object>' +
+        '<svg><image xlink:href="a.png" /></svg><p data="a.png"></p>',
+      handlers
+    )
+    expect(html).toBe(
+      '<img data-srcset="/out/a_png 1x"><link imagesrcset="/out/a_png 2x">' +
+        '<object data="/out/a_png"></object><svg><image xlink:href="/out/a_png" /></svg>' +
+        '<p data="a.png"></p>'
+    )
+  })
+
   it('leaves unresolvable urls untouched', async () => {
     const input = '<a href="./other.md">doc</a><img src="https://x/a.png">'
     const { html } = await rewriteHtml(input, handlers)
