@@ -775,6 +775,38 @@ export default defineConfig({ collections: { titles } })`
 })
 
 describe('parsers', () => {
+  fixtureTest('a date in TOML is one instant everywhere', async ({ fixture }) => {
+    // It prints itself as it was written, so the module said
+    // `new Date("2026-01-02T03:04:05.000")`, which each time zone reads
+    // differently, and `new Date("07:32:00.000")`, which is no date.
+    await fixture.write(
+      'contentmap.config.ts',
+      config(`
+const posts = defineCollection({
+  directory: 'content', include: '*.md',
+  schema: z.object({ local: z.date(), day: z.date(), time: z.date(), zoned: z.date() }),
+  transform: async (post, ctx) => ({ ...post, cached: await ctx.cache('date', () => post.local) })
+})
+export default defineConfig({ collections: { posts } })`)
+    )
+    await fixture.write(
+      'content/a.md',
+      '+++\nlocal = 2026-01-02T03:04:05\nday = 2026-01-02\ntime = 07:32:00\nzoned = 2026-01-02T03:04:05+02:00\n+++\n'
+    )
+    expect((await createBuilder({ root: fixture.dir }).build()).errors).toBe(0)
+    const written = await fixture.read('.contentmap/posts/a.js')
+    expect(written).toContain('local: new Date("2026-01-02T03:04:05.000Z")')
+    expect(written).toContain('day: new Date("2026-01-02T00:00:00.000Z")')
+    expect(written).toContain('time: new Date("0000-01-01T07:32:00.000Z")')
+    expect(written).toContain('zoned: new Date("2026-01-02T01:04:05.000Z")')
+
+    // Nor does it change once it comes from the cache on disk.
+    await rm(join(fixture.dir, '.contentmap/posts'), { recursive: true })
+    await createBuilder({ root: fixture.dir }).build()
+    expect(await fixture.read('.contentmap/posts/a.js')).toBe(written)
+    expect(written).toContain('cached: new Date("2026-01-02T03:04:05.000Z")')
+  })
+
   fixtureTest('reads a data file saved with a byte-order mark', async ({ fixture }) => {
     await fixture.write(
       'contentmap.config.ts',

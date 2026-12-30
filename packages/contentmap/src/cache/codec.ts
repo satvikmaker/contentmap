@@ -7,6 +7,7 @@
  * binary data, which a transform hands to `ctx.emitFile()`.
  */
 
+import { isoOf } from '../utils/date.ts'
 import { setOwn } from '../utils/own.ts'
 
 type Tagged = { $: string; v: unknown }
@@ -38,7 +39,7 @@ export function encode(value: unknown): unknown {
     return value
   }
   if (value instanceof Date) {
-    return { $: 'date', v: Number.isNaN(value.getTime()) ? null : value.toISOString() }
+    return { $: 'date', v: Number.isNaN(value.getTime()) ? null : isoOf(value) }
   }
   const type = binaryTypeOf(value)
   if (type !== undefined) return { $: 'bytes', v: [type, bytesOf(value).toString('base64')] }
