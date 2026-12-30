@@ -331,6 +331,29 @@ function unknownFields(region: Region, matches: readonly Known[]): Diagnostic[] 
   })
 }
 
+/**
+ * The same, for an editor that did not say it knows snippets, such as Emacs
+ * without yasnippet. It would write `title: $1` into the file.
+ */
+export function withoutSnippets(items: readonly CompletionItem[]): CompletionItem[] {
+  const plain = (text: string): string =>
+    text.replace(
+      /\\([$}\\])|\$(?:\d+|\{\d+(?::([^}]*))?\})/g,
+      (_, escaped, value) => escaped ?? value ?? ''
+    )
+  return items.map(item => {
+    if (item.insertTextFormat !== InsertTextFormat.Snippet) return item
+    return {
+      ...item,
+      insertTextFormat: InsertTextFormat.PlainText,
+      ...(item.insertText === undefined ? {} : { insertText: plain(item.insertText) }),
+      ...(item.textEdit
+        ? { textEdit: { ...item.textEdit, newText: plain(item.textEdit.newText) } }
+        : {})
+    }
+  })
+}
+
 /** A field or a value in a list, up to where it has been typed. */
 const WORD = /^[ \t]*(?:-[ \t]+)*([^\s:#'"[\]{},&*!|>-][^:#'"[\]{},]*)$/
 

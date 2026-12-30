@@ -11,6 +11,7 @@ import {
   DidCloseTextDocumentNotification,
   DidOpenTextDocumentNotification,
   HoverRequest,
+  InsertTextFormat,
   InitializedNotification,
   InitializeRequest,
   PublishDiagnosticsNotification,
@@ -111,6 +112,25 @@ fixtureTest('answers an editor over stdio', async ({ fixture }) => {
     })
     expect(JSON.stringify(hover)).toContain('note')
     expect((await next).version).toBe(2)
+
+    // This editor did not say that it knows snippets, so it gets none.
+    const empty = pathToFileURL(join(fixture.dir, 'my content/new.md')).href
+    await editor.sendNotification(DidOpenTextDocumentNotification.type, {
+      textDocument: { uri: empty, languageId: 'markdown', version: 1, text: '---' }
+    })
+    const [block] = (await editor.sendRequest(CompletionRequest.type, {
+      textDocument: { uri: empty },
+      position: { line: 0, character: 3 }
+    })) as CompletionItem[]
+    expect(block).toMatchObject({
+      insertTextFormat: InsertTextFormat.PlainText,
+      textEdit: { newText: '---\nkind: \n---\n\n' }
+    })
+    next = published()
+    await editor.sendNotification(DidCloseTextDocumentNotification.type, {
+      textDocument: { uri: empty }
+    })
+    await next
 
     // A rebuild changes the schema: the open document is checked anew.
     expect(watched).toEqual(['workspace/didChangeWatchedFiles'])

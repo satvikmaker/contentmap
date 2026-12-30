@@ -7,7 +7,7 @@ import { describe, expect } from 'vitest'
 import { createBuilder } from '../../contentmap/src/builder.ts'
 import { CONFIG as config, fixtureTest } from '../../contentmap/test/helpers.ts'
 import { Projects } from '../src/projects.ts'
-import { Frontmatter } from '../src/service.ts'
+import { Frontmatter, withoutSnippets } from '../src/service.ts'
 
 const SCHEMA = `z.object({
   title: z.string().describe('The headline'),
@@ -152,6 +152,17 @@ describe('completion', () => {
     expect(await labels('\n|')).toEqual([])
     // It has some already.
     expect(await labels('---|\ntitle: A\n---\n')).toEqual([])
+  })
+
+  fixtureTest('writes no snippets for an editor that knows none', async ({ fixture }) => {
+    const { complete } = await edit(fixture.dir)
+    const items = await complete('---\n|\n---\n')
+    expect(inserted(items, 'draft')).toBe('draft: ${1:false}')
+    const plain = withoutSnippets(items)
+    expect(inserted(plain, 'draft')).toBe('draft: false')
+    expect(inserted(plain, 'Post')).toBe('title: \ndate: \nkind: ')
+    expect(JSON.stringify(plain.map(i => [i.insertText, i.textEdit]))).not.toContain('$')
+    expect(new Set(plain.map(i => i.insertTextFormat))).toEqual(new Set([1]))
   })
 
   fixtureTest('stays out of the body and of other files', async ({ fixture }) => {
