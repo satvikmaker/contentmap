@@ -161,6 +161,9 @@ const CONFIG_FILE = /^next\.config\.(?:[cm]?[jt]s|compiled\.js)$/
  * config, so it is read off the call: the caller's frame names the file Next
  * loaded — next.config.mjs as a file URL, next.config.ts under the name Next
  * compiles it to, or the source itself when Node strips the types.
+ *
+ * The outermost such frame: an app's next.config may call into one that a
+ * monorepo shares between its apps, and Next loaded the app's.
  */
 function projectDirectory(): string {
   const prepare = Error.prepareStackTrace
@@ -177,7 +180,7 @@ function projectDirectory(): string {
     Error.prepareStackTrace = prepare
     Error.stackTraceLimit = limit
   }
-  for (const frame of frames) {
+  for (const frame of frames.reverse()) {
     const name = frame.getFileName()
     if (!name) continue
     const file = name.startsWith('file:') ? fileURLToPath(name) : name

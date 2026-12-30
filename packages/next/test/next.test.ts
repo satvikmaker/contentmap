@@ -276,6 +276,26 @@ describe('the project directory', () => {
     }
   })
 
+  fixtureTest('is the app, not a shared next.config it calls', async ({ fixture }) => {
+    // A monorepo keeps its common settings in a package, in a file that is
+    // often called next.config too. Both are on the stack, and the shared one
+    // is the nearer.
+    await seed(fixture)
+    await fixture.write(
+      'packages/next-config/next.config.mjs',
+      'export const create = config => globalThis.__withContentmap(config, { watch: false, logging: false })\n'
+    )
+    const file = await fixture.write(
+      'next.config.mjs',
+      "import { create } from './packages/next-config/next.config.mjs'\nexport default create({})\n"
+    )
+    const loaded = (await import(/* @vite-ignore */ pathToFileURL(file).href)) as {
+      default: unknown
+    }
+    await loaded.default
+    expect(await built(fixture.dir)).toBe(true)
+  })
+
   fixtureTest('is still the root you give it', async ({ fixture }) => {
     await seed(fixture)
     await withContentmap({}, { root: fixture.dir, watch: false, logging: false })
