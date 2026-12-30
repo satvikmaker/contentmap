@@ -1,6 +1,6 @@
 import { readFile, realpath, stat } from 'node:fs/promises'
 import { createRequire, isBuiltin } from 'node:module'
-import { dirname, isAbsolute, join, resolve } from 'node:path'
+import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import type { ModuleCache } from 'jiti'
 import { cacheKey, digest as digestOf } from '../utils/digest.ts'
@@ -169,7 +169,7 @@ export async function loadModule(path: string): Promise<LoadedModule> {
   // JSON it reads with `require`, which keeps files too.
   const { cache: required } = createRequire(import.meta.url)
   for (const file of deps) delete required[file]
-  const cache: ModuleCache = {}
+  const cache = moduleCache()
   const sources = new Map([[abs, source], ...deps.map((dep, i) => [dep, contents[i]!] as const)])
   for (const [file, imports] of graph) {
     if (imports.some(dep => outdated.has(dep))) outdated.add(file)
@@ -193,6 +193,26 @@ export async function loadModule(path: string): Promise<LoadedModule> {
     if (!outdated.has(file) && !evaluated.has(file)) evaluated.set(file, now)
   }
   return { value: unwrap(mod), deps, digest, loader: 'jiti' }
+}
+
+/**
+ * The modules jiti has loaded, by path.
+ *
+ * On Windows it looks for `C:/app/plugin.js` where Node says `C:\app\plugin.js`.
+ * What was put in under the one was not found under the other, and jiti went on
+ * to the runtime, which had the module from before the edit.
+ */
+function moduleCache(): ModuleCache {
+  if (sep === '/') return {}
+  const key = (path: string | symbol): string | symbol =>
+    typeof path === 'string' ? path.replaceAll(sep, '/') : path
+  return new Proxy<ModuleCache>(
+    {},
+    {
+      get: (modules, path) => Reflect.get(modules, key(path)) as unknown,
+      set: (modules, path, value) => Reflect.set(modules, key(path), value)
+    }
+  )
 }
 
 const TYPELESS = 'MODULE_TYPELESS_PACKAGE_JSON'
