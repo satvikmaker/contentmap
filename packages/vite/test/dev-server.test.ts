@@ -1,5 +1,5 @@
-import { writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { readFile, writeFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { createServer, type InlineConfig, type ViteDevServer } from 'vite'
 import { describe, expect, vi } from 'vitest'
@@ -54,6 +54,40 @@ async function edit(fixture: Fixture, title: string): Promise<void> {
     },
     { timeout: 15_000, interval: 50 }
   )
+}
+
+/** The collection module that `contentmap/generated` leads to on this server. */
+async function imported(server: ViteDevServer): Promise<string> {
+  const barrel = await server.environments.ssr.pluginContainer.resolveId('contentmap/generated')
+  return await readFile(join(dirname(barrel!.id), 'posts/index.js'), 'utf8')
+}
+
+/**
+ * Save `output.dir` in the contentmap config, then edit a post twice, each
+ * time until the module the page imports has it. Twice, because reloading the
+ * config builds everything: only the second edit needs the watcher to be
+ * writing where the page now looks. Written again every two seconds, for the
+ * reason `edit` gives.
+ */
+async function moveOutput(fixture: Fixture, server: ViteDevServer, dir: string): Promise<void> {
+  const config = (await fixture.read('contentmap.config.ts')).replace(/, output: \{.*?\}/, '')
+  await fixture.write(
+    'contentmap.config.ts',
+    config.replace('collections: { posts }', `collections: { posts }, output: { dir: '${dir}' }`)
+  )
+  for (const title of [`Moved to ${dir}`, `Edited in ${dir}`]) {
+    let last = 0
+    await vi.waitFor(
+      async () => {
+        if (Date.now() - last > 2_000) {
+          last = Date.now()
+          await fixture.write('content/a.md', `---\ntitle: ${title}\n---\nbody`)
+        }
+        expect(await imported(server)).toContain(title)
+      },
+      { timeout: 10_000, interval: 50 }
+    )
+  }
 }
 
 describe('a real dev server', { timeout: 60_000 }, () => {
@@ -129,5 +163,23 @@ describe('a real dev server', { timeout: 60_000 }, () => {
     await first.buildEnd?.()
     expect(await fixture.read('generated/posts/index.js')).toContain('A')
     await second.buildEnd?.()
+  })
+
+  // The import resolves through an alias Vite read when it started. The
+  // watcher reloaded the config and wrote to the new directory, the alias
+  // went on leading to the old one, and no edit reached the page any more.
+  fixtureTest('follows output.dir when the contentmap config moves it', async ({ fixture }) => {
+    await seed(fixture)
+    const server = await serve(fixture, { configFile: false, plugins: [contentmap()] })
+    try {
+      await edit(fixture, 'Before')
+      await moveOutput(fixture, server, 'one')
+      await moveOutput(fixture, server, 'two')
+      // And back: the builder that wrote to `one` has moved on to `two`, and
+      // must not be taken for this one.
+      await moveOutput(fixture, server, 'one')
+    } finally {
+      await server.close()
+    }
   })
 })

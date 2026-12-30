@@ -1,5 +1,5 @@
 import { describe, expectTypeOf, it } from 'vitest'
-import { defineConfig, type ViteDevServer } from 'vite'
+import { defineConfig, type Plugin, type ViteDevServer } from 'vite'
 import contentmap, { type VitePluginLike } from '../src/index.ts'
 
 /** What the plugin's `configureServer` says it will be handed. */
@@ -24,5 +24,13 @@ describe('@contentmap/vite against Vite’s own types', () => {
 
   it('compiles where a user puts it', () => {
     defineConfig({ plugins: [contentmap()] })
+  })
+
+  it('is a Vite `Plugin`, which is all that Vite 5, 6 and 7 accept', () => {
+    // Vite 8's `PluginOption` takes nearly anything, so the line above passes
+    // whatever the plugin looks like. The one before it is `Plugin` or a list
+    // of them, and there the README's own vite.config.ts did not compile.
+    const plugin: Plugin = contentmap()
+    expectTypeOf(plugin).toExtend<Plugin>()
   })
 })

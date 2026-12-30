@@ -17,10 +17,17 @@ test('accepts no config at all', () => {
 })
 
 test('keeps a function config a function Next can call', () => {
-  const config = withContentmap((phase: string, { defaultConfig }: { defaultConfig: NextConfig }) => ({
-    ...defaultConfig,
-    reactStrictMode: phase === 'phase-production-build'
-  }))
+  const config = withContentmap(
+    (phase: string, { defaultConfig }: { defaultConfig: NextConfig }) => ({
+      ...defaultConfig,
+      reactStrictMode: phase === 'phase-production-build'
+    })
+  )
   expectTypeOf(config).parameters.toEqualTypeOf<[string, { defaultConfig: NextConfig }]>()
   expectTypeOf(config).returns.resolves.toExtend<NextConfig>()
+})
+
+test('takes a promise of a config, and gives one back', () => {
+  const config = withContentmap(Promise.resolve<NextConfig>({ reactStrictMode: true }))
+  expectTypeOf(config).toEqualTypeOf<PromiseLike<NextConfig>>()
 })

@@ -1,3 +1,4 @@
+import { resolve } from 'node:path'
 import {
   BuildFailedError,
   createBuilder,
@@ -7,6 +8,15 @@ import {
   type BuilderEvent,
   type BuilderOptions
 } from 'contentmap'
+
+/**
+ * The part of a tsconfig that gets the alias. Its paths are only copied, and
+ * Nuxt allows more in them than TypeScript does, so what they hold is left
+ * open: asking for `string[]` made this no module of Nuxt's.
+ */
+interface TsConfigLike {
+  compilerOptions?: { paths?: Record<string, unknown> }
+}
 
 /**
  * Structural types for the Nuxt objects used here.
@@ -21,15 +31,11 @@ export interface NuxtLike {
     dev?: boolean
     /** True during `nuxt prepare`: generate types, build nothing. */
     _prepare?: boolean
-    nitro: {
-      typescript?: {
-        tsConfig?: { include?: string[]; compilerOptions?: { paths?: Record<string, string[]> } }
-      }
-    }
-    typescript?: { tsConfig?: { compilerOptions?: { paths?: Record<string, string[]> } } }
+    nitro: { typescript?: { tsConfig?: TsConfigLike }; externals?: { inline?: unknown[] } }
+    typescript?: { tsConfig?: TsConfigLike }
   }
   hook(name: string, cb: (...args: never[]) => unknown): void
-  callHook?(name: string, ...args: unknown[]): Promise<void>
+  callHook?(name: 'restart'): unknown
 }
 
 export interface NuxtModuleOptions extends BuilderOptions {
@@ -45,8 +51,13 @@ export interface NuxtModuleOptions extends BuilderOptions {
  * Nothing else in this space supports Nuxt at all — the request has been open
  * on content-collections since January 2024.
  */
-/** Module metadata, in the shape `@nuxt/kit` produces. */
-export interface ModuleMeta {
+/**
+ * Module metadata, in the shape `@nuxt/kit` produces.
+ *
+ * A type and not an interface: Nuxt's own has an index signature, which no
+ * interface without one is assignable to.
+ */
+export type ModuleMeta = {
   name: string
   configKey: string
 }
@@ -58,7 +69,12 @@ export interface ModuleMeta {
  */
 export interface ContentmapNuxtModule {
   (inlineOptions: NuxtModuleOptions | undefined, nuxt: NuxtLike): Promise<void>
-  getMeta(): ModuleMeta
+  /**
+   * A promise, as Nuxt's own type has it: without that, a module passed in
+   * code failed the type check of nuxt.config.ts. Its fields can be read off
+   * it directly too, as when this returned the metadata itself.
+   */
+  getMeta(): Promise<ModuleMeta> & ModuleMeta
   meta: ModuleMeta
   setup(moduleOptions: NuxtModuleOptions | undefined, nuxt: NuxtLike): Promise<void>
 }
@@ -67,7 +83,7 @@ export function contentmapModule(options: NuxtModuleOptions = {}): ContentmapNux
   const meta: ModuleMeta = { name: 'contentmap', configKey: 'contentmap' }
   const self = ((inlineOptions, nuxt) => self.setup(inlineOptions, nuxt)) as ContentmapNuxtModule
   self.meta = meta
-  self.getMeta = () => meta
+  self.getMeta = () => Object.assign(Promise.resolve(meta), meta)
   Object.assign(self, {
     meta,
     async setup(moduleOptions: NuxtModuleOptions | undefined, nuxt: NuxtLike): Promise<void> {
@@ -82,8 +98,10 @@ export function contentmapModule(options: NuxtModuleOptions = {}): ContentmapNux
         {}) as NuxtModuleOptions
       const { watch = true, ...builderOptions } = { ...fromConfigKey, ...moduleOptions, ...options }
       const builder: Builder = createBuilder({
-        root: nuxt.options.rootDir,
         ...builderOptions,
+        // Nuxt's directory, which is not the current one in `nuxt build
+        // apps/web`. A relative `root` starts from it, as `config` does.
+        root: resolve(nuxt.options.rootDir, builderOptions.root ?? ''),
         // Drafts under `nuxt dev` only, as under `contentmap dev`.
         drafts: builderOptions.drafts ?? nuxt.options.dev === true
       })
@@ -108,6 +126,12 @@ export function contentmapModule(options: NuxtModuleOptions = {}): ContentmapNux
       const nitroConfig = (nitroTs.tsConfig ??= {})
       const nitroCompiler = (nitroConfig.compilerOptions ??= {})
       nitroCompiler.paths = { ...nitroCompiler.paths, ...paths }
+
+      // In dev Nitro bundles what is under `server/` and imports the rest from
+      // disk, unwatched and once per process. A server route kept the content
+      // it had at startup, where the pages, which Vite serves, showed edits.
+      const externals = (nuxt.options.nitro.externals ??= {})
+      externals.inline = [...(externals.inline ?? []), generated]
 
       const result = await builder.build()
       // `nuxt build` fails on exactly what makes `contentmap build` exit 1.
@@ -137,7 +161,11 @@ export function contentmapModule(options: NuxtModuleOptions = {}): ContentmapNux
         // A late subscriber is replayed the first build, reported above.
         let live = false
         builder.on(event => {
-          if (live && event.type === 'build:end') report(event.result)
+          if (!live || event.type !== 'build:end') return
+          report(event.result)
+          // Nuxt read the alias when it started. Until it does again every
+          // import leads to the directory the config used to name.
+          if (builder.config?.output.dir !== generated) void nuxt.callHook?.('restart')
         })
         live = true
         await builder.watch()

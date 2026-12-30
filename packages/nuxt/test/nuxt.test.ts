@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { describe, expect, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, vi } from 'vitest'
 import { fixtureTest, type Fixture } from '../../contentmap/test/helpers.ts'
 import { contentmapModule } from '../src/index.ts'
 
@@ -83,20 +83,101 @@ describe('watching', () => {
     expect(index).not.toContain('"b"')
   })
 
-  fixtureTest('nuxt dev does', async ({ fixture }) => {
+  fixtureTest(
+    'nuxt dev does',
+    async ({ fixture }) => {
+      await seed(fixture)
+      const { nuxt, hooks } = nuxtFor(fixture.dir, true)
+      await contentmapModule().setup({}, nuxt as never)
+      try {
+        expect(hooks.has('close')).toBe(true)
+        const write = () => fixture.write('content/b.md', '---\ntitle: B\n---\nbody')
+        await write()
+        const index = join(fixture.dir, '.contentmap/posts/index.js')
+        expect(
+          await until(async () => (await readFile(index, 'utf8')).includes('"b"'), write)
+        ).toBe(true)
+      } finally {
+        await hooks.get('close')?.()
+      }
+    },
+    30_000
+  )
+})
+
+describe('output.dir', () => {
+  fixtureTest(
+    'restarts Nuxt when the contentmap config moves it',
+    async ({ fixture }) => {
+      // Nuxt reads the alias once, as it starts. The content went to the new
+      // directory and every import still led to the old one, so nothing changed
+      // on the page again until `nuxt dev` was stopped.
+      await seed(fixture)
+      const { nuxt, hooks } = nuxtFor(fixture.dir, true)
+      const called: string[] = []
+      await contentmapModule().setup({}, {
+        ...nuxt,
+        callHook: async (name: string) => void called.push(name)
+      } as never)
+      try {
+        const config = await fixture.read('contentmap.config.ts')
+        let title = 0
+        const edit = () => fixture.write('content/a.md', `---\ntitle: A${title++}\n---\nbody`)
+        await edit()
+        const index = join(fixture.dir, '.contentmap/posts/index.js')
+        expect(await until(async () => /A\d/.test(await readFile(index, 'utf8')), edit)).toBe(true)
+        expect(called).toEqual([])
+
+        const move = () =>
+          fixture.write(
+            'contentmap.config.ts',
+            config.replace('{ collections:', `{ output: { dir: 'moved' }, collections:`)
+          )
+        await move()
+        expect(await until(async () => called.includes('restart'), move)).toBe(true)
+      } finally {
+        await hooks.get('close')?.()
+      }
+    },
+    30_000
+  )
+})
+
+describe('a relative root', () => {
+  let cwd: string
+  beforeEach(() => {
+    cwd = process.cwd()
+  })
+  afterEach(() => process.chdir(cwd))
+
+  fixtureTest('starts from Nuxt’s rootDir, not the current directory', async ({ fixture }) => {
+    // `nuxt build apps/web` from the root of a repository found no config
+    // there, where the same nuxt.config.ts built from apps/web.
     await seed(fixture)
-    const { nuxt, hooks } = nuxtFor(fixture.dir, true)
+    const { nuxt } = nuxtFor(join(fixture.dir, 'web'), false)
+    await fixture.write('elsewhere/deeper/.keep', '')
+    process.chdir(join(fixture.dir, 'elsewhere/deeper'))
+    await contentmapModule().setup({ root: '..' }, nuxt as never)
+    expect(nuxt.options.alias).toEqual({
+      'contentmap/generated': join(fixture.dir, '.contentmap')
+    })
+  })
+})
+
+describe('server routes', () => {
+  fixtureTest('have Nitro bundle the content, so that it watches it', async ({ fixture }) => {
+    // Nitro left the module out of its dev bundle and imported it from disk,
+    // which Node does once per process: a route for a feed or a sitemap went
+    // on serving what it had at startup, while the pages showed every edit.
+    await seed(fixture)
+    const { nuxt } = nuxtFor(fixture.dir, false)
+    const own = /some-package/
+    Object.assign(nuxt.options, { nitro: { externals: { inline: [own], trace: false } } })
     await contentmapModule().setup({}, nuxt as never)
-    try {
-      expect(hooks.has('close')).toBe(true)
-      const write = () => fixture.write('content/b.md', '---\ntitle: B\n---\nbody')
-      await write()
-      const index = join(fixture.dir, '.contentmap/posts/index.js')
-      expect(await until(async () => (await readFile(index, 'utf8')).includes('"b"'), write)).toBe(true)
-    } finally {
-      await hooks.get('close')?.()
-    }
-  }, 30_000)
+    expect(nuxt.options.nitro).toMatchObject({
+      externals: { inline: [own, join(fixture.dir, '.contentmap')], trace: false }
+    })
+  })
 })
 
 // A misspelt key, kept with a warning under `onValidationError: 'skip'`.
@@ -131,20 +212,24 @@ describe('warnings', () => {
     expect(err.output.join('')).toContain(HINT)
   })
 
-  fixtureTest('nuxt dev prints them on a rebuild', async ({ fixture }) => {
-    await seed(fixture)
-    const { nuxt, hooks } = nuxtFor(fixture.dir, true)
-    const err = stderr()
-    try {
-      await contentmapModule().setup({}, nuxt as never)
-      const write = () => fixture.write('content/typo.md', TYPO)
-      await write()
-      expect(await until(async () => err.output.join('').includes(HINT), write)).toBe(true)
-    } finally {
-      err.restore()
-      await hooks.get('close')?.()
-    }
-  }, 30_000)
+  fixtureTest(
+    'nuxt dev prints them on a rebuild',
+    async ({ fixture }) => {
+      await seed(fixture)
+      const { nuxt, hooks } = nuxtFor(fixture.dir, true)
+      const err = stderr()
+      try {
+        await contentmapModule().setup({}, nuxt as never)
+        const write = () => fixture.write('content/typo.md', TYPO)
+        await write()
+        expect(await until(async () => err.output.join('').includes(HINT), write)).toBe(true)
+      } finally {
+        err.restore()
+        await hooks.get('close')?.()
+      }
+    },
+    30_000
+  )
 })
 
 /** `seed` with a draft in it, and the collection told which one it is. */
