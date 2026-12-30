@@ -73,7 +73,8 @@ export interface Query<T, K extends keyof T = keyof T, I extends keyof T = K, M 
 }
 
 interface State<T> {
-  readonly index: readonly Record<string, unknown>[]
+  /** The row with this id, whatever the query was narrowed to. */
+  readonly find: (id: string) => Record<string, unknown> | undefined
   readonly modules: Record<string, ModuleLoader<T>>
   readonly keys: readonly string[] | null
   readonly rows: readonly Record<string, unknown>[]
@@ -210,7 +211,7 @@ function make<T, K extends keyof T, I extends keyof T, M>(state: State<T>): Quer
       // `bundle` output inlines whole documents into the index instead of
       // emitting a module per document, so resolve from there. Keeping one
       // Query surface across both formats is why this fallback exists.
-      const row = state.index.find(r => idOf(r) === id)
+      const row = state.find(id)
       if (row) return row as T
       throw new Error(`contentmap: no document with id "${id}"`)
     },
@@ -226,5 +227,12 @@ export function collection<T>(
   index: readonly Record<string, unknown>[],
   modules: Record<string, ModuleLoader<T>>
 ): Query<T> {
-  return make<T, keyof T, keyof T, IndexMeta>({ index, modules, keys: null, rows: index })
+  // Made on the first use. Reading through the index for each document made
+  // `loadAll()` of 40,000 take seconds.
+  let byId: Map<string, Record<string, unknown>> | undefined
+  const find = (id: string): Record<string, unknown> | undefined => {
+    if (!byId) byId = new Map(index.map(row => [idOf(row), row]))
+    return byId.get(id)
+  }
+  return make<T, keyof T, keyof T, IndexMeta>({ find, modules, keys: null, rows: index })
 }

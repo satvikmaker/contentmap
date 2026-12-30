@@ -421,6 +421,21 @@ describe('runtime Query', () => {
     expect(q.sortBy('date', 'desc').ids()).toEqual(['a', 'b', 'd', 'c'])
   })
 
+  it('loads every document of a bundle without reading the index for each', async () => {
+    let reads = 0
+    const rows = Array.from({ length: 500 }, (_, i) => ({
+      get _meta() {
+        reads += 1
+        return { id: String(i) }
+      }
+    }))
+    const all = await collection<(typeof rows)[number]>(rows, {}).loadAll()
+    expect(all).toEqual(rows)
+    expect(all[499]).toBe(rows[499])
+    // It was the sum of 1 to 500, and as many again for the ids.
+    expect(reads).toBeLessThan(5_000)
+  })
+
   it('sorts around a value that has no order', () => {
     // NaN is neither less nor greater, so the comparator contradicted itself
     // and the rows around one were left as they were.
