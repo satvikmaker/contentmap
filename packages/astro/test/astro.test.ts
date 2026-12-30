@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events'
+import { rm } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
@@ -452,6 +453,45 @@ describe('dev', () => {
     }
   )
 
+  fixtureTest('removing the last document empties the collection', async ({ fixture }) => {
+    await seed(fixture)
+    const watcher = new FakeWatcher()
+    const { context, store } = contextFor('posts', { watcher })
+    await contentmapLoader({ root: fixture.dir }).load(context as never)
+    await rm(join(fixture.dir, 'content/a.md'))
+    watcher.emit('unlink', join(fixture.dir, 'content/a.md'))
+    expect(await until(() => store.size === 0)).toBe(true)
+  })
+
+  fixtureTest('recovers when a remote collection fails to load at first', async ({ fixture }) => {
+    // A CMS that is down as `astro dev` starts. The loader gave up with "no
+    // collection named "news"", which there is, and before it listened for
+    // anything: the collection stayed away until the server was restarted.
+    await seed(fixture)
+    const good = await fixture.read('contentmap.config.ts')
+    const withNews = (load: string) =>
+      good.replace(
+        'export default defineConfig({ collections: { posts },',
+        `const news = defineCollection({
+  name: 'news', schema: z.object({ title: z.string() }),
+  loader: { name: 'cms', load() { ${load} } }
+})
+export default defineConfig({ collections: { posts, news },`
+      )
+    await fixture.write('contentmap.config.ts', withNews(`throw new Error('the CMS is down')`))
+    const watcher = new FakeWatcher()
+    const { context, store, logged } = contextFor('news', { watcher })
+    // What Astro kept from the last time.
+    store.set('one', { title: 'Last time' })
+    await contentmapLoader({ root: fixture.dir }).load(context as never)
+    expect(logged.join('\n')).toContain('the CMS is down')
+    expect(store.get('one')).toEqual({ title: 'Last time' })
+
+    const back = `return { fromCache: false, records: [{ id: 'one', data: { title: 'Back' } }] }`
+    watcher.emit('change', await fixture.write('contentmap.config.ts', withNews(back)))
+    expect(await until(() => store.get('one')?.['title'] === 'Back')).toBe(true)
+  })
+
   fixtureTest('loading again replaces its listener rather than adding one', async ({ fixture }) => {
     // A refresh that names this loader re-runs load() without Astro removing
     // the listeners first.
@@ -518,6 +558,14 @@ export default defineConfig({ collections: { news } })
 })
 
 describe('production', () => {
+  fixtureTest('a collection the config does not have fails the build', async ({ fixture }) => {
+    await seed(fixture)
+    const loading = contentmapLoader({ root: fixture.dir }).load(
+      contextFor('post').context as never
+    )
+    await expect(loading).rejects.toThrow('no collection named "post". Known: posts')
+  })
+
   fixtureTest('collections loaded together share one build', async ({ fixture }) => {
     await seed(fixture)
     const loader = contentmapLoader({ root: fixture.dir })

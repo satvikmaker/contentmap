@@ -171,9 +171,15 @@ export function contentmapLoader(options: AstroLoaderOptions = {}): ContentmapAs
   async function store(context: AstroLoaderContext, session: Session, name: string): Promise<void> {
     const documents = session.builder.documentsOf(name)
     if (documents.length === 0 && !session.builder.collectionNames().includes(name)) {
-      throw new Error(
-        `contentmap: no collection named "${name}". Known: ${session.builder.collectionNames().join(', ') || '(none)'}`
-      )
+      const known = Object.keys(session.config.collections)
+      if (!known.includes(name)) {
+        throw new Error(
+          `contentmap: no collection named "${name}". Known: ${known.join(', ') || '(none)'}`
+        )
+      }
+      // It has never been built: a remote source is down, say, which was
+      // reported. What Astro kept from the last time is the best there is.
+      return
     }
     const entries: Parameters<AstroLoaderContext['store']['set']>[0][] = []
     for (const doc of documents as AnyDocument[]) {
