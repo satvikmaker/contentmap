@@ -912,6 +912,50 @@ export default defineConfig({ content: [posts, notes] })
     }
   })
 
+  fixtureTest('hands a helper the document with its `_meta`', async ({ fixture }) => {
+    // The transform itself reads no `_meta`, so it was carried over as it
+    // was, and `slugOf` read `path` of undefined on every document. The report
+    // said only that the context object was not the same.
+    await fixture.write('lib.ts', 'export const fileOf = (doc: any) => doc._meta.fileName\n')
+    const built = await migrateAndBuild(
+      fixture,
+      'content-collections',
+      `import { defineCollection, defineConfig } from '@content-collections/core'
+import { z } from 'zod'
+import { fileOf } from './lib.ts'
+const slugOf = (doc: { _meta: { path: string } }) => '/' + doc._meta.path
+function withSlug(doc: any) {
+  return { ...doc, slug: slugOf(doc) }
+}
+const sizeOf = (doc: any) => doc.title.length
+const schema = z.object({ title: z.string() })
+const posts = defineCollection({
+  name: 'posts', directory: 'posts', include: '*.yaml', parser: 'yaml', schema,
+  transform: doc => withSlug(doc)
+})
+const notes = defineCollection({
+  name: 'notes', directory: 'posts', include: '*.yaml', parser: 'yaml', schema,
+  async transform({ title, ...rest }, { skip }) {
+    if (title === '') return skip('empty')
+    return { title, slug: slugOf(rest), file: fileOf(rest), all: ['x'].map(rest => rest) }
+  }
+})
+const sizes = defineCollection({
+  name: 'sizes', directory: 'posts', include: '*.yaml', parser: 'yaml', schema,
+  transform: doc => ({ size: sizeOf(doc) })
+})
+export default defineConfig({ content: [posts, notes, sizes] })
+`,
+      { 'posts/a.yaml': 'title: Hello' }
+    )
+    expect(built.errors, built.report).toBe(0)
+    expect(built.documents('posts')).toMatchObject([{ title: 'Hello', slug: '/a' }])
+    expect(built.documents('notes')).toMatchObject([{ slug: '/a', file: 'a.yaml', all: ['x'] }])
+    expect(built.documents('sizes')).toMatchObject([{ size: 5 }])
+    // Only for a helper that reads it, or one in a file that is not read here.
+    expect(built.config).toContain('({ size: sizeOf(doc) })')
+  })
+
   fixtureTest('reads `_meta.extension` without the dot, as it was', async ({ fixture }) => {
     const built = await migrateAndBuild(
       fixture,

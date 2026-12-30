@@ -18,6 +18,7 @@ import {
 import { textDates, type CollectionPlan, type ConfigProp, type EmitPlan } from '../emit.ts'
 import { afterBuildValue, documentsOf, type HookSource } from '../hook.ts'
 import type { Note } from '../types.ts'
+import { isBoundWithin, topLevelBindings } from '../carry.ts'
 
 /**
  * content-collections is the closest of the three.
@@ -175,7 +176,7 @@ export function migrateContentCollections(file: ts.SourceFile): EmitPlan {
       carry.push(transform)
       // The calls whose meaning changed, rewritten first; what follows reads
       // the rewritten function as if it had been written that way.
-      const adapted = adaptContext(transform)
+      const adapted = adaptContext(file, transform)
       const node = adapted.changes.length > 0 ? reparse(adapted.source) : transform
       for (const message of adapted.manual) {
         notes.push({
@@ -396,19 +397,44 @@ const CONTEXT_CHANGES: Record<string, string> = {
  * (`({ content, ...doc }) => doc._meta`). Undefined when it has neither.
  */
 function ownMeta(node: ts.Expression): RegExp | undefined {
-  const first = functionLike(node)?.parameters[0]
-  if (!first) return undefined
-  const names: string[] = []
-  if (ts.isIdentifier(first.name)) names.push(first.name.text)
-  else if (ts.isObjectBindingPattern(first.name)) {
-    const rest = first.name.elements.find(element => element.dotDotDotToken)
-    if (rest && ts.isIdentifier(rest.name)) names.push(rest.name.text)
-  }
+  const names = documentNames(functionLike(node)?.parameters[0])
   if (names.length === 0) return undefined
   return new RegExp(
     `(?<![\\w$.])(?:${names.map(n => n.replace(/\$/g, '\\$')).join('|')})\\._meta\\b`,
     'g'
   )
+}
+
+/** What a transform calls its document, whole or as the rest of a pattern. */
+function documentNames(first: ts.ParameterDeclaration | undefined): string[] {
+  if (!first) return []
+  if (ts.isIdentifier(first.name)) return [first.name.text]
+  if (!ts.isObjectBindingPattern(first.name)) return []
+  const rest = first.name.elements.find(element => element.dotDotDotToken)
+  return rest && ts.isIdentifier(rest.name) ? [rest.name.text] : []
+}
+
+/**
+ * Whether a function, or one it calls, reads `_meta`. One in another file of
+ * the project may: that file is not read.
+ */
+function mayReadMeta(
+  file: ts.SourceFile,
+  callee: ts.Expression,
+  seen = new Set<ts.Node>()
+): boolean {
+  if (!ts.isIdentifier(callee)) return false
+  const binding = topLevelBindings(file).get(callee.text)
+  if (!binding || seen.has(binding.statement)) return false
+  if (binding.kind === 'import') return /^(?:\.|[@~]\/|#)/.test(binding.module)
+  seen.add(binding.statement)
+  let reads = /\b_meta\b/.test(text(binding.statement))
+  const visit = (node: ts.Node): void => {
+    if (ts.isCallExpression(node)) reads ||= mayReadMeta(file, node.expression, seen)
+    if (!reads) ts.forEachChild(node, visit)
+  }
+  visit(binding.statement)
+  return reads
 }
 
 /** A transform's source, rewritten, back as a node to read. */
@@ -432,7 +458,7 @@ interface Adapted {
  * A content-collections transform, rewritten where contentmap's context
  * means something different by the same call.
  *
- * Three of them, each of which broke at runtime rather than at load:
+ * Four of them, each of which broke at runtime rather than at load:
  *
  * - `({ _meta, ...doc }) => …` takes `_meta` off the document. contentmap's
  *   document is the schema's output, so it was undefined. It is taken from
@@ -442,11 +468,13 @@ interface Adapted {
  *   transform made async when it was not.
  * - `context.cache(input, fn)` hands `input` to `fn` there; here `fn` is
  *   called with nothing. The input is handed over in the code itself.
+ * - `slugOf(doc)`, where `slugOf` reads `doc._meta`. The document is handed
+ *   over with a `_meta`, which then moves to the context like any other.
  *
  * The edits are made on the original text, at offsets the AST reported, so
  * nothing is guessed from the shape of the source.
  */
-function adaptContext(node: ts.Expression): Adapted {
+function adaptContext(file: ts.SourceFile, node: ts.Expression): Adapted {
   const original = text(node)
   const fn = functionLike(node)
   const unchanged: Adapted = { source: original, changes: [], manual: [] }
@@ -529,6 +557,20 @@ function adaptContext(node: ts.Expression): Adapted {
           '`_meta` is destructured from the document, which contentmap does not put it on'
         )
       }
+    }
+  }
+
+  for (const name of documentNames(first)) {
+    for (const reference of referencesTo(fn.body, name)) {
+      const call = reference.parent
+      if (!ts.isCallExpression(call) || call.expression === reference) continue
+      if (isBoundWithin(reference, fn.body) || !mayReadMeta(file, call.expression)) continue
+      edits.push({
+        start: start(reference),
+        end: end(reference),
+        text: `{ ...${name}, _meta: ${name}._meta }`
+      })
+      changes.add('meta')
     }
   }
 
