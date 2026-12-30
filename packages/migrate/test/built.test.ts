@@ -532,6 +532,51 @@ export default defineConfig({
   })
 })
 
+describe('an unquoted date in a text field', () => {
+  // velite and content-collections read YAML 1.2, where `date: 2024-01-02` is
+  // text, and content-collections' own examples declare it `z.string()`. Here
+  // it is a `Date`: the build failed on every document, and the report had
+  // nothing about dates.
+  const files = { 'content/a.yaml': 'date: 2024-01-02\n' }
+  const sources = {
+    velite: `import { defineConfig, s } from 'velite'
+export default defineConfig({
+  collections: { posts: { name: 'Post', pattern: '*.yaml', schema: s.object({ date: s.string() }) } }
+})
+`,
+    'content-collections': `import { defineCollection, defineConfig } from '@content-collections/core'
+import { z } from 'zod'
+const posts = defineCollection({
+  name: 'posts', directory: 'content', include: '*.yaml', parser: 'yaml', schema: z.object({ date: z.string() })
+})
+export default defineConfig({ content: [posts] })
+`
+  } as const
+
+  for (const tool of ['velite', 'content-collections'] as const) {
+    fixtureTest(`is in the report for ${tool}`, async ({ fixture }) => {
+      const built = await migrateAndBuild(fixture, tool, sources[tool], files)
+      expect(built.report).toContain('expected string, received Date')
+      const found = note(built.result, 'dates')
+      expect(found?.message).toContain('`date: 2024-01-02`')
+
+      // What it suggests has to work.
+      const schema = /`(z\.preprocess\(.+\))`/.exec(found?.hint ?? '')?.[1]
+      await fixture.write('contentmap.config.ts', built.config.replace('z.string()', schema!))
+      const builder = createBuilder({ root: fixture.dir })
+      const result = await builder.build()
+      expect(result.errors, formatDiagnostics(result)).toBe(0)
+      expect(builder.documentsOf('posts')).toMatchObject([{ date: '2024-01-02' }])
+      await builder.close()
+    })
+  }
+
+  it('is left out when the schema has no text field', () => {
+    const { notes } = migrate(sources.velite.replace('s.string()', 's.isodate()'), 'velite')
+    expect(notes.some(each => each.subject === 'dates')).toBe(false)
+  })
+})
+
 describe('under the zod a new project installs', () => {
   fixtureTest('a date default is a date', async ({ fixture }) => {
     const velite = await migrateAndBuild(

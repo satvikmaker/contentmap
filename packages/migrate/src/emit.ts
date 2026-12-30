@@ -1,5 +1,6 @@
-import type { Node } from 'typescript'
+import type { Node, SourceFile } from 'typescript'
 import type { Carried } from './carry.ts'
+import { callsTo } from './ts.ts'
 import type { Field, Note } from './types.ts'
 
 /**
@@ -83,6 +84,22 @@ export const UNFILLED_DEFAULT: Pick<Note, 'kind' | 'message' | 'hint'> = {
 /** For a date that has to be there. An optional one is `.nullish()`, which leaves `null` alone. */
 export const BLANK_DATE =
   'A blank one, `date:`, is `null`, which `z.coerce.date()` reads as 1 January 1970.'
+
+/**
+ * For the tools that read YAML 1.2, which has no dates: `date: 2024-01-02` was
+ * text there, and is a `Date` here. Undefined when no schema asks for text.
+ */
+export function textDates(file: SourceFile, tool: string): Note | undefined {
+  if (callsTo(file, 'string').length === 0) return undefined
+  return {
+    kind: 'review',
+    subject: 'dates',
+    message: `an unquoted date in YAML, \`date: 2024-01-02\`, was text in ${tool}; it is a \`Date\` here, which \`z.string()\` refuses`,
+    hint:
+      'Declare such a field `z.coerce.date()`, or keep the text with ' +
+      '`z.preprocess(v => (v instanceof Date ? v.toISOString().slice(0, 10) : v), z.string())`.'
+  }
+}
 
 const quote = (s: string): string => `'${s.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`
 

@@ -15,7 +15,7 @@ import {
   ts,
   unwrap
 } from '../ts.ts'
-import type { CollectionPlan, ConfigProp, EmitPlan } from '../emit.ts'
+import { textDates, type CollectionPlan, type ConfigProp, type EmitPlan } from '../emit.ts'
 import { afterBuildValue, documentsOf, type HookSource } from '../hook.ts'
 import type { Note } from '../types.ts'
 
@@ -309,6 +309,9 @@ export function migrateContentCollections(file: ts.SourceFile): EmitPlan {
 
     collections.push(plan)
   }
+
+  const dates = textDates(file, 'content-collections')
+  if (dates) notes.push(dates)
 
   if (configObject && prop(configObject, 'cache')) {
     notes.push({

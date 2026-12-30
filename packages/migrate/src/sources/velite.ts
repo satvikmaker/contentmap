@@ -20,6 +20,7 @@ import {
   BLANK_DATE,
   propertyKey,
   reindent,
+  textDates,
   UNFILLED_DEFAULT,
   type CollectionPlan,
   type ConfigProp,
@@ -263,6 +264,8 @@ export function migrateVelite(file: ts.SourceFile): EmitPlan {
       message: `every collection has \`exclude: '${UNDERSCORED}'\`, because velite never read a file whose name starts with \`_\``,
       hint: 'Remove it from a collection that should read them.'
     })
+    const dates = textDates(file, 'velite')
+    if (dates) notes.push(dates)
   }
 
   const configProps: ConfigProp[] = []
