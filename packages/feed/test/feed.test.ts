@@ -160,6 +160,20 @@ describe('feed()', () => {
     )
   })
 
+  it('makes the page of an author absolute', async () => {
+    const { atom, json } = await render(
+      [post(), post({ url: '/b', author: { name: 'Bob', url: 'people/bob' } })],
+      { url: 'https://ada.github.io/blog', author: { name: 'Ada', url: '/about' } }
+    )
+    expect(atom.match(/<uri>.*(?=<)/g)).toEqual([
+      '<uri>https://ada.github.io/about',
+      '<uri>https://ada.github.io/blog/people/bob'
+    ])
+    const feed = JSON.parse(json)
+    expect(feed.authors).toEqual([{ name: 'Ada', url: 'https://ada.github.io/about' }])
+    expect(feed.items[1].authors[0].url).toBe('https://ada.github.io/blog/people/bob')
+  })
+
   it('reads links whose characters are written as references', async () => {
     // As rehype-stringify, and so @contentmap/unified, writes `&` and `'`.
     const { json } = await render([
