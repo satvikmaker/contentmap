@@ -4,6 +4,7 @@ description: How contentmap copies the files your content references, names them
 sidebar:
   order: 12
 ---
+
 import { Aside, FileTree } from '@astrojs/starlight/components'
 import Install from '~/components/Install.astro'
 
@@ -42,17 +43,8 @@ export default defineConfig({
 ```
 
 <FileTree>
-- content/posts/
-  - hello.md
-  - hello/
-    - cover.png
-    - diagram.svg
-    - slides.pdf
-- public/
-  - _content/ written by contentmap
-    - cover-1a2b3c4d.png
-    - diagram-5e6f7a8b.svg
-    - slides-9c0d1e2f.pdf
+  - content/posts/ - hello.md - hello/ - cover.png - diagram.svg - slides.pdf - public/ - _content/
+  written by contentmap - cover-1a2b3c4d.png - diagram-5e6f7a8b.svg - slides-9c0d1e2f.pdf
 </FileTree>
 
 1. **`ctx.image(path)`** copies an image and returns an `Image`: `src`, `size`, `width`, `height`, `format`, `aspectRatio`, and `placeholder` and `color` when [a placeholder can be made](/contentmap/docs/packages/image/#sharp-is-optional).
@@ -65,19 +57,19 @@ Paths resolve against **the file that refers to them**, not the collection's dir
 
 Three `output` options decide where copies are written and how they are named:
 
-| Option | Default | What it is |
-| --- | --- | --- |
-| `output.assets` | `'public/_content'` | The directory copies are written to, relative to the project root. |
-| `output.assetsBase` | `'/_content/'` | The public URL of that directory. Each URL is this plus the file name. |
-| `output.assetsName` | `'[name]-[hash:8].[ext]'` | The file name template. |
+| Option              | Default                   | What it is                                                             |
+| ------------------- | ------------------------- | ---------------------------------------------------------------------- |
+| `output.assets`     | `'public/_content'`       | The directory copies are written to, relative to the project root.     |
+| `output.assetsBase` | `'/_content/'`            | The public URL of that directory. Each URL is this plus the file name. |
+| `output.assetsName` | `'[name]-[hash:8].[ext]'` | The file name template.                                                |
 
 The template has three placeholders, each with an optional length:
 
-| Placeholder | Becomes |
-| --- | --- |
-| `[name]` | The source file's name without its extension, reduced to `A–Z a–z 0–9 . _ -` so it is URL-safe on every file system. `[name:12]` keeps the first 12 characters. |
-| `[hash]` | The SHA-1 of the file's contents, in hex. `[hash:8]` keeps the first 8. |
-| `[ext]` | The extension, lowercased, without the dot. |
+| Placeholder | Becomes                                                                                                                                                         |
+| ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `[name]`    | The source file's name without its extension, reduced to `A–Z a–z 0–9 . _ -` so it is URL-safe on every file system. `[name:12]` keeps the first 12 characters. |
+| `[hash]`    | The SHA-1 of the file's contents, in hex. `[hash:8]` keeps the first 8.                                                                                         |
+| `[ext]`     | The extension, lowercased, without the dot.                                                                                                                     |
 
 Because the name comes from the contents, a URL never changes unless the file does, and you can serve the directory with a far-future cache header. Two different files called `cover.png` in different folders get different names. Keep `[hash]` in any template of your own: the guarantees in this section depend on it.
 
@@ -112,7 +104,7 @@ public/_content
 ```
 
 ```html
-<img src="/_content/diagram-5e6f7a8b.svg" alt="Diagram" width="640" height="360">
+<img src="/_content/diagram-5e6f7a8b.svg" alt="Diagram" width="640" height="360" />
 <a href="/_content/slides-9c0d1e2f.pdf#page=3">Download the slides</a>
 <video poster="/_content/cover-1a2b3c4d.png" src="https://example.com/clip.mp4"></video>
 <a href="./second-post.md">The next post</a>
@@ -167,10 +159,11 @@ A relative reference to an asset file that does not exist fails the document, wh
 ```txt
   Transform (1)
   └─ hello.md
-                  ENOENT: no such file or directory, open '/home/you/site/content/posts/hello/missing.pdf'
+                  Asset not found relative to this document: ./hello/missing.pdf
+                  There is no file at content/posts/hello/missing.pdf.
 ```
 
-The build stops rather than publishing a broken link. A reference that is not an asset at all, a rooted path or a link to another page, is not checked.
+The build stops rather than publishing a broken link. In `contentmap dev`, adding the file is enough to build the document again. A reference that is not an asset at all, a rooted path or a link to another page, is not checked.
 
 ## Copying, once
 
@@ -185,7 +178,9 @@ contentmap removes copies that nothing refers to any more: delete a post, and it
 Cleanup is driven by a manifest of what contentmap itself wrote, kept at `<cacheDir>/assets.json` (`.contentmap/.cache/assets.json` by default). It never lists the directory and deletes what it does not recognise, because the asset directory usually sits inside `public/`, which belongs to you: favicons, `robots.txt` and other tools' output live beside it and are never touched.
 
 <Aside type="caution">
-If the cache directory is deleted, the manifest goes with it, and contentmap no longer knows which files in the asset directory it wrote. They are not removed. Clear the asset directory by hand at the same time, or leave the cache alone: `contentmap clean` keeps it.
+  If the cache directory is deleted, the manifest goes with it, and contentmap no longer knows which
+  files in the asset directory it wrote. They are not removed. Clear the asset directory by hand at
+  the same time, or leave the cache alone: `contentmap clean` keeps it.
 </Aside>
 
 ## Measuring images

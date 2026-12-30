@@ -1737,7 +1737,7 @@ export class Builder {
     const mdxCompiler = config.mdx
     const ownerId = ownerKey(collection.name, documentMeta)
 
-    const register = async (url: string) => {
+    const register = async (url: string, what: 'Asset' | 'Image' = 'Asset') => {
       const { path: rawPath, suffix } = splitUrl(url)
       if (!isRelativeUrl(rawPath)) return undefined
       const ext = extname(rawPath).toLowerCase()
@@ -1765,13 +1765,21 @@ export class Builder {
         throw new OutsideRootError(url, sourcePath)
       }
 
-      return await this.#assets.register({
-        sourcePath,
-        template: config.output.assetsName,
-        base: config.output.assetsBase,
-        suffix,
-        ownerId
-      })
+      try {
+        return await this.#assets.register({
+          sourcePath,
+          template: config.output.assetsName,
+          base: config.output.assetsBase,
+          suffix,
+          ownerId
+        })
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+        // The document depends on the file not being there: adding it is what
+        // the author does next, and nothing was waiting for it.
+        services.addWatchFile(sourcePath)
+        throw new MissingAssetError(what, url, relPosix(config.root, sourcePath))
+      }
     }
 
     const measure = async (url: string): Promise<Image | undefined> =>
@@ -1781,7 +1789,7 @@ export class Builder {
       url: string,
       withPlaceholder: boolean
     ): Promise<{ image: Image; sourcePath: string } | undefined> => {
-      const registered = await register(url)
+      const registered = await register(url, 'Image')
       if (!registered) return undefined
       const { sourcePath } = registered
       const processor = config.images
@@ -2210,6 +2218,16 @@ function reportUnknownFields(
 function hintForUnknown(key: string, declared: readonly string[]): { hint?: string } {
   const guess = suggest(key, declared)
   return guess ? { hint: `Did you mean "${guess}"?` } : {}
+}
+
+/** A relative reference to a file that is not there. */
+class MissingAssetError extends Error {
+  override readonly name = 'MissingAssetError'
+  readonly hint: string
+  constructor(what: 'Asset' | 'Image', url: string, looked: string) {
+    super(`${what} not found relative to this document: ${url}`)
+    this.hint = `There is no file at ${looked}.`
+  }
 }
 
 /** A relative reference that escapes the project root. */

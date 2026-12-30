@@ -182,6 +182,8 @@ export class AssetStore {
   async changed(deps: readonly AssetDependency[]): Promise<boolean> {
     for (const dep of deps) {
       const info = await stat(dep.path).catch(() => undefined)
+      // Still not there is no change for a file recorded as missing.
+      if (!info && dep.digest === 'missing') continue
       if (!info) return true
       if (info.mtimeMs === dep.mtimeMs && info.size === dep.size) continue
       const buffer = await withFdRetry(() => readFile(dep.path)).catch(() => undefined)

@@ -1,4 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import type { FSWatcher } from 'chokidar'
+import { EventEmitter } from 'node:events'
 import { readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -193,6 +195,86 @@ describe('asset pipeline', () => {
       null
     )
     expect(emitted.equals(PNG)).toBe(true)
+  })
+
+  fixtureTest('a missing file is named as the author wrote it', async ({ fixture }) => {
+    // It was the file system's own error, with a path only this machine has:
+    // "ENOENT: no such file or directory, open '/home/…'", or `stat`, by chance.
+    await fixture.write(
+      'contentmap.config.ts',
+      config(
+        `const posts = defineCollection({
+  name: 'posts', directory: 'content', include: '**/*.md',
+  schema: z.object({ from: z.string() }),
+  transform: async ({ from }, ctx) => ({
+    from,
+    use: from === 'body' ? await ctx.markdown() : from === 'image' ? await ctx.image('../img/a.png') : await ctx.asset('../img/a.png')
+  })
+})
+export default defineConfig({ collections: { posts }, renderer: markdown(), images: image() })`
+      )
+    )
+    for (const from of ['asset', 'body', 'image']) {
+      await fixture.write(`content/${from}.md`, `---\nfrom: ${from}\n---\n\n![a](../img/a.png)`)
+    }
+    const { diagnostics } = await createBuilder({ root: fixture.dir }).build()
+    expect(diagnostics.map(d => [d.documentId, d.message, d.hint]).sort()).toEqual([
+      [
+        'asset',
+        'Asset not found relative to this document: ../img/a.png',
+        'There is no file at img/a.png.'
+      ],
+      [
+        'body',
+        'Image not found relative to this document: ../img/a.png',
+        'There is no file at img/a.png.'
+      ],
+      [
+        'image',
+        'Image not found relative to this document: ../img/a.png',
+        'There is no file at img/a.png.'
+      ]
+    ])
+  })
+
+  fixtureTest('adding a missing file mends the documents that wanted it', async ({ fixture }) => {
+    // Nothing recorded that they had asked for it. A page that failed on an
+    // image outside the content was not built again when the image was added,
+    // and one that caught the error kept its fallback.
+    await fixture.write(
+      'contentmap.config.ts',
+      config(
+        COLLECTION(`async (doc, ctx) => ({
+  title: doc.title,
+  cover: doc.title === 'Caught' ? await ctx.asset(doc.cover).catch(() => 'none') : await ctx.asset(doc.cover)
+})`) + `\nexport default defineConfig({ collections: { posts } })`,
+        false
+      )
+    )
+    await fixture.write('content/a.md', '---\ntitle: Caught\ncover: ../shared/logo.png\n---\n')
+    await fixture.write('content/b.md', '---\ntitle: Failed\ncover: ../shared/logo.png\n---\n')
+    const builder = createBuilder({ root: fixture.dir })
+    const watcher = Object.assign(new EventEmitter(), { add: () => {}, unwatch: () => {} })
+    try {
+      expect((await builder.build()).errors).toBe(1)
+      expect(builder.documentsOf('posts').map(d => d['cover'])).toEqual(['none'])
+      expect((await builder.build()).cacheHits).toBe(1)
+
+      const handle = await builder.watch({ watcher: watcher as unknown as FSWatcher, debounce: 1 })
+      const logo = join(fixture.dir, 'shared/logo.png')
+      expect(handle.classify(logo)).toBeDefined()
+
+      await fixture.writeBytes('shared/logo.png', PNG)
+      watcher.emit('all', 'add', logo)
+      await vi.waitFor(() =>
+        expect(builder.documentsOf('posts').map(d => d['cover'])).toEqual([
+          expect.stringMatching(/logo-\w{8}\.png$/),
+          expect.stringMatching(/logo-\w{8}\.png$/)
+        ])
+      )
+    } finally {
+      await builder.close()
+    }
   })
 
   fixtureTest('a markdown-to-markdown link never breaks the build', async ({ fixture }) => {
