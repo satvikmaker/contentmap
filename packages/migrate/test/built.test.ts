@@ -209,6 +209,40 @@ export default defineConfig({
     }
   )
 
+  fixtureTest('fills `s.path()` in, as velite did', async ({ fixture }) => {
+    // Nothing in the frontmatter holds the path: velite made it from the file.
+    // As an optional string it was missing from every document, and each link
+    // built from it went to `/undefined`.
+    const built = await migrateAndBuild(
+      fixture,
+      'velite',
+      `import { defineConfig, defineCollection, s } from 'velite'
+const common = { slug: s.path(), body: s.raw() }
+const posts = defineCollection({
+  name: 'Post',
+  pattern: 'posts/**/*.md',
+  schema: s.object({
+    ...common,
+    title: s.string(),
+    file: s.path({ removeIndex: false }),
+    parent: s.path({ removeIndex: false }).transform(p => p.split('/').slice(0, -1).join('/'))
+  })
+})
+export default defineConfig({ collections: { posts } })
+`,
+      {
+        'content/posts/a.md': '---\ntitle: A\n---\nText',
+        'content/posts/guide/index.md': '---\ntitle: G\n---\nText'
+      }
+    )
+    expect(built.errors, built.report).toBe(0)
+    expect(built.documents('posts')).toMatchObject([
+      { title: 'A', slug: 'posts/a', file: 'posts/a', parent: 'posts', body: 'Text' },
+      { title: 'G', slug: 'posts/guide', file: 'posts/guide/index', parent: 'posts/guide' }
+    ])
+    expect(note(built.result, 'posts.slug (s.path)')?.message).toContain('filled in transform')
+  })
+
   fixtureTest('runs a chain on `s.path()` with the path', async ({ fixture }) => {
     // Nothing in the frontmatter fills the field, so its function was called
     // with undefined, and a schema that throws stops the build.

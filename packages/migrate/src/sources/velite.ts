@@ -127,10 +127,10 @@ const HELPERS: Record<string, Helper> = {
     hint: 'contentmap hands the body to the transform rather than to a schema field.'
   },
   path: {
-    schema: 'z.string().optional()',
+    nested: 'z.string().optional()',
     kind: 'review',
-    message: 'contentmap exposes the path as `ctx.meta.path`',
-    hint: 'Set it in a transform rather than validating it.'
+    message: 'is filled in transform, with `ctx.meta.path`',
+    hint: 'Nothing in the frontmatter holds the path. `ctx.meta.slug` may be all you need.'
   },
   unique: {
     // Kept as the string it is. Dropping it took the value off every
@@ -150,9 +150,8 @@ const HELPERS: Record<string, Helper> = {
 
 /** `s.path()` with a function chained on it, which the transform runs. */
 const PATH_CHAIN: Helper = {
-  kind: 'review',
-  message: 'is filled in transform, by running what was chained on it with `ctx.meta.path`',
-  hint: 'Nothing in the frontmatter holds the path. `ctx.meta.slug` may be all you need.'
+  ...HELPERS['path']!,
+  message: 'is filled in transform, by running what was chained on it with `ctx.meta.path`'
 }
 
 /**
@@ -782,13 +781,21 @@ function translateSchema(
     if (root) {
       if (root.helper === 'markdown' || root.helper === 'mdx') needsBody = true
       if (root.helper === 'raw') filled.push([name, 'ctx.body'])
-      // `s.path().transform(p => p.replace('posts/', ''))`. The path is not
-      // in the frontmatter, so as a schema field that function was called
-      // with undefined and threw. Given the path, the chain does its work.
-      if (root.helper === 'path' && readsPath) {
-        const chain = context.toZod(code.replace(HELPERS['path']!.schema!, 'z.string()'))
+      // The path is not in the frontmatter, so as a schema field it was
+      // missing from every document, and the function in
+      // `s.path().transform(p => p.replace('posts/', ''))` was called with
+      // undefined and threw. Given the path, the chain does its work.
+      if (root.helper === 'path') {
+        const path = keepsIndex(value, context.s)
+          ? "ctx.meta.filePath.replace(/\\.[^.]+$/, '')"
+          : 'ctx.meta.path'
+        if (!readsPath) {
+          filled.push([name, path])
+          continue
+        }
+        const chain = context.toZod(`z.string()${code}`)
         const parsed = /\basync\b/.test(chain) ? ['await ', 'parseAsync'] : ['', 'parse']
-        filled.push([name, `${parsed[0]}${chain}.${parsed[1]}(ctx.meta.path)`])
+        filled.push([name, `${parsed[0]}${chain}.${parsed[1]}(${path})`])
         context.carry.push(value)
         continue
       }
@@ -830,6 +837,14 @@ function readsItsPath(value: ts.Expression, s: string): boolean {
     base = base.expression
   }
   return false
+}
+
+/** Whether a field is `s.path({ removeIndex: false })`, which leaves `/index` on the path. */
+function keepsIndex(value: ts.Expression, s: string): boolean {
+  return callsTo(value, 'path').some(call => {
+    const options = helperOf(call, s) === 'path' ? objectOf(call.arguments[0]) : undefined
+    return options !== undefined && booleanOf(prop(options, 'removeIndex')) === false
+  })
 }
 
 interface ObjectSchema {
