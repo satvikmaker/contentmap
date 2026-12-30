@@ -248,16 +248,25 @@ function credentialsOf(url: string, headers: Record<string, string>): string[] {
       if (colon !== -1) out.push(decoded.slice(colon + 1))
     }
   }
-  try {
-    const parsed = new URL(url)
-    if (parsed.password) out.push(decodeURIComponent(parsed.password))
-    for (const [name, value] of parsed.searchParams) {
-      if (CREDENTIAL_HEADER.test(name)) out.push(value)
-    }
-  } catch {
-    // Not an absolute URL: the fetch reports that itself.
+  // Read from the text and not with `new URL`, which refuses a relative
+  // address: the error saying so prints it. Both as written, which is what a
+  // message holds, and decoded, which is what a record would.
+  const add = (value: string, decoded: string): void => void out.push(value, decoded)
+  const password = /^[^/?#]*\/\/[^/?#:]*:([^/?#]*)@/.exec(url)?.[1]
+  if (password) add(password, unescaped(password))
+  for (const pair of /\?([^#]*)/.exec(url)?.[1]?.split('&') ?? []) {
+    const [[name, value] = ['', '']] = new URLSearchParams(pair)
+    if (CREDENTIAL_HEADER.test(name)) add(pair.slice(pair.indexOf('=') + 1), value)
   }
   return out
+}
+
+function unescaped(text: string): string {
+  try {
+    return decodeURIComponent(text)
+  } catch {
+    return text // a stray `%`
+  }
 }
 
 function handleFailure(

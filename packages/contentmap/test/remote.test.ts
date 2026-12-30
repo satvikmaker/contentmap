@@ -594,6 +594,25 @@ export default defineConfig({ collections: { items } })
     expect(message).not.toContain('plain-token-0123456789')
   })
 
+  fixtureTest('nor one in an address that is escaped, or not complete', async ({ fixture }) => {
+    // The message holds the address as it was written, and only the decoded
+    // value was looked for. A relative one was not looked at.
+    const failing = `fetch: async (url) => { throw new Error('could not reach ' + url) }`
+    for (const [url, printed] of [
+      ['https://example.invalid/?key=ab%2Bcd%2Fef%3D%3D&page=2', '/?key=[redacted]&page=2'],
+      ['https://me:pa%40ss%21word@example.invalid/', '//me:[redacted]@example.invalid/'],
+      ['/releases?token=plain-token-0123456789#top', '/releases?token=[redacted]#top']
+    ]) {
+      await fixture.write(
+        'contentmap.config.ts',
+        config(`http({ url: '${url}', id: (r) => r.slug, onError: 'fail', ${failing} })`)
+      )
+      const result = await createBuilder({ root: fixture.dir }).build()
+      const message = result.diagnostics.find(d => d.code === 'CM_LOADER')?.message ?? ''
+      expect(message).toContain(printed)
+    }
+  })
+
   fixtureTest('a changed payload replaces the previous records', async ({ fixture }) => {
     const changed = JSON.stringify({ items: [{ slug: 'v3', version: '3.0.0', notes: 'third' }] })
     const script = `(() => { let n = 0; return async () => {
