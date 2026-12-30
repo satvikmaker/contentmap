@@ -104,13 +104,22 @@ export async function startWatch(
   let current = new Set(watchPaths)
   // Those of them that are not there.
   const gone = new Set<string>()
+  // Which folder each of them was. One deleted and made again between two looks
+  // was never missing, and is still not the one chokidar holds on to. Its time
+  // of creation too, because Linux gives the next folder the same inode.
+  const folders = new Map<string, string>()
   const look = async (path: string): Promise<boolean> => {
-    const there = await stat(path).then(
-      () => true,
-      () => false
-    )
-    if (!there) gone.add(path)
-    return there
+    const info = await stat(path).catch(() => undefined)
+    if (!info) {
+      gone.add(path)
+      return false
+    }
+    if (info.isDirectory()) {
+      const folder = `${info.dev}:${info.ino}:${info.birthtimeMs}`
+      if ((folders.get(path) ?? folder) !== folder) gone.add(path)
+      folders.set(path, folder)
+    }
+    return true
   }
 
   const launch = async (): Promise<FSWatcher> => {
@@ -301,6 +310,7 @@ export async function startWatch(
       if (!wanted.has(path) && owned) {
         watcher.unwatch(path)
         gone.delete(path)
+        folders.delete(path)
       }
     }
   }

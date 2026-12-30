@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { readFile, rm, writeFile } from 'node:fs/promises'
 import { EventEmitter } from 'node:events'
 import { basename, join, resolve } from 'node:path'
@@ -303,6 +304,17 @@ export default { collections: { posts: { directory: 'content/posts', include: '*
       await post('restored')
       await shows('restored')
       await edit('edited again')
+
+      // Deleted and made again in one go, it was never seen to be missing.
+      rmSync(join(fixture.dir, 'content'), { recursive: true })
+      mkdirSync(join(fixture.dir, 'content/posts'), { recursive: true })
+      writeFileSync(join(fixture.dir, 'content/posts/a.md'), '---\ntitle: replaced\n---\nx')
+      await shows('replaced')
+      const touch = periodically(2_000)
+      await until(async () => {
+        await touch(() => fixture.write('content/posts/b.md', '---\ntitle: new\n---\nx'))
+        expect(titles()).toEqual(['replaced', 'new'])
+      }, activity)
     } finally {
       await builder.close()
     }
