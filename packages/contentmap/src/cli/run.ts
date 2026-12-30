@@ -7,6 +7,7 @@ import { COMMANDS, detectPackageManager } from './package-manager.ts'
 import { cleanOutput } from '../write/emit.ts'
 import { resolveConfig } from '../config/resolve.ts'
 import { bold, cyan, dim, green, red, yellow } from '../utils/ansi.ts'
+import { Console } from 'node:console'
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { dirname, join, resolve } from 'node:path'
@@ -310,6 +311,27 @@ function printDiagnostics(
   process.stderr.write(`${renderDiagnostics(bag, { total: result.scanned })}\n`)
 }
 
+/**
+ * Run `work` with what it prints sent to stderr.
+ *
+ * Under `--json` stdout holds the report and nothing else. A `console.log`
+ * left in a config or a transform was printed before it, and the output no
+ * longer parsed.
+ */
+async function printingToStderr<T>(work: () => Promise<T>): Promise<T> {
+  const { write } = process.stdout
+  const { console } = globalThis
+  process.stdout.write = process.stderr.write.bind(process.stderr) as typeof write
+  // Bun and Deno do not print through `process.stdout`.
+  globalThis.console = new Console(process.stderr)
+  try {
+    return await work()
+  } finally {
+    process.stdout.write = write
+    globalThis.console = console
+  }
+}
+
 async function build(options: BuilderOptions, values: Values, checkOnly = false): Promise<number> {
   const builder = createBuilder(options)
   const silent = values['silent'] === true
@@ -334,7 +356,9 @@ async function build(options: BuilderOptions, values: Values, checkOnly = false)
   // leave the timer armed and print "building…" *after* the error.
   let result
   try {
-    result = await builder.build()
+    result = await (values['json'] === true
+      ? printingToStderr(() => builder.build())
+      : builder.build())
   } finally {
     clearTimeout(notice)
   }

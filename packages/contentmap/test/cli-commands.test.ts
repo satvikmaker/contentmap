@@ -372,6 +372,31 @@ describe('--json', () => {
     expect(out).not.toContain('│')
   })
 
+  fixtureTest('stays valid JSON when the config or a transform prints', async ({ fixture }) => {
+    // One `console.log` left in a transform, and `check --json > report.json`
+    // was no longer JSON.
+    await fixture.write(
+      'contentmap.config.ts',
+      CONFIG.replace(
+        "directory: 'content'",
+        `directory: 'content',
+  transform: doc => { console.log('a log'); process.stdout.write('a write'); return doc }`
+      )
+    )
+    await fixture.write('content/a.md', '---\ntitle: A\n---\nbody')
+    const before = globalThis.console
+
+    const args = ['--json', '--config', `${fixture.dir}/contentmap.config.ts`]
+    for (const command of ['build', 'check']) {
+      const { out, err } = await cli([command, ...args])
+      expect(JSON.parse(out)).toMatchObject({ ok: true, command })
+      // Moved, not lost.
+      expect(err).toContain('a log')
+      expect(err).toContain('a write')
+    }
+    expect(globalThis.console).toBe(before)
+  })
+
   fixtureTest('stays valid JSON when the build fails outright', async ({ fixture }) => {
     // A CI job parsing stdout should not have to special-case a crash.
     await fixture.write('contentmap.config.ts', 'export default { broken‽ }')
