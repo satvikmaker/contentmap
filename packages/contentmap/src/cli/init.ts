@@ -236,27 +236,40 @@ async function addTsconfigPath(
 
   // Rewritten textually rather than reparsed, so comments and formatting in a
   // hand-maintained tsconfig survive.
-  const withPaths = /"paths"\s*:\s*\{/.exec(source)
+  const code = withoutComments(source)
+  const withPaths = /"paths"\s*:\s*\{/.exec(code)
   if (withPaths) {
     const at = withPaths.index + withPaths[0].length
     const rest = source.slice(at)
-    const patched = `${source.slice(0, at)}\n      "contentmap/generated": ["./.contentmap"]${commaBefore(rest)}${rest}`
+    const patched = `${source.slice(0, at)}\n      "contentmap/generated": ["./.contentmap"]${commaBefore(code.slice(at))}${rest}`
     await writeFile(path, patched, 'utf8')
     return 'added'
   }
   // TypeScript does not merge `paths`: one here would drop every alias the
   // extended file defines, `$lib` in a SvelteKit project among them.
-  if (await inheritsPaths(path, source)) return 'inherited'
+  if (await inheritsPaths(path, code)) return 'inherited'
 
-  const withCompiler = /"compilerOptions"\s*:\s*\{/.exec(source)
+  const withCompiler = /"compilerOptions"\s*:\s*\{/.exec(code)
   if (withCompiler) {
     const at = withCompiler.index + withCompiler[0].length
     const rest = source.slice(at)
-    const patched = `${source.slice(0, at)}\n    "paths": {\n      "contentmap/generated": ["./.contentmap"]\n    }${commaBefore(rest)}${rest}`
+    const patched = `${source.slice(0, at)}\n    "paths": {\n      "contentmap/generated": ["./.contentmap"]\n    }${commaBefore(code.slice(at))}${rest}`
     await writeFile(path, patched, 'utf8')
     return 'added'
   }
   return 'missing'
+}
+
+/**
+ * The text with its comments blanked out and everything else where it was.
+ *
+ * `tsc --init` writes `// "paths": {},` for its reader to uncomment. The alias
+ * was put into that comment, over two lines, and the file no longer parsed.
+ */
+function withoutComments(source: string): string {
+  return source.replace(/"(?:\\.|[^"\\])*"|\/\/.*|\/\*[\s\S]*?\*\//g, part =>
+    part.startsWith('"') ? part : part.replace(/[^\r\n]/g, ' ')
+  )
 }
 
 /** None before an empty object's closing brace, which is not valid JSON. */
@@ -271,8 +284,9 @@ async function inheritsPaths(path: string, source: string, depth = 0): Promise<b
     // Written by the framework, with its aliases, and absent until it has run.
     if (/^\.\/\.(?:svelte-kit|nuxt)\//.test(target)) return true
     const file = join(dirname(path), target.endsWith('.json') ? target : `${target}.json`)
-    const extended = await readText(file)
-    if (extended === undefined) continue
+    const text = await readText(file)
+    if (text === undefined) continue
+    const extended = withoutComments(text)
     if (/"paths"\s*:/.test(extended)) return true
     if (await inheritsPaths(file, extended, depth + 1)) return true
   }
@@ -296,17 +310,18 @@ async function addDenoImport(
     if (source.includes('contentmap/generated')) return { status: 'present', file }
 
     const entry = '"contentmap/generated": "./.contentmap/index.js"'
-    const withImports = /"imports"\s*:\s*\{/.exec(source)
-    const open = /^\s*\{/.exec(source)
+    const code = withoutComments(source)
+    const withImports = /"imports"\s*:\s*\{/.exec(code)
+    const open = /^\s*\{/.exec(code)
     let patched: string | undefined
     if (withImports) {
       const at = withImports.index + withImports[0].length
       const rest = source.slice(at)
-      patched = `${source.slice(0, at)}\n    ${entry}${commaBefore(rest)}${rest}`
+      patched = `${source.slice(0, at)}\n    ${entry}${commaBefore(code.slice(at))}${rest}`
     } else if (open) {
       const at = open.index + open[0].length
       const rest = source.slice(at)
-      patched = `${source.slice(0, at)}\n  "imports": {\n    ${entry}\n  }${commaBefore(rest)}${rest}`
+      patched = `${source.slice(0, at)}\n  "imports": {\n    ${entry}\n  }${commaBefore(code.slice(at))}${rest}`
     }
     if (patched === undefined) return { status: 'missing', file }
     await writeFile(path, patched, 'utf8')
