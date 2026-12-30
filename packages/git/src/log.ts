@@ -68,16 +68,19 @@ export class GitError extends Error {
  */
 const ELSEWHERE = ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR', 'GIT_PREFIX']
 
-export async function run(cwd: string, args: readonly string[]): Promise<string> {
+export async function run(cwd: string, args: readonly string[], input?: string): Promise<string> {
   const env: NodeJS.ProcessEnv = { ...process.env, LC_ALL: 'C', GIT_OPTIONAL_LOCKS: '0' }
   for (const name of ELSEWHERE) delete env[name]
   return await new Promise((done, fail) => {
     const child = spawn('git', args, {
       cwd,
       env,
-      stdio: ['ignore', 'pipe', 'pipe'],
+      stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true
     })
+    // It may end without reading all of it, which its status then says.
+    child.stdin.on('error', () => {})
+    child.stdin.end(input)
     const out: Buffer[] = []
     let err = ''
     child.stdout.on('data', (chunk: Buffer) => out.push(chunk))
@@ -163,6 +166,7 @@ export async function readLog(
     const [, blob, path] = /^\d+ blob ([0-9a-f]+)\t([\s\S]+)$/.exec(line) ?? []
     if (path !== undefined && extensions.includes(extensionOf(path))) log.files.set(path, blob!)
   }
+  await applyMailmap(root, log.commits)
   return log
 }
 
@@ -287,6 +291,23 @@ function coauthors(trailers: string): Person[] {
       const [, name, email] = /^\s*(.*?)\s*<([^<>]*)>\s*$/.exec(line) ?? []
       return name !== undefined && name !== '' && email !== undefined ? [{ name, email }] : []
     })
+}
+
+/**
+ * Git maps the author of a commit itself, and leaves what a message says as it
+ * is. So one person was two, once as author and once as co-author.
+ */
+async function applyMailmap(root: string, commits: readonly LogEntry[]): Promise<void> {
+  const people = commits.flatMap(({ authors }) => authors.slice(1))
+  const written = [...new Set(people.map(({ name, email }) => `${name} <${email}>`))]
+  if (written.length === 0) return
+  const output = await run(root, ['check-mailmap', '--stdin'], `${written.join('\n')}\n`)
+  const mapped = new Map(output.split('\n').map((line, n) => [written[n], line]))
+  for (const person of people) {
+    const [, name, email] =
+      /^(.*) <(.*)>$/.exec(mapped.get(`${person.name} <${person.email}>`) ?? '') ?? []
+    if (name !== undefined && email !== undefined) Object.assign(person, { name, email })
+  }
 }
 
 export interface Trace {

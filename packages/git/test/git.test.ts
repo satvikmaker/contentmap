@@ -100,11 +100,16 @@ describe('dates and authors', () => {
       { day: 4, by: 'Ada Lovelace <ada@laptop.local>', write: { 'a.md': '4' } },
       { day: 5, by: 'Old Name <old@example.com>', write: { 'a.md': '5' } }
     ])
-    write(fixture.dir, '.mailmap', 'Bob <bob@example.com> Old Name <old@example.com>\n')
+    // Git maps the author of a commit by itself, and nobody it finds in a message.
+    write(
+      fixture.dir,
+      '.mailmap',
+      'Bob <bob@example.com> Old Name <old@example.com>\nCyra Ng <cyra@example.com> <cy@example.com>\n'
+    )
     expect((await ask(fixture.dir).info('a.md')).authors).toEqual([
       { name: 'Ada Lovelace', commits: 4 },
       { name: 'Bob', commits: 2 },
-      { name: 'Cy Ng', commits: 1 }
+      { name: 'Cyra Ng', commits: 1 }
     ])
     // An address is personal: only when it is asked for.
     expect(JSON.stringify(await ask(fixture.dir).history('a.md'))).not.toContain('@')
