@@ -1,3 +1,4 @@
+import { stableStringify } from '../utils/digest.ts'
 import {
   defineLoader,
   type LoadedRecord,
@@ -160,7 +161,9 @@ export function http<T = unknown>(options: HttpLoaderOptions<T>): Loader {
           id,
           data,
           ...(body === undefined ? {} : { body }),
-          digest: ctx.digest(JSON.stringify({ id, data, body }))
+          // Not JSON.stringify, to which every Set and Map is `{}`: an edit
+          // inside one went unnoticed.
+          digest: ctx.digest(stableStringify({ id, data, body }))
         }
       })
 

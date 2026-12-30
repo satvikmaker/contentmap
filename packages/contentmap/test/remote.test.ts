@@ -738,6 +738,28 @@ export default defineConfig({ collections: { items } })
     expect(second.documents).toBe(2)
   })
 
+  fixtureTest('sees an edit inside a Set that `data` returns', async ({ fixture }) => {
+    await fixture.write(
+      'contentmap.config.ts',
+      `import { http } from ${JSON.stringify(SRC)}
+const schema = { '~standard': { version: 1, vendor: 'test', validate: value => ({ value }) } }
+export default { collections: { tagged: { schema, loader: http({
+  url: 'https://example.invalid/tagged',
+  id: r => r.id,
+  data: r => ({ tags: new Set(r.tags), size: BigInt(r.tags.length) }),
+  fetch: async () => new Response(JSON.stringify([{ id: 'a', tags: [globalThis.__cmTag] }]))
+}) } } }`
+    )
+    const builder = createBuilder({ root: fixture.dir })
+    const tagged = async (tag: string) => {
+      ;(globalThis as { __cmTag?: string }).__cmTag = tag
+      expect((await builder.build()).diagnostics).toEqual([])
+      return builder.documentsOf('tagged')[0]?.['tags']
+    }
+    expect(await tagged('one')).toEqual(new Set(['one']))
+    expect(await tagged('two')).toEqual(new Set(['two']))
+  })
+
   fixtureTest('a changed mapper re-maps an unchanged payload', async ({ fixture }) => {
     // The payload digest decided whether anything changed, so editing `data`,
     // `id`, `body` or `select` did nothing until the server's content moved —
