@@ -1257,6 +1257,30 @@ export default makeSource({ contentDirPath: './', documentTypes: [Post] })
   })
 })
 
+describe('a collection named with a reserved word', () => {
+  fixtureTest('is renamed, whichever word it is', async ({ fixture }) => {
+    // The list had 17 of the words contentmap refuses. `const static = …`
+    // does not parse, and nothing in the report said to rename it.
+    const words = ['static', 'package', 'public', 'case', 'enum', 'arguments', 'undefined']
+    const built = await migrateAndBuild(
+      fixture,
+      'velite',
+      `import { defineConfig, s } from 'velite'
+const schema = s.object({ title: s.string() })
+export default defineConfig({
+  collections: { ${words.map(word => `${word}: { name: 'T${word}', pattern: '${word}/*.yaml', schema }`).join(', ')} }
+})
+`,
+      Object.fromEntries(words.map(word => [`content/${word}/a.yaml`, `title: ${word}\n`]))
+    )
+    expect(built.errors, built.report).toBe(0)
+    for (const word of words) {
+      expect(built.documents(`${word}_`)).toMatchObject([{ title: word }])
+      expect(note(built.result, `${word}.name`)?.message).toContain(`\`${word}_\``)
+    }
+  })
+})
+
 describe('statements that run when the config loads', () => {
   fixtureTest('come along, with what they need', async ({ fixture }) => {
     // The usual way to set up dayjs. Only declarations something referred to

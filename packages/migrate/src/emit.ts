@@ -158,25 +158,14 @@ function backticks(line: string): number {
  * Kept in step with the resolver's own list — a codemod that emits a config the
  * tool then rejects is worse than one that renames and says so.
  */
-const RESERVED = new Set([
-  'default',
-  'import',
-  'export',
-  'const',
-  'let',
-  'var',
-  'function',
-  'class',
-  'return',
-  'new',
-  'typeof',
-  'void',
-  'null',
-  'true',
-  'false',
-  'await',
-  'collection'
-])
+const RESERVED = new Set(
+  (
+    'arguments await break case catch class const continue debugger default delete do else enum ' +
+    'eval export extends false finally for function if implements import in instanceof interface ' +
+    'let new null package private protected public return static super switch this throw true try ' +
+    'typeof undefined var void while with yield collection'
+  ).split(' ')
+)
 
 function toIdentifier(raw: string): string {
   const cleaned = raw.replace(/[^A-Za-z0-9_$]/g, '_').replace(/^([0-9])/, '_$1')
