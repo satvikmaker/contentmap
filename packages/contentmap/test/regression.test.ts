@@ -1057,6 +1057,46 @@ export default defineConfig({ collections: { tags, people } })`)
     // And reused again, now that all of it is built.
     expect((await builder.build()).cacheHits).toBe(3)
   })
+  fixtureTest('two files with one id do not mix what they depend on', async ({ fixture }) => {
+    // Both were processed under the id they share, so the one that was kept
+    // could be recorded with the references of the other. After the duplicate
+    // was deleted, an edit to the author it embeds no longer reached the page.
+    await fixture.write(
+      'contentmap.config.ts',
+      config(`
+const authors = defineCollection({
+  directory: 'authors', include: '*.yaml', schema: z.object({ name: z.string() })
+})
+const posts = defineCollection({
+  directory: 'content', include: '**/*.md', schema: z.object({ by: z.string() }),
+  transform: async (post, ctx) => ({ by: (await ctx.resolve('authors', post.by)).name })
+})
+export default defineConfig({ collections: { authors, posts } })`)
+    )
+    await fixture.write('authors/ann.yaml', 'name: Ann')
+    await fixture.write('authors/bob.yaml', 'name: Bob')
+    await fixture.write('content/a.md', '---\nby: ann\n---\n')
+    await fixture.write('content/a/index.md', '---\nby: bob\n---\n')
+    const builder = createBuilder({ root: fixture.dir })
+    const duplicates = async (): Promise<unknown[]> =>
+      (await builder.build()).diagnostics.map(d => [d.code, d.file])
+    const by = (): unknown[] => builder.documentsOf('posts').map(d => d['by'])
+    expect(await duplicates()).toEqual([['CM_DUPLICATE_ID', 'a/index.md']])
+    expect(by()).toEqual(['Ann'])
+
+    // An edit to the one that is kept does not make it the duplicate.
+    await fixture.write('content/a.md', '---\nby: ann\n---\nedited')
+    expect(await duplicates()).toEqual([['CM_DUPLICATE_ID', 'a/index.md']])
+    await fixture.write('authors/ann.yaml', 'name: Ann Lee')
+    await duplicates()
+    expect(by()).toEqual(['Ann Lee'])
+
+    await rm(join(fixture.dir, 'content/a/index.md'))
+    expect(await duplicates()).toEqual([])
+    await fixture.write('authors/ann.yaml', 'name: Ann Moore')
+    await duplicates()
+    expect(by()).toEqual(['Ann Moore'])
+  })
 })
 
 describe('a document named __proto__', () => {

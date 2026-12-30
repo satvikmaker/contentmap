@@ -602,8 +602,8 @@ export class Builder {
    * it recorded. The files it declared are still watched: one of them is often
    * the reason, and mending it did nothing until the document was saved too.
    */
-  #forgetFailed(collection: string, id: string): void {
-    const key = refKey(collection, id)
+  #forgetFailed(collection: string, meta: DocumentMeta): void {
+    const key = ownerKey(collection, meta)
     for (const path of this.#watchFor.get(key) ?? []) this.#failedWatch.set(path, collection)
     this.#refsFor.delete(key)
     this.#watchFor.delete(key)
@@ -806,25 +806,29 @@ export class Builder {
     // `a/index.md` and `a.md` both resolve to the id `a`. Emitting both would
     // have one module silently overwrite the other and leave a duplicate key in
     // the loader map — data loss reported as success.
-    const seen = new Map<string, string>()
-    const unique: StoreEntry[] = []
+    //
+    // The first by path is kept. The first in `entries` is whichever was
+    // reused, so an edit to one file turned the other into the document.
+    const kept = new Map<string, StoreEntry>()
+    const duplicates: StoreEntry[] = []
     for (const entry of entries) {
-      const first = seen.get(entry.id)
-      if (first !== undefined) {
-        diagnostics.add({
-          code: 'CM_DUPLICATE_ID',
-          severity: 'error',
-          message: `Duplicate document id "${entry.id}"`,
-          file: entry.meta.filePath,
-          collection: collection.name,
-          documentId: entry.id,
-          hint: `Already produced by "${first}". Rename one, or narrow the collection's \`include\`.`
-        })
-        continue
-      }
-      seen.set(entry.id, entry.meta.filePath)
-      unique.push(entry)
+      const first = kept.get(entry.id)
+      const wins = first === undefined || entry.meta.filePath < first.meta.filePath
+      if (wins) kept.set(entry.id, entry)
+      if (first !== undefined) duplicates.push(wins ? first : entry)
     }
+    for (const entry of duplicates) {
+      diagnostics.add({
+        code: 'CM_DUPLICATE_ID',
+        severity: 'error',
+        message: `Duplicate document id "${entry.id}"`,
+        file: entry.meta.filePath,
+        collection: collection.name,
+        documentId: entry.id,
+        hint: `Already produced by "${kept.get(entry.id)!.meta.filePath}". Rename one, or narrow the collection's \`include\`.`
+      })
+    }
+    const unique = [...kept.values()]
 
     // Stable by id so output is byte-reproducible, then the user's sort.
     unique.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
@@ -1357,7 +1361,7 @@ export class Builder {
    */
   #adopt(collection: ResolvedCollection, entry: StoreEntry, diagnostics: DiagnosticBag): void {
     try {
-      this.#assets.adopt(refKey(collection.name, entry.id), entry.assets ?? [], entry.assetDeps)
+      this.#assets.adopt(ownerKey(collection.name, entry.meta), entry.assets ?? [], entry.assetDeps)
     } catch (error) {
       if (!(error instanceof AssetNameCollisionError)) throw error
       diagnostics.add({
@@ -1444,7 +1448,7 @@ export class Builder {
         stack
       )
       if (transformed === undefined) {
-        this.#forgetFailed(collection.name, record.id)
+        this.#forgetFailed(collection.name, meta)
         return undefined
       }
       data = transformed
@@ -1453,7 +1457,7 @@ export class Builder {
       return undefined
     }
 
-    const ownerId = refKey(collection.name, record.id)
+    const ownerId = ownerKey(collection.name, meta)
     const owned = this.#assets.ownedBy(ownerId)
     const assetDeps = owned.length === 0 ? undefined : this.#assets.dependencies(ownerId)
     const refDeps = dedupeRefs(this.#refsFor.get(ownerId))
@@ -1551,8 +1555,8 @@ export class Builder {
     const config = this.#config!
     const refs: { collection: string; id: string; digest: string }[] = []
     const watchFiles: string[] = []
-    this.#refsFor.set(refKey(collection.name, documentMeta.id), refs)
-    this.#watchFor.set(refKey(collection.name, documentMeta.id), watchFiles)
+    this.#refsFor.set(ownerKey(collection.name, documentMeta), refs)
+    this.#watchFor.set(ownerKey(collection.name, documentMeta), watchFiles)
 
     const targetOf = async (
       ref: CollectionRef
@@ -1727,7 +1731,7 @@ export class Builder {
   } {
     const config = this.#config!
     const mdxCompiler = config.mdx
-    const ownerId = `${collection.name}\u0000${documentMeta.id}`
+    const ownerId = ownerKey(collection.name, documentMeta)
 
     const register = async (url: string) => {
       const { path: rawPath, suffix } = splitUrl(url)
@@ -2109,7 +2113,7 @@ export class Builder {
           stack
         )
         if (transformed === undefined) {
-          this.#forgetFailed(collection.name, pending.id)
+          this.#forgetFailed(collection.name, pending.meta)
           this.#unfinished.add(refKey(collection.name, file.relativePath))
           continue
         }
@@ -2119,7 +2123,7 @@ export class Builder {
         continue
       }
 
-      const ownerId = refKey(collection.name, pending.id)
+      const ownerId = ownerKey(collection.name, pending.meta)
       const owned = this.#assets.ownedBy(ownerId)
       const assetDeps = owned.length === 0 ? undefined : this.#assets.dependencies(ownerId)
       const refDeps = dedupeRefs(this.#refsFor.get(ownerId))
@@ -2272,6 +2276,10 @@ const DRAFTS_LEFT_OUT =
   'and this build leaves drafts out. Publish it, or include drafts with `--drafts` (the `drafts` option in an integration).'
 
 const refKey = (collection: string, id: string): string => `${collection}\u0000${id}`
+
+/** Its file as well as its id, which `a.md` and `a/index.md` share. */
+const ownerKey = (collection: string, meta: DocumentMeta): string =>
+  refKey(collection, `${meta.filePath}\u0000${meta.id}`)
 
 /**
  * Metadata for a record that has no file behind it.
