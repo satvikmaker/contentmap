@@ -404,6 +404,34 @@ describe('dev', () => {
     }
   )
 
+  fixtureTest(
+    'a document Astro’s schema rejects leaves the store as it was',
+    async ({ fixture }) => {
+      // The store was emptied first and filled one document at a time, up to
+      // the one that `schema` in src/content.config.ts refused. One bad title
+      // took the whole collection off the site until it was corrected.
+      await seed(fixture)
+      await fixture.write('content/b.md', '---\ntitle: B\n---\nbody')
+      const watcher = new FakeWatcher()
+      const { context, store, logged } = contextFor('posts', { watcher })
+      const parseData = async ({ data }: { data: Record<string, unknown> }) => {
+        if (String(data['title']).length > 10) throw new Error('title: too long')
+        return data
+      }
+      await contentmapLoader({ root: fixture.dir }).load({ ...context, parseData } as never)
+
+      watcher.emit('change', await fixture.write('content/a.md', '---\ntitle: Far too long\n---\n'))
+      expect(await until(() => logged.some(line => line.includes('title: too long')))).toBe(true)
+      expect([...store].map(([id, data]) => [id, data['title']])).toEqual([
+        ['a', 'A'],
+        ['b', 'B']
+      ])
+
+      watcher.emit('change', await fixture.write('content/a.md', '---\ntitle: Short\n---\n'))
+      expect(await until(() => store.get('a')?.['title'] === 'Short')).toBe(true)
+    }
+  )
+
   fixtureTest('loading again replaces its listener rather than adding one', async ({ fixture }) => {
     // A refresh that names this loader re-runs load() without Astro removing
     // the listeners first.

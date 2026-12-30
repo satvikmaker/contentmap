@@ -175,13 +175,17 @@ export function contentmapLoader(options: AstroLoaderOptions = {}): ContentmapAs
         `contentmap: no collection named "${name}". Known: ${session.builder.collectionNames().join(', ') || '(none)'}`
       )
     }
-    context.store.clear()
+    const entries: Parameters<AstroLoaderContext['store']['set']>[0][] = []
     for (const doc of documents as AnyDocument[]) {
       const meta = doc['_meta'] as { id: string } | undefined
       const id = meta?.id ?? String(doc['id'] ?? '')
       const data = await context.parseData({ id, data: doc })
-      context.store.set({ id, data, digest: context.generateDigest(doc) })
+      entries.push({ id, data, digest: context.generateDigest(doc) })
     }
+    // Only now: Astro's schema may reject a document, and `astro dev` goes on
+    // with what is in the store.
+    context.store.clear()
+    for (const entry of entries) context.store.set(entry)
     context.logger.info(`contentmap: ${documents.length} document(s) in "${name}"`)
   }
 
