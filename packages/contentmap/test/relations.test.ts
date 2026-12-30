@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { createBuilder } from '../src/builder.ts'
 import { decode, encode, unencodable } from '../src/cache/codec.ts'
-import { fixtureTest } from './helpers.ts'
+import { fixtureTest, importGenerated } from './helpers.ts'
 
 const SRC = pathToFileURL(resolve(import.meta.dirname, '../src/index.ts')).href
 
@@ -905,5 +905,50 @@ export default defineConfig({ collections: { a, b } })`
     await fixture.write('content/b/y.md', '---\ntitle: Y\n---\ny')
 
     await expect(createBuilder({ root: fixture.dir }).build()).rejects.toThrow(/Reference cycle/)
+  })
+})
+
+describe('a rename without an edit', () => {
+  fixtureTest('documents() sees the new id', async ({ fixture }) => {
+    // What a document read was compared by content, so in a dev session a page
+    // that lists the collection kept linking the old id.
+    await fixture.write(
+      'contentmap.config.ts',
+      `${head}
+const posts = defineCollection({ directory: 'posts', include: '**/*.md', schema: z.object({ title: z.string() }) })
+const pages = defineCollection({ directory: 'pages', include: '*.md', schema: z.object({ title: z.string() }),
+  transform: async (doc, ctx) => ({ ...doc, all: (await ctx.documents(posts)).map(p => p._meta.id + ':' + p._meta.filePath) }) })
+export default defineConfig({ collections: { posts, pages } })`
+    )
+    await fixture.write('posts/a.md', '---\ntitle: A\n---\n')
+    await fixture.write('pages/home.md', '---\ntitle: H\n---\n')
+    const builder = createBuilder({ root: fixture.dir })
+    await builder.build()
+    expect(builder.documentsOf('pages')[0]?.['all']).toEqual(['a:a.md'])
+    await rename(join(fixture.dir, 'posts/a.md'), join(fixture.dir, 'posts/b.md'))
+    await builder.build()
+    expect(builder.documentsOf('pages')[0]?.['all']).toEqual(['b:b.md'])
+  })
+  fixtureTest('moving a.md to a/index.md rewrites its _meta', async ({ fixture }) => {
+    // Same id, same module, same content, so the module was left as it was.
+    await fixture.write(
+      'contentmap.config.ts',
+      `${head}
+const posts = defineCollection({ directory: 'posts', include: '**/*.md', schema: z.object({ title: z.string() }) })
+export default defineConfig({ collections: { posts } })`
+    )
+    await fixture.write('posts/a.md', '---\ntitle: A\n---\n')
+    const builder = createBuilder({ root: fixture.dir })
+    await builder.build()
+    await mkdir(join(fixture.dir, 'posts/a'))
+    await rename(join(fixture.dir, 'posts/a.md'), join(fixture.dir, 'posts/a/index.md'))
+    await builder.build()
+    const { posts } = await importGenerated(fixture)
+    expect(posts.all()[0]._meta.filePath).toBe('a/index.md')
+    expect((await posts.load('a'))._meta).toMatchObject({
+      filePath: 'a/index.md',
+      fileName: 'index.md',
+      directory: 'a'
+    })
   })
 })

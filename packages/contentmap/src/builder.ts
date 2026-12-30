@@ -1458,12 +1458,7 @@ export class Builder {
       id: record.id,
       collection: collection.name,
       digest: record.digest,
-      emitKey: cacheKey(
-        record.digest,
-        ...(assetDeps ?? []).map(d => d.digest),
-        ...(refDeps ?? []).map(r => `${r.collection}/${r.id}@${r.digest}`),
-        ...(watchDeps ?? []).map(w => `${w.path}@${w.digest}`)
-      ),
+      emitKey: emitKeyOf(meta, assetDeps, refDeps, watchDeps),
       data,
       meta,
       mtimeMs: 0,
@@ -2126,14 +2121,7 @@ export class Builder {
         id: pending.id,
         collection: collection.name,
         digest: file.digest,
-        // Output depends on the source file, every asset it references, and
-        // every document it embedded.
-        emitKey: cacheKey(
-          file.digest,
-          ...(assetDeps ?? []).map(d => d.digest),
-          ...(refDeps ?? []).map(r => `${r.collection}/${r.id}@${r.digest}`),
-          ...(watchDeps ?? []).map(w => `${w.path}@${w.digest}`)
-        ),
+        emitKey: emitKeyOf(pending.meta, assetDeps, refDeps, watchDeps),
         data,
         meta: pending.meta,
         mtimeMs: file.mtimeMs,
@@ -2340,6 +2328,31 @@ function entryIndex(entries: readonly StoreEntry[]): Map<string, StoreEntry> {
     entryIndexes.set(entries, found)
   }
   return found
+}
+
+/**
+ * Everything a document's output depends on: which document it is, its source,
+ * every asset it references and every document it embedded.
+ *
+ * Which one, because `_meta` is output too. Keyed by content alone, a file
+ * renamed without an edit looked unchanged: a page listing the collection kept
+ * linking the old id, and `a.md` moved to `a/index.md` kept its old `_meta`,
+ * until the dev server was restarted.
+ */
+function emitKeyOf(
+  meta: DocumentMeta,
+  assets: StoreEntry['assetDeps'],
+  refs: StoreEntry['refDeps'],
+  watched: StoreEntry['watchDeps']
+): string {
+  return cacheKey(
+    meta.id,
+    meta.filePath,
+    meta.digest,
+    ...(assets ?? []).map(d => d.digest),
+    ...(refs ?? []).map(r => `${r.collection}/${r.id}@${r.digest}`),
+    ...(watched ?? []).map(w => `${w.path}@${w.digest}`)
+  )
 }
 
 const entryDigests = new WeakMap<readonly StoreEntry[], string>()
