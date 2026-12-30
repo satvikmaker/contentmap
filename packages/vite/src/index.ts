@@ -126,11 +126,24 @@ export interface ContentmapPluginOptions extends BuilderOptions {
   logging?: boolean
 }
 
+/**
+ * What the `config` hook adds to the project's Vite config.
+ *
+ * Spelled out rather than `unknown`, which is not a Vite config: with it the
+ * plugin was not a Vite `Plugin`, and on Vite 5, 6 and 7 the `vite.config.ts`
+ * in the README failed `tsc`. Vite 8 takes nearly anything there, and is the
+ * version the type tests run against.
+ */
+export interface ViteConfigAdditions {
+  optimizeDeps: { exclude: string[] }
+  resolve: { alias: Record<string, string> }
+}
+
 export interface VitePluginLike {
   name: string
   enforce?: 'pre' | 'post'
   sharedDuringBuild?: boolean
-  config?: (config: unknown, env?: ViteEnvLike) => unknown
+  config?: (config: unknown, env?: ViteEnvLike) => Promise<ViteConfigAdditions>
   configResolved?: (config: ResolvedViteConfig) => void | Promise<void>
   configureServer?: (server: ViteServerLike) => void | Promise<void>
   buildEnd?: () => void | Promise<void>
