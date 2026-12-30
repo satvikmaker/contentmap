@@ -173,7 +173,7 @@ Useful flags: `--frozen` (refuse the network), `--json` (machine-readable), `--v
 
 ## Packages
 
-All thirteen are versioned and released together. Everything beyond the core is opt-in, so you install only what you use.
+All packages are versioned and released together. Everything beyond the core is opt-in, so you install only what you use.
 
 | Package                                                   | What it's for                                                                         |
 | --------------------------------------------------------- | ------------------------------------------------------------------------------------- |
@@ -217,7 +217,7 @@ It reads your Contentlayer, Velite or Content Collections config, writes a conte
 
 ## Stability
 
-**1.x follows semver.** Every exported symbol of every package is recorded under [`api/`](api), and CI fails on a signature change that wasn't deliberate. Anything being removed is deprecated first, with its replacement named. CI runs Linux, macOS and Windows on Node 22 and 24, and checks Bun and Deno on every change. See [CONTRIBUTING.md](CONTRIBUTING.md).
+**contentmap follows semver.** Every exported symbol of every package is recorded under [`api/`](api), and CI fails on a signature change that wasn't deliberate. Anything being removed is deprecated first, with its replacement named. CI runs Linux, macOS and Windows on Node 22 and 24, and checks Bun and Deno on every change. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Roadmap
 
@@ -234,14 +234,17 @@ Shipped:
 - [x] Search indexes for Pagefind, Orama and MiniSearch
 - [x] A [documentation site](https://satvikmaker.github.io/contentmap/), with release notes for every version
 - [x] A JSON Schema per collection, so your editor completes YAML and JSON data files (1.6)
+- [x] Completion and checks inside Markdown frontmatter (2.0)
+- [x] RSS, Atom, JSON Feed, sitemaps and `llms.txt` from your collections (2.0)
+- [x] Created and updated dates and authors from git (2.0)
 
-Building now:
+Next:
 
-- [ ] `@contentmap/git` — last-modified dates, authors and history from git
-- [ ] Feeds and sitemaps as ready-made `afterBuild` hooks
-- [ ] `llms.txt` generated from your collections
+- [ ] Search and RAG embeddings computed at build time
+- [ ] Responsive images, with AVIF and WebP variants
+- [ ] Codemods for Fumadocs MDX, Nuxt Content and Astro
 
-The [roadmap](https://satvikmaker.github.io/contentmap/roadmap/) has what comes after. [Open an issue](https://github.com/satvikmaker/contentmap/issues) to move something up the list.
+The [roadmap](https://satvikmaker.github.io/contentmap/roadmap/) has the rest. [Open an issue](https://github.com/satvikmaker/contentmap/issues) to move something up the list.
 
 ## Author
 

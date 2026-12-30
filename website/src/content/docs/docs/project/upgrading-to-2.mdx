@@ -1,0 +1,101 @@
+---
+title: Upgrading to 2.0
+description: What changes from contentmap 1.x to 2.0, who each change affects, and what to do about it.
+sidebar:
+  order: 0
+---
+
+Upgrade every contentmap package to 2.0 together, as with every release. Most projects have nothing to change: each change below affects a few, and the first line of each says which.
+
+Then run `contentmap check`. It reads all your content and writes nothing, and reports references and files that need a change.
+
+## Ids and links
+
+### Heading ids
+
+**Affects you if** a heading holds a word with an underscore, an HTML tag, an entity such as `&amp;`, or text in Hindi, Thai, Japanese, Korean or another script whose vowels are marks, and something other than `ctx.toc()` links to it.
+
+Ids are made from what a reader sees, with every letter kept.
+
+| Heading                   | 1.x               | 2.0                |
+| ------------------------- | ----------------- | ------------------ |
+| `## snake_case names`     | `snakecase-names` | `snake_case-names` |
+| `## Press <kbd>Esc</kbd>` | `press-kbdesckbd` | `press-esc`        |
+| `## Q&amp;A`              | `qampa`           | `qa`               |
+| `## The [guide][ref]`     | `the-guideref`    | `the-guide`        |
+| `## ガイド`               | `カイト`          | `ガイド`           |
+
+**What to do:** update links you typed by hand, and expect old links from other sites to open the page at its top. `ctx.toc()` follows by itself. `@contentmap/unified` used `rehype-slug` for the ids and still does, so nothing changes there.
+
+### A list of one in a data file
+
+**Affects you if** a YAML, JSON or TOML file holds a list with exactly one item, and something refers to that document.
+
+Its id is `authors[0]`, as it would be in a longer list. It was `authors`, so adding a second author renamed the first and broke every reference to it.
+
+**What to do:** add `[0]` to those references. The build names each one that no longer resolves.
+
+### `ctx.emitFile()`
+
+**Affects you if** you open the file at the path it returns.
+
+The path is relative to the project root, such as `.contentmap/files/card.png`, with forward slashes on every system. It was absolute, which put a directory of the build machine into documents.
+
+**What to do:** use `path.resolve(root, file)` to open it, unless the code runs in the project root.
+
+## Where paths start
+
+### `--outdir` and `--cache-dir`
+
+**Affects you if** you run `contentmap` from another directory than the one the config is in, and pass one of these.
+
+Both start from the directory the command runs in, as `--config` always did. Paths inside the config still start from its root.
+
+**What to do:** `contentmap build -c apps/web/contentmap.config.ts -o .contentmap` becomes `-o apps/web/.contentmap`.
+
+### `root` and `config` in `@contentmap/next`
+
+**Affects you if** you pass one of them as a relative path and run `next` from another directory, as in `next build apps/web`.
+
+Both start from the directory of `next.config`.
+
+**What to do:** remove `root: 'apps/web'`. That directory is the default already.
+
+### `context` in `@contentmap/webpack`
+
+**Affects you if** you run webpack from another directory than its `context`, and both have a contentmap config.
+
+The one in `context` is used, as webpack does for everything else.
+
+**What to do:** set `root` to use the other.
+
+## Stricter
+
+### Syntax errors in `.jsonc` files
+
+**Affects you if** such a file has a mistake that nothing reported until now.
+
+It is an error, with its line. What could be made of the file was used before, and the fields after the mistake were lost. Comments and trailing commas are still fine.
+
+**What to do:** correct the files the build names.
+
+### Fields Orama only stores
+
+**Affects you if** you use `orama()` with a field in `store` that is not in `fields`, and visitors find pages by it.
+
+Such a field is no longer searched: with `store: ['cover']`, "png" found every page with a cover.
+
+**What to do:** list the field in `fields` as well. A stored field can still be filtered and sorted by.
+
+## Removed
+
+Both have been deprecated since 1.3.
+
+- **`output.format: 'both'`** wrote what `'modules'` writes. Use `'modules'`, or leave the option out.
+- **Type names that 1.2 corrected**, such as `Releas` for a collection called `releases`. Import `Release`.
+
+## What is new
+
+- [`@contentmap/feed`](/contentmap/docs/packages/feed/): RSS, Atom, JSON Feed, sitemaps and `llms.txt`.
+- [`@contentmap/git`](/contentmap/docs/packages/git/): created and updated dates and authors, from git.
+- [`@contentmap/language-server`](/contentmap/docs/packages/language-server/): completion and checks inside frontmatter, as you type.

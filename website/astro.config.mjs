@@ -98,6 +98,7 @@ export default defineConfig({
         {
           label: 'Project',
           items: [
+            { label: 'Upgrading to 2.0', slug: 'docs/project/upgrading-to-2' },
             { label: 'Release history', slug: 'docs/project/release-history' },
             { label: 'Everything that ships', slug: 'docs/project/features' },
             { label: 'Stability and versioning', slug: 'docs/project/stability' },

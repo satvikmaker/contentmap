@@ -8,7 +8,7 @@ Include the package and version, what an attacker can do, and the smallest proje
 
 ## Supported versions
 
-All 13 packages share one version number. Security fixes go into the newest 1.x release. Older releases are not patched separately: minor releases don't break existing code, so upgrading is the fix.
+All packages share one version number. Security fixes go into the newest release. Older releases are not patched separately: patch and minor releases don't break existing code, so upgrading is the fix. From 1.x, the [upgrade guide](https://satvikmaker.github.io/contentmap/docs/project/upgrading-to-2/) lists the few things to change.
 
 ## What counts
 

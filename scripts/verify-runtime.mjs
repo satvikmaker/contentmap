@@ -267,6 +267,8 @@ async function writeProject(root, tarball) {
             '@contentmap/mdx',
             '@contentmap/image',
             '@contentmap/search',
+            '@contentmap/feed',
+            '@contentmap/git',
             '@contentmap/migrate'
           ].map(name => [name, tarball(name)]),
           ['zod', '^4.6.6'],
@@ -310,6 +312,22 @@ async function writeProject(root, tarball) {
     await mkdir(join(root, path, '..'), { recursive: true })
     await writeFile(join(root, path), content)
   }
+  // A repository, so the dates come from a commit. As a runner has no identity
+  // and a machine may sign every commit, neither is left to its settings.
+  const git = (...args) => {
+    const { status, stderr } = spawnSync('git', args, {
+      cwd: root,
+      encoding: 'utf8',
+      env: { ...process.env, GIT_COMMITTER_DATE: COMMITTED, GIT_AUTHOR_DATE: COMMITTED }
+    })
+    if (status !== 0) throw new Error(`git ${args[0]} failed\n${stderr}`)
+  }
+  git('init', '--quiet')
+  git('add', 'content')
+  git(
+    ...['-c', 'user.name=Ada', '-c', 'user.email=ada@example.com', '-c', 'commit.gpgsign=false'],
+    ...['commit', '--quiet', '-m', 'content']
+  )
   // A 4x3 PNG, so the image package has real pixels to measure and hash.
   await writeFile(
     join(root, 'content/posts/cover.png'),
@@ -320,12 +338,16 @@ async function writeProject(root, tarball) {
   )
 }
 
+const COMMITTED = '2024-03-01T12:00:00Z'
+
 const CONFIG = `import { defineCollection, defineConfig, http } from 'contentmap'
 import { markdown } from '@contentmap/markdown'
 import { shiki } from '@contentmap/shiki'
 import { mdx } from '@contentmap/mdx'
 import { image } from '@contentmap/image'
 import { miniSearch } from '@contentmap/search'
+import { feed, sitemap } from '@contentmap/feed'
+import { gitInfo } from '@contentmap/git'
 import { z } from 'zod'
 // Extensionless, and an enum below: Node's type stripping handles neither, so
 // on Node this config loads through the fallback. Each runtime has to load it
@@ -347,7 +369,8 @@ const posts = defineCollection({
     slug: slugify(doc.title),
     html: await ctx.markdown(),
     cover: doc.cover ? await ctx.image(doc.cover) : undefined,
-    words: await ctx.cache({ body: doc.content }, () => doc.content.trim().split(/\\s+/).length)
+    words: await ctx.cache({ body: doc.content }, () => doc.content.trim().split(/\\s+/).length),
+    updated: (await gitInfo(ctx)).updated
   })
 })
 
@@ -378,6 +401,14 @@ export default defineConfig({
   collections: { posts, notes, releases },
   afterBuild: [
     miniSearch({ collections: [posts], fields: ['title', 'content'], store: ['title'], out: 'public/search.json' }),
+    feed({
+      url: 'https://example.com',
+      title: 'Runtime',
+      author: { name: 'Ada' },
+      items: ctx => ctx.documents(posts).map(post => ({ title: post.title, url: '/' + post.slug, date: post.updated })),
+      atom: 'public/atom.xml'
+    }),
+    sitemap({ url: 'https://example.com', urls: ctx => ctx.documents(posts).map(post => '/' + post.slug) }),
     ctx =>
       ctx.writeFile(
         'public/runtime.json',
@@ -466,6 +497,14 @@ async function verifyProject(root) {
     const search = JSON.parse(
       await readFile(join(root, 'public/search.json'), 'utf8').catch(() => 'null')
     )
+    const atom = await readFile(join(root, 'public/atom.xml'), 'utf8').catch(() => '')
+    check(
+      'build: the feed has the date of the commit',
+      atom.includes('2024-03-01T12:00:00') && atom.includes('https://example.com/hello-world'),
+      atom
+    )
+    const map = await readFile(join(root, 'public/sitemap.xml'), 'utf8').catch(() => '')
+    check('build: the sitemap lists the pages', map.includes('/hello-world</loc>'), map)
     check(
       'build: afterBuild wrote the search index',
       search !== null && typeof search.index === 'object'

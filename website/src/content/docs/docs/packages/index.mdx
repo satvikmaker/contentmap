@@ -1,6 +1,6 @@
 ---
 title: Packages
-description: The 13 packages contentmap publishes, what each one is for, how to install it, and how to tell which ones your project needs.
+description: The packages contentmap publishes, what each one is for, how to install it, and how to tell which ones your project needs.
 sidebar:
   order: 0
   label: Overview
@@ -8,7 +8,7 @@ sidebar:
 import { CardGrid, LinkCard, Badge } from '@astrojs/starlight/components'
 import Install from '~/components/Install.astro'
 
-contentmap is one core package and twelve optional ones. The core reads, validates, transforms and emits your content; everything that renders, compiles, measures or indexes it is a separate package you add only when a collection needs it.
+contentmap is one core package and a set of optional ones. The core reads, validates, transforms and emits your content; everything that renders, compiles, measures or indexes it is a separate package you add only when a collection needs it.
 
 <Install pkg="contentmap zod" />
 
@@ -16,7 +16,7 @@ That is a complete install for JSON, YAML, TOML and Markdown frontmatter. zod is
 
 ## One version, released together
 
-All 13 packages share a version number and are published in the same release: `@contentmap/shiki@1.6.0` is built and tested against `contentmap@1.6.0`. Every `@contentmap/*` package takes `contentmap` as a peer dependency, so upgrade them together and keep them on the same version. Changes are listed per release in the [release history](/contentmap/docs/project/release-history/).
+All packages share a version number and are published in the same release: `@contentmap/shiki@2.0.0` is built and tested against `contentmap@2.0.0`. Every `@contentmap/*` package takes `contentmap` as a peer dependency, so upgrade them together and keep them on the same version. Changes are listed per release in the [release history](/contentmap/docs/project/release-history/).
 
 ## Opt-in by design
 
