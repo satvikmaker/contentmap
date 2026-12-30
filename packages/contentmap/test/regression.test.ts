@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { createBuilder } from '../src/builder.ts'
@@ -1175,6 +1175,40 @@ export default defineConfig({ collections: { pages } })
     const titles = await Promise.all(modules.map(f => readFile(join(dir, f), 'utf8')))
     expect(titles.join('\n')).toContain('"capital"')
     expect(titles.join('\n')).toContain('"lower"')
+  })
+
+  fixtureTest('survive a rename that changes only the case', async ({ fixture }) => {
+    // On macOS and Windows both names are one file. The new module and the new
+    // copy of the image were written over the old ones, which were then
+    // removed as leftovers, and the build reported success.
+    await fixture.write(
+      'contentmap.config.ts',
+      config(`
+const posts = defineCollection({
+  directory: 'content', include: '**/*.md',
+  schema: z.object({ logo: z.string() }),
+  transform: async (doc, ctx) => ({ logo: await ctx.asset(doc.logo) })
+})
+export default defineConfig({ collections: { posts } })`)
+    )
+    await fixture.write('content/Logo.png', 'an image')
+    await fixture.write('content/about.md', '---\nlogo: ./Logo.png\n---\n')
+    const live = createBuilder({ root: fixture.dir })
+    await live.build()
+
+    await rename(join(fixture.dir, 'content/Logo.png'), join(fixture.dir, 'content/logo.png'))
+    await rename(join(fixture.dir, 'content/about.md'), join(fixture.dir, 'content/About.md'))
+    await fixture.write('content/About.md', '---\nlogo: ./logo.png\n---\n')
+    await live.build()
+
+    // The names as listed, not as opened: a deploy from here to Linux needs them.
+    const listed = async (dir: string) => (await readdir(join(fixture.dir, dir))).sort()
+    expect(await listed('.contentmap/posts')).toEqual(['About.js', 'index.js'])
+    expect(await listed('public/_content')).toEqual([expect.stringMatching(/^logo-\w{8}\.png$/)])
+
+    await rename(join(fixture.dir, 'content/About.md'), join(fixture.dir, 'content/about.md'))
+    await live.build()
+    expect(await listed('.contentmap/posts')).toEqual(['about.js', 'index.js'])
   })
 
   fixtureTest('a document whose id is "index" keeps its own module', async ({ fixture }) => {

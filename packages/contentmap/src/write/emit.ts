@@ -237,6 +237,15 @@ export async function emitCollection({
   })
 
   if (emitModules) {
+    // Before anything is written: on macOS and Windows `about.js` and
+    // `About.js` are one file. After `about.md` became `About.md`, the new
+    // module was written over the old one, which was then removed as an orphan.
+    await removeOldCase(
+      dir,
+      present,
+      work.flatMap(item => (item ? [item.file] : [])),
+      stats
+    )
     // Bounded-parallel, not serial. Ten thousand sequential awaits was 88% of a
     // cold build; the filesystem is happy to take these concurrently.
     await mapLimit(work, WRITE_CONCURRENCY, async item => {
@@ -367,6 +376,30 @@ function caseSafeModuleNames(ids: readonly string[]): Map<string, string> {
   return out
 }
 
+/** Remove modules whose name differs from one about to be written by case alone. */
+async function removeOldCase(
+  dir: string,
+  present: Set<string>,
+  next: readonly string[],
+  stats: EmitStats
+): Promise<void> {
+  const names = new Set(next)
+  const folded = new Set(next.map(name => name.toLowerCase()))
+  for (const name of present) {
+    if (names.has(name) || name === 'index.js' || !folded.has(name.toLowerCase())) continue
+    await forget(join(dir, name), stats)
+    present.delete(name)
+  }
+}
+
+/** Delete a generated file, and what is remembered about it. */
+async function forget(path: string, stats: EmitStats): Promise<void> {
+  await rm(path, { force: true })
+  stats.emitted.delete(path)
+  stats.sources.delete(path)
+  stats.rows.delete(path)
+}
+
 /**
  * Delete generated modules whose document no longer exists.
  *
@@ -385,13 +418,7 @@ async function removeOrphans(
     name => name.endsWith('.js') && !expected.has(name) && name !== 'index.js'
   )
   if (stale.length === 0) return
-  await mapLimit(stale, WRITE_CONCURRENCY, async name => {
-    const path = join(dir, name)
-    await rm(path, { force: true })
-    stats.emitted.delete(path)
-    stats.sources.delete(path)
-    stats.rows.delete(path)
-  })
+  await mapLimit(stale, WRITE_CONCURRENCY, name => forget(join(dir, name), stats))
 }
 
 export async function emitBarrel(config: ResolvedConfig, stats: EmitStats): Promise<void> {
