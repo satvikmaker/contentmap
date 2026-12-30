@@ -115,15 +115,16 @@ export function orama(options: OramaOptions): AfterBuildHook {
     }
 
     // A search with no `properties` reads this list, and the client gets it
-    // from the file. `id` and `collection` are declared to be filtered on;
-    // searched, they matched the collection's name in every document.
+    // from the file. `id`, `collection` and what is only stored are declared
+    // to be filtered and sorted by; searched, they matched the collection's
+    // name in every document, or the folder in its path.
     const index = components.index.createIndex()
     const searched: SearchIndex = {
       ...index,
       save: data => {
         const saved = index.save(data)
         const searchableProperties = saved.searchableProperties.filter(
-          field => !RESERVED.includes(field)
+          field => options.fields.includes(field) && !RESERVED.includes(field)
         )
         return { ...saved, searchableProperties }
       }

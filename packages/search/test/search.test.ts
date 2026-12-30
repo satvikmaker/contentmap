@@ -369,6 +369,30 @@ describe('orama', () => {
     expect(facets?.['collection']?.values).toEqual({ posts: 3 })
   })
 
+  fixtureTest('does not search a field that is only stored', async ({ fixture }) => {
+    // Every stored field is declared, so that it can be filtered and sorted
+    // by, and Orama searched it as well: "content" or "png" found every post
+    // through the path or the cover a hit carries.
+    await seed(
+      fixture,
+      `orama({ collections: [posts], fields: ['title'], store: ['title', 'excerpt', '_meta.path'], out: 'public/orama.json' })`
+    )
+    await createBuilder({ root: fixture.dir }).build()
+
+    const { restore } = await import('@orama/plugin-data-persistence')
+    const { search } = await import('@orama/orama')
+    const db = await restore('json', await fixture.read('public/orama.json'))
+    const ids = async (query: object) =>
+      (await search(db, query as never)).hits.map(hit => hit.id).sort()
+
+    expect(await ids({ term: 'snow' })).toEqual([])
+    expect(await ids({ term: 'mountain' })).toEqual(['posts/b'])
+    expect(await ids({ term: '', sortBy: { property: '_meta.path', order: 'DESC' } })).toHaveLength(
+      2
+    )
+    expect(await ids({ term: '', where: { '_meta.path': 'b' } })).toEqual(['posts/b'])
+  })
+
   fixtureTest('searches content that is not in English', async ({ fixture }) => {
     // Orama splits words by language. As English, a Russian page has no
     // words at all, so nothing in it could be found.
