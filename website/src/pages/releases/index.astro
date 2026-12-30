@@ -198,7 +198,7 @@ const repo = 'https://github.com/satvikmaker/contentmap'
   for (const el of document.querySelectorAll('.release')) observer.observe(el)
 
   const openTarget = () => {
-    const target = location.hash && document.getElementById(location.hash.slice(1))
+    const target = document.getElementById(location.hash.slice(1))
     target?.querySelector('details')?.setAttribute('open', '')
   }
   window.addEventListener('hashchange', openTarget)

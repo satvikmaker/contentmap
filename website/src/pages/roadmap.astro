@@ -150,7 +150,7 @@ const repo = 'https://github.com/satvikmaker/contentmap'
     })
   }
   // A link to an item opens it.
-  const target = location.hash && document.getElementById(location.hash.slice(1))
+  const target = document.getElementById(location.hash.slice(1))
   target?.querySelector('details')?.setAttribute('open', '')
 </script>
 
