@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, posix, win32 } from 'node:path'
 import { mapLimit } from '../src/utils/limit.ts'
 import { applySort } from '../src/builder.ts'
+import { TransformCache } from '../src/cache/transforms.ts'
 import { writeFileAtomic } from '../src/utils/fd.ts'
 import { stableStringify } from '../src/utils/digest.ts'
 import { cacheFileName, idFromPath, isIdentifier, isWithin, suggest } from '../src/utils/paths.ts'
@@ -55,6 +56,27 @@ describe('mapLimit', () => {
     // no workers at all, so every result came back undefined and a build
     // reported 0 documents with exit code 0.
     expect(await mapLimit([1, 2, 3], Number.NaN, async n => n * 2)).toEqual([2, 4, 6])
+  })
+})
+
+describe('TransformCache', () => {
+  it('reads its file once for documents that start together', async () => {
+    // Each of them read and parsed all of it: a warm build of 3,000 documents
+    // took a gigabyte. A file that cannot be read is reported per read.
+    const dir = await mkdtemp(join(tmpdir(), 'contentmap-transforms-'))
+    try {
+      await writeFile(join(dir, `${cacheFileName('posts')}.json`), '{ "a": ')
+      const warnings: string[] = []
+      const cache = new TransformCache(dir, 'config', message => warnings.push(message))
+      const ids = ['a', 'b', 'c', 'd']
+      const results = await Promise.all(
+        ids.map(id => cache.through('posts', id, id, () => id + id))
+      )
+      expect(results).toEqual(['aa', 'bb', 'cc', 'dd'])
+      expect(warnings).toHaveLength(1)
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
   })
 })
 
