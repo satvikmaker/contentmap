@@ -178,9 +178,23 @@ describe('renames', () => {
     const { subjects } = ask(fixture.dir)
     expect(await subjects('x/b.md')).toEqual(['day 3', 'day 1'])
     expect(await subjects('x/a.md')).toEqual(['day 3', 'day 2'])
-    // A new file under an old name is a new file, and its edits are its own.
-    expect(await subjects('a.md')).toEqual(['day 5', 'day 4', 'day 1'])
+    // A new file under an old name is a new file. It had the first date and
+    // the authors of the one that moved away.
+    expect(await subjects('a.md')).toEqual(['day 5', 'day 4'])
   })
+
+  fixtureTest(
+    'are no reason to forget a file that was deleted and put back',
+    async ({ fixture }) => {
+      repository(fixture.dir, [
+        { day: 1, write: { 'a.md': page('a') } },
+        { day: 2, write: { 'a.md': page('a', 'edit') } },
+        { day: 3, remove: ['a.md'] },
+        { day: 4, write: { 'a.md': page('a', 'edit') } }
+      ])
+      expect(await ask(fixture.dir).subjects('a.md')).toEqual(['day 4', 'day 2', 'day 1'])
+    }
+  )
 
   fixtureTest('keep an edit that another branch made under the old name', async ({ fixture }) => {
     repository(fixture.dir, [
@@ -200,6 +214,8 @@ describe('renames', () => {
     }
     const steps: Step[] = []
     const files = new Map<string, string>()
+    // What each file went through, and each deleted one, which may come back.
+    const past = new Map<string, string[]>()
     let made = 0
     for (let n = 1; n <= 250; n++) {
       const step: Step = { day: n, message: `c${n}` }
@@ -217,15 +233,19 @@ describe('renames', () => {
       if (what < 2) {
         const path = free()
         step.write = { [path]: page(`file${++made}`) }
+        past.set(path, [`c${n}`, ...(past.get(path) ?? [])])
       } else if (what < 6) {
         const path = pick()
         step.write = { [path]: edited(files.get(path)!) }
+        past.set(path, [`c${n}`, ...past.get(path)!])
       } else if (what < 9) {
         const [from, to] = [pick(), free()]
         step.move = [[from, to]]
         if (random(2)) step.write = { [to]: edited(files.get(from)!) }
         files.set(to, files.get(from)!)
         files.delete(from)
+        past.set(to, [`c${n}`, ...past.get(from)!])
+        past.delete(from)
       } else {
         const path = pick()
         step.remove = [path]
@@ -237,6 +257,7 @@ describe('renames', () => {
     repository(fixture.dir, steps)
     const { subjects } = ask(fixture.dir)
     let renames = 0
+    let reused = 0
     for (const path of files.keys()) {
       const log = git(
         fixture.dir,
@@ -249,11 +270,134 @@ describe('renames', () => {
         path
       )
       renames += log.match(/^R\d/gm)?.length ?? 0
-      const expected = log.match(/^c\d+$/gm)
+      const expected = past.get(path)!
       expect({ path, commits: await subjects(path) }).toEqual({ path, commits: expected })
+      // Git goes on from a new file to the one that had its name before.
+      const followed = log.match(/^c\d+$/gm)!
+      expect(followed.slice(0, expected.length)).toEqual(expected)
+      if (followed.length > expected.length) reused++
     }
     // Or it would have compared the easy part only.
     expect(renames).toBeGreaterThan(20)
+    expect(reused).toBeGreaterThan(0)
+  })
+})
+
+describe('merges', () => {
+  fixtureTest('count when they made what no side had', async ({ fixture }) => {
+    repository(fixture.dir, [
+      { day: 1, write: { 'a.md': page('a') } },
+      { day: 2, branch: 'fix', by: 'Bob <bob@example.com>', write: { 'a.md': page('a', 'fix') } },
+      { day: 3, write: { 'a.md': page('a', 'main') } },
+      {
+        day: 6,
+        by: 'Merger <m@example.com>',
+        merge: 'fix',
+        write: { 'a.md': page('a', 'main and fix'), 'new.md': page('new') }
+      }
+    ])
+    const { info, subjects } = ask(fixture.dir)
+    expect(await subjects('a.md')).toEqual(['day 6', 'day 3', 'day 2', 'day 1'])
+    // Merging is not writing, except for a file that nobody else wrote.
+    expect(await info('a.md')).toEqual({
+      created: day(1),
+      updated: day(6),
+      authors: [
+        { name: 'Ada', commits: 2 },
+        { name: 'Bob', commits: 1 }
+      ]
+    })
+    // This one was taken for a file that is not committed.
+    expect(await info('new.md')).toEqual({
+      created: day(6),
+      updated: day(6),
+      authors: [{ name: 'Merger', commits: 1 }]
+    })
+  })
+
+  fixtureTest('leave out an edit they threw away', async ({ fixture }) => {
+    repository(fixture.dir, [
+      { day: 1, write: { 'a.md': page('a'), 'b.md': page('b') } },
+      { day: 5, branch: 'fix', write: { 'a.md': page('a', 'fix'), 'b.md': page('b', 'fix') } },
+      { day: 3, write: { 'a.md': page('a', 'main') } },
+      { day: 6, merge: 'fix', write: { 'a.md': page('a', 'main'), 'b.md': page('b', 'fix') } }
+    ])
+    const { subjects } = ask(fixture.dir)
+    expect(await subjects('a.md')).toEqual(['day 3', 'day 1'])
+    expect(await subjects('b.md')).toEqual(['day 5', 'day 1'])
+  })
+
+  fixtureTest('bring in another repository, as git subtree does', async ({ fixture }) => {
+    const lib = { branch: 'lib', orphan: true, by: 'Bob <bob@example.com>' }
+    repository(fixture.dir, [
+      { day: 2, write: { 'README.md': page('ours') } },
+      { day: 1, ...lib, write: { 'README.md': page('theirs') } },
+      { day: 4, ...lib, write: { 'README.md': page('theirs', 'edit') } },
+      { day: 5, merge: 'lib', write: { 'lib/README.md': page('theirs', 'edit') } },
+      // And its later commits, as `git subtree pull` does.
+      { day: 7, ...lib, write: { 'README.md': page('theirs', 'edit again') } },
+      { day: 8, merge: 'lib', write: { 'lib/README.md': page('theirs', 'edit again') } }
+    ])
+    const { info } = ask(fixture.dir)
+    expect(await info('lib/README.md')).toEqual({
+      created: day(1),
+      updated: day(7),
+      authors: [{ name: 'Bob', commits: 3 }]
+    })
+    // Of the same name there, and another file.
+    expect(await info('README.md')).toEqual({
+      created: day(2),
+      updated: day(2),
+      authors: [{ name: 'Ada', commits: 1 }]
+    })
+  })
+
+  fixtureTest('agree with git on histories made at random', async ({ fixture }) => {
+    let seed = 20261230
+    const random = (n: number): number => {
+      seed = (Math.imul(seed, 1103515245) + 12345) >>> 0
+      return Math.floor((seed / 2 ** 32) * n)
+    }
+    const names = Array.from({ length: 8 }, (_, i) => `f${i}.md`)
+    const steps: Step[] = [
+      { day: 1, message: 'c1', write: Object.fromEntries(names.map(name => [name, page(name)])) }
+    ]
+    const main = new Map(names.map(name => [name, page(name)]))
+    const edit = (step: Step, files: Map<string, string>): void => {
+      const name = names[random(names.length)]!
+      files.set(name, page(name, step.message))
+      step.write = { [name]: files.get(name)! }
+      steps.push(step)
+    }
+    let n = 1
+    for (let round = 0; round < 40; round++) {
+      const branch = `b${round}`
+      const side = new Map(main)
+      const base = new Map(main)
+      for (let k = random(3); k >= 0; k--) edit({ day: ++n, message: `c${n}`, branch }, side)
+      for (let k = random(3); k > 0; k--) edit({ day: ++n, message: `c${n}` }, main)
+      const merge: Step = { day: ++n, message: `c${n}`, merge: branch, write: {} }
+      for (const name of names) {
+        const [ours, theirs] = [main.get(name)!, side.get(name)!]
+        if (theirs === base.get(name)) continue
+        // Changed on one side, or on both and then solved in one of three ways.
+        const both = [ours, theirs, page(name, merge.message)]
+        main.set(name, ours === base.get(name) ? theirs : both[random(3)]!)
+        merge.write![name] = main.get(name)!
+      }
+      steps.push(merge)
+    }
+    repository(fixture.dir, steps)
+    const { subjects } = ask(fixture.dir)
+    for (const path of names) {
+      const expected = git(fixture.dir, 'log', '--date-order', '--format=%s', '--', path).split(
+        '\n'
+      )
+      expect({ path, commits: await subjects(path) }).toEqual({ path, commits: expected })
+    }
+    // Or no merge was of the hard kind.
+    const merges = git(fixture.dir, 'log', '--merges', '--format=%s', '--', ...names).split('\n')
+    expect(merges.length).toBeGreaterThan(5)
   })
 })
 
@@ -365,10 +509,13 @@ describe('a history that is not all here', () => {
       { day: 6, merge: 'side', write: { 'a.md': page('main', 'side') } }
     ])
     git(fixture.dir, 'clone', '-q', '--depth=3', pathToFileURL(from).href, 'to')
-    expect((await ask(from).info('a.md')).updated).toEqual(day(4))
-    const cut = ask(join(fixture.dir, 'to'))
+    // The merge itself is newer than both, so leave it out.
+    const ignore: GitOptions['ignore'] = ({ subject }) => subject === 'day 6'
+    expect((await ask(from, { ignore }).info('a.md')).updated).toEqual(day(4))
+    const cut = ask(join(fixture.dir, 'to'), { ignore })
     expect(await cut.subjects('a.md')).toEqual(['day 3'])
     expect((await cut.info('a.md')).updated).toBeUndefined()
+    expect((await ask(join(fixture.dir, 'to')).info('a.md')).updated).toEqual(day(6))
   })
 
   fixtureTest('is right as soon as it is fetched', async ({ fixture }) => {

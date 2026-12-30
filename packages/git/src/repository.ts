@@ -1,16 +1,18 @@
 import { existsSync } from 'node:fs'
 import { readFile, realpath } from 'node:fs/promises'
-import { dirname, extname, join, relative, resolve, sep } from 'node:path'
-import { historyOf, readLog, run, type Log, type LogEntry } from './log.ts'
+import { dirname, join, relative, resolve, sep } from 'node:path'
+import { extensionOf, historyOf, readLog, run, type Log, type LogEntry } from './log.ts'
 
 export interface FileHistory {
   /** Newest first. */
   commits: LogEntry[]
   /**
-   * What a shallow clone hides: nothing, the older part (`start`), or the
-   * newest change as well (`all`).
+   * How many of those are newer than anything hidden. After them there may be
+   * a commit nobody can see here.
    */
-  hidden: 'nothing' | 'start' | 'all'
+  sure: number
+  /** Why the first commit of the file is not known. Undefined when it is. */
+  hidden: 'shallow' | undefined
 }
 
 interface State {
@@ -43,30 +45,28 @@ export class Repository {
   async history(file: string): Promise<FileHistory> {
     const state = await this.#current()
     // Nothing committed yet, which hides nothing.
-    if (state.head === undefined) return { commits: [], hidden: 'nothing' }
+    if (state.head === undefined) return { commits: [], sure: 0, hidden: undefined }
 
-    const extension = extname(file).slice(1).toLowerCase()
+    const path = relative(this.root, file).split(sep).join('/')
+    const extension = extensionOf(path)
     const family = FAMILIES.find(list => list.includes(extension)) ?? [extension]
     const key = family.join()
     let reading = state.logs.get(key)
     if (reading === undefined) {
-      reading = readLog(this.root, family.map(matching), state.partial)
+      reading = readLog(this.root, state.head, family, state.partial)
       state.logs.set(key, reading)
     }
     const log = await reading
 
-    const path = relative(this.root, file).split(sep).join('/')
-    // macOS may hand back a name in another Unicode form than git stores.
-    const name = log.changes.has(path) ? path : path.normalize('NFC')
-    const all = historyOf(log, name).map(at => log.commits[at]!)
+    const all = historyOf(log, committedName(log, path)).map(at => log.commits[at]!)
     // Git shows the oldest commits of a shallow clone as if they had created
     // every file. Whether they touched this one at all, nobody can tell.
     const edge = all.findIndex(commit => state.shallow.has(commit.hash))
-    if (edge === -1) return { commits: all, hidden: 'nothing' }
-    return {
-      commits: all.filter(commit => !state.shallow.has(commit.hash)),
-      hidden: edge === 0 ? 'all' : 'start'
+    if (edge !== -1) {
+      const commits = all.filter(commit => !state.shallow.has(commit.hash))
+      return { commits, sure: edge, hidden: 'shallow' }
     }
+    return { commits: all, sure: all.length, hidden: undefined }
   }
 
   async #current(): Promise<State> {
@@ -97,7 +97,12 @@ export class Repository {
         : []
     const last = await before?.catch(() => undefined)
     if (last && last.head === head && last.shallow.size === shallow.length) return last
-    return { head, shallow: new Set(shallow), partial: partial !== undefined, logs: new Map() }
+    return {
+      head,
+      shallow: new Set(shallow),
+      partial: partial !== undefined,
+      logs: new Map()
+    }
   }
 }
 
@@ -111,10 +116,10 @@ async function optional(output: Promise<string>): Promise<string | undefined> {
   }
 }
 
-/** Every file with an extension, wherever it is and however it is written. */
-function matching(extension: string): string {
-  const name = extension === '' ? '*' : `*.${extension.replace(/[^\p{L}\p{N}_-]/gu, '?')}`
-  return `:(top,glob,icase)**/${name}`
+/** The name git has for a file on disk. */
+function committedName({ files }: Log, path: string): string {
+  // macOS may hand back a name in another Unicode form than git stores.
+  return files.has(path) ? path : path.normalize('NFC')
 }
 
 const repositories = new Map<string, Repository>()

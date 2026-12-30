@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process'
+import { posix } from 'node:path'
 
 /** A person, as git names them. `.mailmap` is applied. */
 export interface Person {
@@ -15,20 +16,35 @@ export interface LogEntry {
   subject: string
   /** The author first, then everyone named by a `Co-authored-by:` line. */
   authors: Person[]
+  /** It has more than one parent. */
+  merge: boolean
+}
+
+/** A file as one commit has it. `blob` is git's id for the content. */
+export interface Version {
+  path: string
+  blob: string
 }
 
 /** What one commit did to one path. */
 export interface Change {
   /** The commit's place in the log. The newest is 0. */
   at: number
-  kind: 'added' | 'edited' | 'gone' | 'renamed'
-  /** Where a renamed file was before. */
-  from?: string
+  /** The content it left there. Empty when it left none. */
+  blob: string
+  /**
+   * What that was made from, in each parent that had it. Empty for a new file,
+   * and for the old name of one that moved.
+   */
+  from: Version[]
 }
 
 export interface Log {
   commits: LogEntry[]
+  /** By path, newest first. */
   changes: Map<string, Change[]>
+  /** The files of the newest commit, and their content. */
+  files: Map<string, string>
 }
 
 /** Git could not be run, or refused. `message` is its own. */
@@ -85,46 +101,75 @@ const FIELDS = [
 ]
 
 /**
- * Every commit that touched a file matching `pathspec`, newest first.
+ * Every commit that touched a file with one of these extensions, newest first.
  *
  * One walk for all of them: asking git about each file, as `git log --follow`
  * has to, walks the whole history once per document.
+ *
+ * With `exact`, only a file that moved unchanged is followed, which takes no
+ * file contents to see.
  */
 export async function readLog(
   root: string,
-  pathspec: readonly string[],
-  exactRenames: boolean
+  head: string,
+  extensions: readonly string[],
+  exact: boolean
 ): Promise<Log> {
-  const output = await run(root, [
-    // Somebody's own settings must not change the answer. `log.showRoot=false`
-    // leaves out the files of the first commit, which is where most were made.
-    '-c',
-    'log.showRoot=true',
-    '-c',
-    'log.showSignature=false',
-    '-c',
-    'log.follow=false',
-    'log',
-    '--no-ext-diff',
-    '--no-notes',
-    '--encoding=UTF-8',
-    // Parents after children even where a clock was wrong, so "newer" can be
-    // read from the order.
-    '--date-order',
-    '-z',
-    '--name-status',
-    exactRenames ? '-M100%' : '-M',
-    `--format=%x01${FIELDS.join('%x00')}%x03`,
-    'HEAD',
-    '--',
-    ...pathspec
+  const [output, tree] = await Promise.all([
+    run(root, [
+      // Somebody's own settings must not change the answer. `log.showRoot=false`
+      // leaves out the files of the first commit, which is where most were made.
+      '-c',
+      'log.showRoot=true',
+      '-c',
+      'log.showSignature=false',
+      '-c',
+      'log.follow=false',
+      'log',
+      '--no-ext-diff',
+      '--no-notes',
+      '--encoding=UTF-8',
+      // Parents after children even where a clock was wrong, so "newer" can be
+      // read from the order.
+      '--date-order',
+      '-z',
+      '--raw',
+      '--no-abbrev',
+      // What a merge made that none of its parents had. Without it a file that
+      // came in with `git subtree add`, or while solving a conflict, was in no
+      // commit at all.
+      '-c',
+      '--combined-all-paths',
+      exact ? '-M100%' : '-M',
+      `--format=%x01${FIELDS.join('%x00')}%x03`,
+      head,
+      '--',
+      ...extensions.map(matching)
+    ]),
+    run(root, ['ls-tree', '-r', '-z', '--full-tree', head])
   ])
-  return parseLog(output)
+  const log = parseLog(output)
+  for (const line of tree.split('\0')) {
+    const [, blob, path] = /^\d+ blob ([0-9a-f]+)\t([\s\S]+)$/.exec(line) ?? []
+    if (path !== undefined && extensions.includes(extensionOf(path))) log.files.set(path, blob!)
+  }
+  return log
+}
+
+export function extensionOf(path: string): string {
+  return posix.extname(path).slice(1).toLowerCase()
+}
+
+/** Every file with an extension, wherever it is and however it is written. */
+function matching(extension: string): string {
+  const name = extension === '' ? '*' : `*.${extension.replace(/[^\p{L}\p{N}_-]/gu, '?')}`
+  return `:(top,glob,icase)**/${name}`
 }
 
 /** A commit starts with a byte no status does, so a file name cannot look like one. */
 const COMMIT = /^\n?\x01([0-9a-f]{40,64})$/
-const STATUS = /^\n?([A-Z])\d*$/
+/** `:mode mode id id M`, with one more colon, mode, id and letter for each more parent. */
+const CHANGE = /^\n?(:+)([0-9a-f ]+) ([A-Z]+)\d*$/
 
 export function parseLog(output: string): Log {
   const commits: LogEntry[] = []
@@ -134,6 +179,9 @@ export function parseLog(output: string): Log {
     if (list) list.push(change)
     else changes.set(path, [change])
   }
+
+  // Files a merge has under a name that not every parent knew.
+  const strays: { path: string; change: Change }[] = []
 
   const tokens = output.split('\0')
   let i = 0
@@ -148,24 +196,65 @@ export function parseLog(output: string): Log {
         date: new Date(Number(committed) * 1000),
         authored: new Date(Number(authored) * 1000),
         subject: subject ?? '',
-        authors: [{ name: name ?? '', email: email ?? '' }, ...coauthors(others ?? '')]
+        authors: [{ name: name ?? '', email: email ?? '' }, ...coauthors(others ?? '')],
+        merge: false
       })
       continue
     }
-    const status = STATUS.exec(token)?.[1]
-    if (status === undefined) continue
+    const [, colons, numbers, letters] = CHANGE.exec(token) ?? []
+    if (colons === undefined) continue
     const at = commits.length - 1
-    const path = tokens[i++]!
-    if (status === 'R' || status === 'C') {
-      const to = tokens[i++]!
-      if (status === 'R') note(path, { at, kind: 'gone' })
-      note(to, { at, kind: 'renamed', from: path })
-    } else {
-      note(path, { at, kind: status === 'A' ? 'added' : status === 'D' ? 'gone' : 'edited' })
-    }
+    const parents = colons.length
+    // As many modes as ids, and the last of each is the commit's own.
+    const ids = numbers!.split(' ').slice(parents + 1)
+    const moved = letters === 'R'
+    // A merge names the file in every parent, and then where it is now.
+    const names = tokens.slice(i, i + (parents > 1 ? parents + 1 : moved ? 2 : 1))
+    i += names.length
+    const path = names.at(-1)!
+    const from = ids
+      .slice(0, parents)
+      .map((blob, n) => ({ path: names[n]!, blob }))
+      .filter(({ blob }) => !NONE.test(blob))
+    const blob = NONE.test(ids[parents]!) ? '' : ids[parents]!
+    const change = { at, blob, from }
+    note(path, change)
+    if (blob !== '' && from.length < parents && parents > 1) strays.push({ path, change })
+    if (moved) note(names[0]!, { at, blob: '', from: [] })
+    if (parents > 1) commits[at]!.merge = true
   }
-  return { commits, changes }
+  findOrigins(strays, changes)
+  return { commits, changes, files: new Map() }
 }
+
+/**
+ * Where a merge that put a file in another place took it from.
+ *
+ * `git subtree add` puts the README of another repository in `docs/README.md`.
+ * There is one in the root as well, so git sees no move, and the file would be
+ * as old as that merge.
+ */
+function findOrigins(
+  strays: readonly { path: string; change: Change }[],
+  changes: ReadonlyMap<string, readonly Change[]>
+): void {
+  if (strays.length === 0) return
+  const made = new Map(strays.map(({ change }) => [change.blob, [] as (Version & Change)[]]))
+  for (const [path, list] of changes) {
+    for (const change of list) made.get(change.blob)?.push({ ...change, path })
+  }
+  for (const { path, change } of strays) {
+    if (change.from.some(({ blob }) => blob === change.blob)) continue
+    const [origin] = made
+      .get(change.blob)!
+      .filter(from => from.at > change.at && from.path !== path)
+      .sort((a, b) => a.at - b.at)
+    if (origin) change.from.push({ path: origin.path, blob: origin.blob })
+  }
+}
+
+/** The id of a file that is not there. */
+const NONE = /^0+$/
 
 function coauthors(trailers: string): Person[] {
   return trailers
@@ -178,35 +267,42 @@ function coauthors(trailers: string): Person[] {
 }
 
 /**
- * The commits that made one file what it is, newest first, through renames.
+ * The commits that made one file what it is, through renames and merges.
  *
- * Numbers into `log.commits`.
+ * Numbers into `log.commits`, newest first.
+ *
+ * Followed by content, from what the file holds now to what that was made
+ * from. The name alone is not enough: an edit on a branch that a merge threw
+ * away was taken for the last change, and so was one to a README of another
+ * repository that was merged into a folder of this one.
  */
-export function historyOf({ changes }: Log, path: string): number[] {
-  const found: number[] = []
-  let current = path
-  let after = -1
-  for (;;) {
-    let moved: Change | undefined
-    for (const change of changes.get(current) ?? []) {
-      if (change.at <= after || change.kind === 'gone') continue
-      found.push(change.at)
-      if (change.kind === 'renamed') {
-        moved = change
-        break
-      }
+export function historyOf({ commits, changes, files }: Log, path: string): number[] {
+  const found = new Set<number>()
+  const seen = new Set<Change>()
+  const next: (Version & { after: number })[] = []
+  const now = files.get(path)
+  if (now !== undefined) next.push({ path, blob: now, after: -1 })
+  for (let version; (version = next.pop());) {
+    const { path, blob, after } = version
+    const all = changes.get(path) ?? []
+    const change = all.find(({ at, blob: left }) => at > after && left === blob)
+    if (change === undefined || seen.has(change)) continue
+    seen.add(change)
+    const { at, from } = change
+    // A merge that took the file as one side had it did not change it, though
+    // git lists it when the other side knew it by another name.
+    const taken = commits[at]!.merge && from.some(parent => parent.blob === blob)
+    if (!taken) found.add(at)
+    if (from.length > 0) {
+      next.push(...from.map(parent => ({ ...parent, after: at })))
+      continue
     }
-    if (moved?.from === undefined) break
-    // Somebody may have edited the file under its old name on another branch,
-    // merged after the rename. Those edits are this file's too, unless a new
-    // file has taken the name since.
-    const at = moved.at
-    const since = (changes.get(moved.from) ?? []).filter(change => change.at <= at)
-    if (since.every(change => change.kind === 'edited' || change.kind === 'gone')) {
-      for (const change of since) if (change.kind === 'edited') found.push(change.at)
+    // Deleted and put back, it is the same file. A new one under the name of
+    // one that moved away is not.
+    const before = all.find(other => other.at > at)
+    if (before?.blob === '' && before.from.length > 0) {
+      next.push(...before.from.map(parent => ({ ...parent, after: before.at })))
     }
-    current = moved.from
-    after = at
   }
-  return [...new Set(found)].sort((a, b) => a - b)
+  return [...found].sort((a, b) => a - b)
 }
