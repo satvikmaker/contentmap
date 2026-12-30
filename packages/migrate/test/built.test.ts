@@ -984,6 +984,43 @@ export default defineConfig({ content: [posts] })
 })
 
 describe('contentlayer', () => {
+  fixtureTest('keeps a pattern and a directory that are worked out', async ({ fixture }) => {
+    // The pattern was left out, and the build stopped on a collection with no
+    // `include`. The directory became `content`, whatever it had been.
+    const built = await migrateAndBuild(
+      fixture,
+      'contentlayer2',
+      `import { defineDocumentType, makeSource } from 'contentlayer2/source-files'
+import { join } from 'node:path'
+const folder = 'posts'
+const Post = defineDocumentType(() => ({
+  name: 'Post', filePathPattern: \`\${folder}/**/*.yaml\`, contentType: 'data',
+  fields: { title: { type: 'string', required: true } }
+}))
+export default makeSource({ contentDirPath: join('src', 'data'), documentTypes: [Post] })
+`,
+      { 'src/data/posts/a.yaml': 'title: A\n', 'src/data/pages/b.yaml': 'title: B\n' }
+    )
+    expect(built.errors, built.report).toBe(0)
+    expect(built.documents('posts')).toMatchObject([{ title: 'A' }])
+    expect(built.documents('posts')).toHaveLength(1)
+    expect(built.result.notes.filter(each => each.kind === 'manual')).toEqual([])
+
+    // A name from inside the function would not be there to read.
+    const { config, notes } = migrate(
+      `import { defineDocumentType, makeSource } from 'contentlayer2/source-files'
+const Post = defineDocumentType(() => {
+  const folder = 'posts'
+  return { name: 'Post', filePathPattern: folder + '/*.md', fields: {} }
+})
+export default makeSource({ contentDirPath: 'content', documentTypes: [Post] })
+`,
+      'contentlayer2'
+    )
+    expect(config).not.toContain('folder')
+    expect(notes.find(each => each.subject === 'filePathPattern')?.kind).toBe('manual')
+  })
+
   fixtureTest('hands a resolver its dates as strings', async ({ fixture }) => {
     // contentlayer made an ISO string of every date before it ran a resolver.
     // The report said a resolver got a document of the shape contentlayer

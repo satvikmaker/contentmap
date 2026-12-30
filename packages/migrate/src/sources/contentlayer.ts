@@ -1,11 +1,18 @@
 import { posix } from 'node:path'
 import { pluralize, singularize } from 'inflection'
-import { isBoundWithin, isNameBound, isReference, topLevelBindings } from '../carry.ts'
+import {
+  freeIdentifiers,
+  isBoundWithin,
+  isNameBound,
+  isReference,
+  topLevelBindings
+} from '../carry.ts'
 import {
   BLANK_DATE,
   propertyKey,
   reindent,
   UNFILLED_DEFAULT,
+  type Code,
   type CollectionPlan,
   type ConfigProp,
   type EmitPlan,
@@ -197,8 +204,9 @@ export function migrateContentlayer(file: ts.SourceFile): EmitPlan {
     : undefined
 
   const dirExpr = options && prop(options, 'contentDirPath')
-  const contentDir = stringOf(dirExpr) ?? 'content'
-  if (dirExpr && stringOf(dirExpr) === undefined) {
+  const contentDir = workedOut(dirExpr) ?? 'content'
+  if (dirExpr) carry.push(dirExpr)
+  if (dirExpr && workedOut(dirExpr) === undefined) {
     notes.push({
       kind: 'manual',
       subject: 'contentDirPath',
@@ -236,9 +244,10 @@ export function migrateContentlayer(file: ts.SourceFile): EmitPlan {
     const sink: Sink = { key, notes, carry, install, self: object, typeField }
 
     const pattern = prop(object, 'filePathPattern')
-    const include = stringOf(pattern)
-    if (include !== undefined) {
+    const include = workedOut(pattern)
+    if (pattern && include !== undefined) {
       plan.include = include
+      carry.push(pattern)
     } else {
       notes.push({
         kind: 'manual',
@@ -391,6 +400,19 @@ export function migrateContentlayer(file: ts.SourceFile): EmitPlan {
     // A resolver declared on its own reads its lists the same way.
     vocabulary: { names: new Set(), rewrite: withoutListInternals }
   }
+}
+
+/**
+ * A path as it was written: its value, or the code that works it out. Undefined
+ * when that code reads a name from inside a function, which stays behind.
+ */
+function workedOut(node: ts.Expression | undefined): string | Code | undefined {
+  const value = stringOf(node)
+  if (!node || value !== undefined) return value
+  let statement: ts.Node = node
+  while (!ts.isSourceFile(statement.parent)) statement = statement.parent
+  const isLocal = [...freeIdentifiers(node)].some(name => isNameBound(name, node, statement))
+  return isLocal ? undefined : { code: text(node) }
 }
 
 /**
@@ -1309,7 +1331,7 @@ function otherOptions(
 function contentDirExclude(
   file: ts.SourceFile,
   options: ts.ObjectLiteralExpression | undefined,
-  contentDir: string,
+  contentDir: string | Code,
   notes: Note[]
 ): string[] | undefined {
   const expr = options && prop(options, 'contentDirExclude')
@@ -1317,7 +1339,7 @@ function contentDirExclude(
     // contentlayer's default list. The rest of it is dot directories, which
     // contentmap's globs never enter, but `contentDirPath: '.'` with `**` in a
     // pattern read the README of every installed package as a post.
-    const isRoot = posix.normalize(`${contentDir}/`) === './'
+    const isRoot = typeof contentDir === 'string' && posix.normalize(`${contentDir}/`) === './'
     return isRoot ? ['node_modules/**'] : undefined
   }
   const paths = resolveArray(file, expr)?.elements.map(element => stringOf(element))
