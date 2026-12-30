@@ -1955,6 +1955,8 @@ export class Builder {
       this.#recordsIn.set(refKey(collection.name, file.relativePath), records.length)
     }
     const meta = metaFor(file, collection.directory ?? '')
+    // In a list, the first item with the key is not the one that is wrong.
+    const located = many ? '' : file.content
     const out: ParsedDocument[] = []
     const leftOut: string[] = []
 
@@ -1991,7 +1993,7 @@ export class Builder {
           for (const issue of result.issues) {
             // A validator reports the field path but knows nothing about the
             // file, so locate the key ourselves to get a caret on the line.
-            const at = issue.path ? findKeyPosition(file.content, issue.path) : undefined
+            const at = issue.path ? findKeyPosition(located, issue.path) : undefined
             diagnostics.add({
               code: 'CM_VALIDATION',
               // fail => error (build stops). warn/skip => warning (build
@@ -2016,7 +2018,7 @@ export class Builder {
       } else {
         reportUnknownFields(raw, result.value, injectedBody, {
           file: file.relativePath,
-          source: file.content,
+          source: located,
           schema: collection.schema,
           collection: collection.name,
           documentId: id,
