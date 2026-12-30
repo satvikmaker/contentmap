@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, symlinkSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, renameSync, symlinkSync } from 'node:fs'
 import { delimiter, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -454,6 +454,15 @@ describe('where a file is', () => {
     const { subjects } = ask(fixture.dir)
     for (const path of possible)
       expect([path, await subjects(path)]).toEqual([path, ['day 2', 'day 1']])
+  })
+
+  fixtureTest('may differ in case from what git has', async ({ fixture }) => {
+    repository(fixture.dir, [{ day: 1, write: { 'Post.md': 'a' } }])
+    renameSync(join(fixture.dir, 'Post.md'), join(fixture.dir, 'post.md'))
+    // Git calls this clean on macOS and Windows, so there is nothing to commit.
+    const same = existsSync(join(fixture.dir, 'POST.md'))
+    expect(git(fixture.dir, 'status', '--porcelain') === '').toBe(same)
+    expect((await ask(fixture.dir).info('post.md')).created).toEqual(same ? day(1) : undefined)
   })
 
   fixtureTest('may be a submodule, a worktree or behind a link', async ({ fixture }) => {

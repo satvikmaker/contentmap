@@ -21,6 +21,8 @@ interface State {
   shallow: ReadonlySet<string>
   /** File contents are fetched from the server when asked for. */
   partial: boolean
+  /** Names that differ in case only are one file here, as on macOS and Windows. */
+  ignoreCase: boolean
   logs: Map<string, Promise<Log>>
 }
 
@@ -58,7 +60,7 @@ export class Repository {
     }
     const log = await reading
 
-    const { found, made } = historyOf(log, committedName(log, path))
+    const { found, made } = historyOf(log, committedName(log, path, state.ignoreCase))
     const all = found.map(at => log.commits[at]!)
     // Git shows the oldest commits of a shallow clone as if they had created
     // every file. Whether they touched this one at all, nobody can tell.
@@ -89,7 +91,7 @@ export class Repository {
         run(this.root, [
           'config',
           '--get-regexp',
-          '^(extensions\\.partialclone|remote\\..*\\.promisor)$'
+          '^(extensions\\.partialclone|remote\\..*\\.promisor|core\\.ignorecase)$'
         ])
       )
     ])
@@ -104,6 +106,7 @@ export class Repository {
       head,
       shallow: new Set(shallow),
       partial: /^(?:extensions|remote)\./m.test(config),
+      ignoreCase: /^core\.ignorecase true$/m.test(config),
       logs: new Map()
     }
   }
@@ -120,9 +123,16 @@ async function optional(output: Promise<string>): Promise<string | undefined> {
 }
 
 /** The name git has for a file on disk. */
-function committedName({ files }: Log, path: string): string {
+function committedName({ files }: Log, path: string, ignoreCase: boolean): string {
+  if (files.has(path)) return path
   // macOS may hand back a name in another Unicode form than git stores.
-  return files.has(path) ? path : path.normalize('NFC')
+  const composed = path.normalize('NFC')
+  if (files.has(composed) || !ignoreCase) return composed
+  // Renamed from `Post.md` to `post.md` in the Finder, which git does not
+  // notice there: nothing is left to commit, and the page had no dates.
+  const folded = composed.toLowerCase()
+  for (const name of files.keys()) if (name.toLowerCase() === folded) return name
+  return composed
 }
 
 const repositories = new Map<string, Repository>()
