@@ -1,4 +1,4 @@
-import { Marked, type MarkedExtension } from 'marked'
+import { Marked, type MarkedExtension, type Token } from 'marked'
 import type { Renderer, RenderInput } from 'contentmap'
 
 export interface MarkdownOptions {
@@ -124,7 +124,7 @@ function headingIdExtension(): Required<Pick<MarkedExtension, 'renderer' | 'hook
     },
     renderer: {
       heading(token) {
-        const text = stripInline(token.text)
+        const text = textOf(token.tokens).trim()
         const id = uniqueSlug(text, seen)
         // `this.parser` renders inline markup inside the heading.
         const inner = (
@@ -136,22 +136,47 @@ function headingIdExtension(): Required<Pick<MarkedExtension, 'renderer' | 'hook
   }
 }
 
-/** Remove inline markdown so a heading slug matches its visible text. */
-function stripInline(text: string): string {
+/**
+ * A heading as a reader sees it, for its id.
+ *
+ * Read from the tokens. Deleting every `*`, `_` and `~` from the source took
+ * the underscores out of `snake_case` with the emphasis marks, and left the
+ * tags of inline HTML in: `Press <kbd>Esc</kbd>` got the id
+ * `press-kbdesckbd`.
+ */
+function textOf(tokens: readonly Token[]): string {
+  let text = ''
+  for (const token of tokens) {
+    if (token.type === 'html') continue
+    if (token.type === 'br') text += ' '
+    else if (token.type === 'text' || token.type === 'escape' || token.type === 'codespan') {
+      text += decodeEntities((token as { text: string }).text)
+    } else if (token.type === 'image') text += (token as { text: string }).text
+    else if ('tokens' in token && token.tokens) text += textOf(token.tokens)
+    // An extension's own token. What it renders may say everything twice, as
+    // KaTeX does, so its source it is.
+    else text += token.raw.replace(/[*~`]/g, '')
+  }
   return text
-    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .replace(/[*_~`]/g, '')
-    .trim()
 }
 
 function slugify(text: string): string {
-  return text
-    .normalize('NFKD')
-    .toLowerCase()
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^\p{L}\p{N}\s-]/gu, '')
-    .trim()
-    .replace(/\s+/g, '-')
+  return (
+    text
+      .normalize('NFKD')
+      .toLowerCase()
+      .replace(/[\u0300-\u036f]/g, '')
+      // Put back together what NFKD took apart: it splits a Korean syllable into
+      // its letters, and a link typed by hand no longer matched the id.
+      .normalize('NFC')
+      // What picks an emoji's style is a mark too, and invisible in a link.
+      .replace(/[\ufe00-\ufe0f]/g, '')
+      // Other marks stay (Mn, Mc). In Hindi, Thai or Japanese they are vowels
+      // and consonants, and without them the id is a different word.
+      .replace(/[^\p{L}\p{Mn}\p{Mc}\p{N}\s_-]/gu, '')
+      .trim()
+      .replace(/\s+/g, '-')
+  )
 }
 
 /**

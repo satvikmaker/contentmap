@@ -116,13 +116,22 @@ export function htmlToHeadings(html: string): Heading[] {
  * lowercase, strip punctuation, spaces to hyphens, numeric suffix on collision.
  */
 export function slugify(text: string): string {
-  return text
-    .normalize('NFKD')
-    .toLowerCase()
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^\p{L}\p{N}\s-]/gu, '')
-    .trim()
-    .replace(/\s+/g, '-')
+  return (
+    text
+      .normalize('NFKD')
+      .toLowerCase()
+      .replace(/[\u0300-\u036f]/g, '')
+      // Put back together what NFKD took apart: it splits a Korean syllable into
+      // its letters, and a link typed by hand no longer matched the id.
+      .normalize('NFC')
+      // What picks an emoji's style is a mark too, and invisible in a link.
+      .replace(/[\ufe00-\ufe0f]/g, '')
+      // Other marks stay (Mn, Mc). In Hindi, Thai or Japanese they are vowels
+      // and consonants, and without them the id is a different word.
+      .replace(/[^\p{L}\p{Mn}\p{Mc}\p{N}\s_-]/gu, '')
+      .trim()
+      .replace(/\s+/g, '-')
+  )
 }
 
 function uniqueSlug(text: string, seen: Map<string, number>): string {

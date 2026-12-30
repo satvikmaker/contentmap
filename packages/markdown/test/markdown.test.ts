@@ -70,6 +70,21 @@ describe('table of contents', () => {
     )
   })
 
+  it.each([
+    // The marks of emphasis were deleted wherever they stood, so the id of
+    // `snake_case` was `snakecase`, and tags were kept as if they were words.
+    ['The `snake_case` option', 'the-snake_case-option'],
+    ['A snake_case word and _emphasis_', 'a-snake_case-word-and-emphasis'],
+    ['Press <kbd>Esc</kbd>', 'press-esc'],
+    ['**Bold** [link](/x) ~~old~~', 'bold-link-old'],
+    ['ガイド', 'ガイド'],
+    ['Q &amp; A', 'q-a']
+  ])('## %s -> #%s', async (heading, id) => {
+    const c = ctx(`## ${heading}\n`)
+    expect(anchors(await c.markdown())).toEqual([id])
+    expect(flat(await c.toc()).map(entry => entry.id)).toEqual([id])
+  })
+
   it('numbers a repeated heading the way the HTML does', async () => {
     // The setext heading the scanner missed left the ATX one with the bare
     // slug, which the HTML had already given to the first.

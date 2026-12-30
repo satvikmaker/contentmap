@@ -137,6 +137,20 @@ describe('slugify', () => {
   it('keeps non-latin scripts', () => {
     expect(slugify('日本語')).toBe('日本語')
   })
+  it.each([
+    // Without its marks each of these is another word, or none.
+    ['ガイド', 'ガイド'],
+    ['हिन्दी में लिखें', 'हिन्दी-में-लिखें'],
+    ['ภาษาไทยที่นี่', 'ภาษาไทยที่นี่'],
+    // The composed syllables a keyboard types, not the letters NFKD makes.
+    ['한국어 안내', '한국어-안내'],
+    ['snake_case option', 'snake_case-option'],
+    // Marks that say nothing: an emoji's style, and a keycap's frame.
+    ['❤️ Love', 'love'],
+    ['1️⃣ First', '1-first']
+  ])('%s -> %s', (text, id) => {
+    expect(slugify(text)).toBe(id)
+  })
 })
 
 describe('toc', () => {
