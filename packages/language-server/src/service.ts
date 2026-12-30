@@ -10,8 +10,8 @@ import {
   type Hover,
   type Position
 } from 'vscode-languageserver'
-import type { TextDocument } from 'vscode-languageserver-textdocument'
-import { isMap, isScalar, parseDocument } from 'yaml'
+import { TextDocument } from 'vscode-languageserver-textdocument'
+import { isMap, isScalar, parseDocument, visit } from 'yaml'
 import { getLanguageService, type LanguageService } from 'yaml-language-server'
 import { frontmatter, type Region } from './frontmatter.ts'
 import type { Match, Projects, Severity } from './projects.ts'
@@ -93,7 +93,64 @@ export class Frontmatter {
     }
     if (!region) return []
     if (!inside(region, position)) return []
-    return (await this.#yaml.doComplete(region.yaml, position, false)).items
+    return await this.#completeIn(region.yaml, position)
+  }
+
+  /**
+   * What the YAML service offers, made to fit the text around the cursor.
+   *
+   * It reads the document as it is, and a field half typed above another is
+   * one name over two lines to YAML. It then offered fields that are there
+   * already, without saying what to replace: `due-` became `due-due-date:` in
+   * an editor that ends a word at the hyphen. So it is asked about the line
+   * without the word, and the word is what gets replaced.
+   */
+  async #completeIn(yaml: TextDocument, position: Position): Promise<CompletionItem[]> {
+    const { line, character } = position
+    const start = yaml.offsetAt({ line, character: 0 })
+    const text = yaml.getText()
+    const end = start + /^[^\r\n]*/.exec(text.slice(start))![0].length
+    const at = Math.min(start + character, end)
+    const rest = text.slice(at, end)
+
+    if (/(?:^|\s)#/.test(text.slice(start, at))) return []
+    const word = rest.trim() === '' ? WORD.exec(text.slice(start, at))?.[1] : undefined
+    if (word !== undefined) {
+      const from = at - word.length
+      if (insideText(text, from)) return []
+      const without = text.slice(0, from) + text.slice(at)
+      const range = { start: yaml.positionAt(from), end: yaml.positionAt(at) }
+      const asked = TextDocument.create(yaml.uri, 'yaml', yaml.version, without)
+      let { items } = await this.#yaml.doComplete(asked, range.start, false)
+      // It has nothing for a dash with nothing after it and more fields below.
+      if (items.length === 0) ({ items } = await this.#yaml.doComplete(yaml, position, false))
+      return items.flatMap(item => {
+        const newText = item.textEdit?.newText ?? item.insertText ?? item.label
+        // A whole new entry, after a dash that is there already.
+        return newText.startsWith('- ') ? [] : [{ ...item, textEdit: { range, newText } }]
+      })
+    }
+
+    const { items } = await this.#yaml.doComplete(yaml, position, false)
+    return items.flatMap(item => {
+      if (!item.textEdit || !('range' in item.textEdit)) return [item]
+      const { range, newText } = item.textEdit
+      const first = yaml.offsetAt(range.start)
+      let last = Math.min(yaml.offsetAt(range.end), end)
+      // Between two quotes, as an editor types them, only the first was in the
+      // range: `kind: "|"` became `kind: post"`.
+      const quote = text[first]
+      if ((quote === '"' || quote === "'") && last === first + 1 && text[last] === quote) last++
+      let replacement = newText
+      if (/^[ \t]*:(?:\s|$)/.test(text.slice(last, end))) {
+        // Another name for a field that has a value. All required fields at
+        // once make no sense there, and the colon is there already.
+        if (item.kind !== CompletionItemKind.Property) return []
+        replacement = key(item.label)
+      }
+      const replaced = { start: range.start, end: yaml.positionAt(last) }
+      return [{ ...item, textEdit: { range: replaced, newText: replacement } }]
+    })
   }
 
   /**
@@ -204,6 +261,23 @@ function unknownFields(region: Region, matches: readonly Known[]): Diagnostic[] 
       }
     ]
   })
+}
+
+/** A field or a value in a list, up to where it has been typed. */
+const WORD = /^[ \t]*(?:-[ \t]+)*([^\s:#'"[\]{},&*!|>-][^:#'"[\]{},]*)$/
+
+/** In a text that began on a line above, where a word is a word and no field. */
+function insideText(yaml: string, offset: number): boolean {
+  let found = false
+  visit(parseDocument(yaml, { logLevel: 'silent' }), {
+    Scalar: (place, { range, type }) => {
+      if (!range || offset <= range[0] || offset > range[1]) return undefined
+      // Two half typed fields, one above the other, are one key to YAML.
+      found = type !== 'PLAIN' || (place !== 'key' && place !== null)
+      return visit.BREAK
+    }
+  })
+  return found
 }
 
 /** Not a real address: it carries which schema is meant to the function above. */

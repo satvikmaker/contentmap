@@ -1,7 +1,7 @@
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import type { CompletionItem } from 'vscode-languageserver'
+import type { CompletionItem, TextEdit } from 'vscode-languageserver'
 import { TextDocument } from 'vscode-languageserver-textdocument'
 import { describe, expect } from 'vitest'
 import { createBuilder } from '../../contentmap/src/builder.ts'
@@ -98,6 +98,38 @@ describe('completion', () => {
     expect(await labels('---\nkind: |\n---\n')).toEqual(['post', 'note'])
     expect(await labels('---\ntags:\n  - |\n---\n')).toEqual(['news', 'howto'])
     expect((await labels('---\ndraft: |\n---\n')).sort()).toEqual(['false', 'true'])
+  })
+
+  fixtureTest('replaces what is typed, wherever it stands', async ({ fixture }) => {
+    const { complete, labels } = await edit(fixture.dir, {
+      source: CONFIG('', '', SCHEMA.replace('kind:', "'due-date': z.string().optional(), kind:"))
+    })
+    const cases: [text: string, label: string, after: string][] = [
+      // Above another field, which YAML reads as one name over two lines.
+      ['---\ndue-|\ntitle: A\n---\n', 'due-date', '---\ndue-date: \ntitle: A\n---\n'],
+      [
+        '---\ntitle: A\nki|\ndraft: true\n---\n',
+        'kind',
+        '---\ntitle: A\nkind: \ndraft: true\n---\n'
+      ],
+      ['---\nauthor:\n  na|\n  url: x\n---\n', 'name', '---\nauthor:\n  name: \n  url: x\n---\n'],
+      ['---\r\nki|\r\ntitle: A\r\n---\r\n', 'kind', '---\r\nkind: \r\ntitle: A\r\n---\r\n'],
+      // Between the two quotes an editor types.
+      ['---\nkind: "|"\n---\n', 'post', '---\nkind: post\n---\n'],
+      ["---\nkind: '|'\n---\n", 'post', '---\nkind: post\n---\n'],
+      // Another name for a field that has a value.
+      ['---\nda|te: x\n---\n', 'kind', '---\nkind: x\n---\n']
+    ]
+    for (const [text, label, after] of cases) {
+      const found = (await complete(text)).find(i => i.label === label)
+      const document = TextDocument.create('file:///a.md', 'markdown', 1, text.replace('|', ''))
+      expect(TextDocument.applyEdits(document, [found!.textEdit as TextEdit]), text).toBe(after)
+    }
+    // Fields that are there already, a comment, and text over several lines.
+    expect(await labels('---\nki|\ntitle: A\n---\n')).not.toContain('title')
+    expect(await labels('---\n# ki|\n---\n')).toEqual([])
+    expect(await labels('---\ntitle: some\n  te|\n---\n')).toEqual([])
+    expect(await labels('---\ntitle: >-\n  some\n  te|\n---\n')).toEqual([])
   })
 
   fixtureTest('works while the closing fence is still missing', async ({ fixture }) => {
