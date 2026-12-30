@@ -984,6 +984,27 @@ export default defineConfig({ content: [posts] })
 })
 
 describe('contentlayer', () => {
+  fixtureTest('a field it cannot follow may be missing', async ({ fixture }) => {
+    // It "accepts anything", the report says, and zod 4 refuses an object
+    // without the key: every document that left the field out failed.
+    const built = await migrateAndBuild(
+      fixture,
+      'contentlayer2',
+      `import { defineDocumentType, makeSource } from 'contentlayer2/source-files'
+import { heroField } from './fields'
+const Post = defineDocumentType(() => ({
+  name: 'Post', filePathPattern: '*.yaml', contentType: 'data',
+  fields: { title: { type: 'string', required: true }, hero: heroField }
+}))
+export default makeSource({ contentDirPath: 'content', documentTypes: [Post] })
+`,
+      { 'content/a.yaml': 'title: A\nhero: { src: x }\n', 'content/b.yaml': 'title: B\n' }
+    )
+    expect(built.errors, built.report).toBe(0)
+    expect(built.documents('posts')).toMatchObject([{ hero: { src: 'x' } }, { title: 'B' }])
+    expect(note(built.result, 'posts.hero')?.message).toContain('accepts anything')
+  })
+
   fixtureTest('keeps a pattern and a directory that are worked out', async ({ fixture }) => {
     // The pattern was left out, and the build stopped on a collection with no
     // `include`. The directory became `content`, whatever it had been.

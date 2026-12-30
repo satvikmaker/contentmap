@@ -503,7 +503,7 @@ function translateFields(
         message: `\`${short(entry.value)}\` could not be followed to a field definition, so it accepts anything`,
         hint: 'Give it a real schema.'
       })
-      out.push({ name: entry.name, expression: 'z.unknown()' })
+      out.push({ name: entry.name, expression: 'z.unknown().optional()' })
       continue
     }
 
