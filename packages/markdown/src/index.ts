@@ -1,5 +1,6 @@
-import { Marked, type MarkedExtension } from 'marked'
+import { htmlToPlain, slugify } from 'contentmap'
 import type { Renderer, RenderInput } from 'contentmap'
+import { Marked, type MarkedExtension, type Token } from 'marked'
 
 export interface MarkdownOptions {
   /** GitHub Flavored Markdown. Default true. */
@@ -116,7 +117,7 @@ function headingIdExtension(): Required<Pick<MarkedExtension, 'renderer' | 'hook
       postprocess(html: string) {
         return html.replace(MARKUP, (whole, _text, depth?: string, attrs = '', inner = '') => {
           if (depth === undefined || /\sid\s*=/i.test(attrs.replace(VALUE, '='))) return whole
-          const text = decodeEntities(inner.replace(/<[^>]*>/g, '')).trim()
+          const text = htmlToPlain(inner)
           if (text === '') return whole
           return `<h${depth} id="${escapeAttr(uniqueSlug(text, seen))}"${attrs}>${inner}</h${depth}>`
         })
@@ -124,8 +125,7 @@ function headingIdExtension(): Required<Pick<MarkedExtension, 'renderer' | 'hook
     },
     renderer: {
       heading(token) {
-        const text = stripInline(token.text)
-        const id = uniqueSlug(text, seen)
+        const id = uniqueSlug(htmlToPlain(shown(token.tokens)), seen)
         // `this.parser` renders inline markup inside the heading.
         const inner = (
           this as unknown as { parser: { parseInline(t: unknown): string } }
@@ -136,22 +136,27 @@ function headingIdExtension(): Required<Pick<MarkedExtension, 'renderer' | 'hook
   }
 }
 
-/** Remove inline markdown so a heading slug matches its visible text. */
-function stripInline(text: string): string {
-  return text
-    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .replace(/[*_~`]/g, '')
-    .trim()
-}
-
-function slugify(text: string): string {
-  return text
-    .normalize('NFKD')
-    .toLowerCase()
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^\p{L}\p{N}\s-]/gu, '')
-    .trim()
-    .replace(/\s+/g, '-')
+/**
+ * What a heading shows, as HTML, for its id to be made from.
+ *
+ * Read from the tokens. Taking the markdown out of the source by hand left
+ * some of it in: `## Q&amp;A` got the id `qampa`, and `## Setup <a id="old">`
+ * one with the tag in it. An image counts as its alt text, and a token of an
+ * extension as its source, since what it renders may show it twice, as KaTeX
+ * does for a formula.
+ */
+function shown(tokens: readonly Token[]): string {
+  return tokens
+    .map(token => {
+      if (token.type === 'html') return ''
+      if (token.type === 'br') return ' '
+      if (token.type === 'image') return escapeAttr(token.text)
+      if ('tokens' in token && token.tokens) return shown(token.tokens)
+      // Entities are still as written in text, and nowhere else.
+      if (token.type === 'text') return token.text.replace(/</g, '&lt;')
+      return escapeAttr('text' in token && typeof token.text === 'string' ? token.text : token.raw)
+    })
+    .join('')
 }
 
 /**
@@ -196,17 +201,6 @@ const MARKUP = new RegExp(
 
 /** A quoted attribute value. */
 const VALUE = /=\s*(?:"[^"]*"|'[^']*')/g
-
-const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" }
-
-function decodeEntities(text: string): string {
-  return text.replace(/&(#x[0-9a-f]+|#[0-9]+|[a-z]+);/gi, (whole, name: string) => {
-    if (name[0] !== '#') return ENTITIES[name.toLowerCase()] ?? whole
-    const code =
-      name[1] === 'x' || name[1] === 'X' ? parseInt(name.slice(2), 16) : parseInt(name.slice(1), 10)
-    return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : whole
-  })
-}
 
 function escapeAttr(value: string): string {
   return value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')

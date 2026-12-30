@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { markdown } from '../src/index.ts'
 import { createTransformContext } from '../../contentmap/src/render/context.ts'
+import { slugify } from '../../contentmap/src/render/derive.ts'
 import type { DocumentMeta, TocEntry } from '../../contentmap/src/types.ts'
 
 const meta: DocumentMeta = {
@@ -86,6 +87,53 @@ describe('table of contents', () => {
 
     expect(ids).toEqual(['intro', 'intro-1', 'intro-1-1', 'intro-2'])
     expect(flat(await c.toc()).map(entry => entry.id)).toEqual(ids)
+  })
+})
+
+describe('the id of a heading', () => {
+  // It was made from the heading's source with some of the markdown taken
+  // out. What was left in went into the id: `## Q&amp;A` was `qampa`, and an
+  // `<a id="old"></a>` kept for old links put its own markup in there.
+  it('is the slug of the text a reader sees', async () => {
+    const headings = [
+      'Q&amp;A',
+      '&copy; 2020 Caf&eacute;',
+      'Install <a id="old"></a>',
+      'New <em class="x">and</em> shiny',
+      'The [guide][ref]',
+      'The [guide](https://example.com/a_(b))',
+      'A `<div>` and `&amp;`',
+      'A snake_case name',
+      '2 \\* 3',
+      'Later <!-- soon --> on',
+      '**Bold**, _it_ and ~~gone~~'
+    ]
+    for (const heading of headings) {
+      const c = ctx(`## ${heading}\n\n[ref]: https://example.com`)
+      const [entry] = await c.toc()
+      expect(entry?.id, heading).toBe(slugify(entry!.text))
+      expect(await c.markdown()).toContain(`<h2 id="${entry?.id}">`)
+    }
+  })
+
+  it('has the words of an image, and the source of what an extension adds', async () => {
+    const emoji = {
+      name: 'emoji',
+      level: 'inline' as const,
+      start: (source: string) => source.indexOf(':'),
+      tokenizer(source: string) {
+        const match = /^:([a-z]+):/.exec(source)
+        return match ? { type: 'emoji', raw: match[0], name: match[1] } : undefined
+      },
+      renderer: () => '<i class="e"></i>'
+    }
+    const html = await markdown({ extensions: [{ extensions: [emoji] }] }).toHtml({
+      body: '## ![Our logo](./a.png) here\n\n## Ship it :rocket:',
+      path: 'a',
+      meta
+    })
+    expect(html).toContain('<h2 id="our-logo-here">')
+    expect(html).toContain('<h2 id="ship-it-rocket">')
   })
 })
 
