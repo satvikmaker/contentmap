@@ -1,6 +1,6 @@
 {
   "name": "@contentmap/git",
-  "version": "1.6.0",
+  "version": "2.0.0",
   "description": "Created and updated dates, authors and history for contentmap documents, read from git.",
   "type": "module",
   "license": "MIT",

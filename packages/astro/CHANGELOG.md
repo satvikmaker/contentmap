@@ -1,5 +1,65 @@
 # @contentmap/astro
 
+## 2.0.0
+
+### Major Changes
+
+- 2fcee2f: A relative `root` or `config` starts from the project's directory: that of `next.config`, Nuxt's `rootDir` or Astro's `root`. It started from the directory the command ran in, so `next build apps/web` failed from the root of a monorepo, or built other content. (Nuxt did this for `root` only.)
+
+  **Upgrading:** only a relative path combined with a command run from elsewhere is affected. Most such options can go, because the project's directory is the default.
+
+### Patch Changes
+
+- 2fcee2f: - Two Astro collections can be made from one of contentmap's, and both follow edits.
+  - A document that Astro's `schema` rejects no longer empties the collection in `astro dev`.
+  - Astro's `refreshContent()` fetches remote collections again within their `revalidate` time, and passes its context on.
+  - `astro dev` starts while a CMS is down, and picks the content up when it is back.
+  - A `z.bigint()` field no longer fails `astro build`.
+- Updated dependencies [2c8b336]
+- Updated dependencies [349ca5e]
+- Updated dependencies [282db1f]
+- Updated dependencies [130373c]
+- Updated dependencies [3453bbf]
+- Updated dependencies [c19624d]
+- Updated dependencies [babbe59]
+- Updated dependencies [1446afb]
+- Updated dependencies [b6aa445]
+- Updated dependencies [ddbfd2b]
+- Updated dependencies [5cc9a8c]
+- Updated dependencies [bbb7357]
+- Updated dependencies [4cc04a6]
+- Updated dependencies [03c55c1]
+- Updated dependencies [a8ff1c7]
+- Updated dependencies [66acb0b]
+- Updated dependencies [2298c78]
+- Updated dependencies [a1849f3]
+- Updated dependencies [a031693]
+- Updated dependencies [ff58189]
+- Updated dependencies [ac1349c]
+- Updated dependencies [29a30a4]
+- Updated dependencies [aa106e9]
+- Updated dependencies [eb80424]
+- Updated dependencies [f02b32a]
+- Updated dependencies [7aa6134]
+- Updated dependencies [d238974]
+- Updated dependencies [5bd161f]
+- Updated dependencies [2c8b336]
+- Updated dependencies [95b57ef]
+- Updated dependencies [265ca3e]
+- Updated dependencies [6733d19]
+- Updated dependencies [5195b2a]
+- Updated dependencies [7cde878]
+- Updated dependencies [c4150de]
+- Updated dependencies [a10c1c4]
+- Updated dependencies [ba02990]
+- Updated dependencies [0679347]
+- Updated dependencies [eb80424]
+- Updated dependencies [08f5f7d]
+- Updated dependencies [a46af90]
+- Updated dependencies [2187c1e]
+- Updated dependencies [810be07]
+  - contentmap@2.0.0
+
 ## 1.6.0
 
 ### Patch Changes

@@ -1,7 +1,7 @@
 {
   "name": "contentmap-vscode",
   "displayName": "contentmap",
-  "version": "1.6.0",
+  "version": "2.0.0",
   "private": true,
   "description": "Completion, hover and checks for the frontmatter of your Markdown and MDX, from your contentmap schemas.",
   "publisher": "satvikmaker",

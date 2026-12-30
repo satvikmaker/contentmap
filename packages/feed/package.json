@@ -1,6 +1,6 @@
 {
   "name": "@contentmap/feed",
-  "version": "1.6.0",
+  "version": "2.0.0",
   "description": "Feed hooks for contentmap — RSS, Atom, JSON Feed, sitemap.xml and llms.txt from the collections you already have.",
   "type": "module",
   "license": "MIT",
