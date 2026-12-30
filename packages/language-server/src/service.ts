@@ -43,7 +43,6 @@ interface Known {
 export class Frontmatter {
   readonly #projects: Projects
   readonly #yaml: LanguageService
-  #asked = 0
 
   constructor(projects: Projects) {
     this.#projects = projects
@@ -97,7 +96,7 @@ export class Frontmatter {
    * So the service sees another word, of the same length.
    */
   #fresh({ uri }: TextDocument, text: string): TextDocument {
-    return TextDocument.create(uri, 'yaml', ++this.#asked, text.replaceAll('$schema', NOT_SCHEMA))
+    return TextDocument.create(uri, 'yaml', ++asked, text.replaceAll('$schema', NOT_SCHEMA))
   }
 
   async complete(document: TextDocument, position: Position): Promise<CompletionItem[]> {
@@ -350,6 +349,9 @@ const DATE =
   /^\d{4}-(?:\d\d-\d\d|\d\d?-\d\d?(?:[Tt]|[ \t]+)\d\d?:\d\d:\d\d(?:\.\d*)?(?:[ \t]*(?:Z|[-+]\d\d?(?::\d\d)?))?)$/
 
 const NOT_SCHEMA = '\uff04schema'
+
+/** Counted for the whole process, as the YAML service keeps one store for it. */
+let asked = 0
 
 /** Not a real address: it carries which schema is meant to the function above. */
 const SCHEME = 'contentmap-schema:'

@@ -318,6 +318,13 @@ describe('checks', () => {
     }
     expect(await messages(`---\n${VALID.replace('post', 'psot')}---\n`)).toHaveLength(1)
     expect(await messages(`---\n${VALID}---\n`)).toEqual([])
+    // Nor one that another server in the process had.
+    for (const kind of ['post', 'psot']) {
+      // No date in it, which would be asked about twice.
+      const document = TextDocument.create(uri, 'markdown', 1, `---\nkind: ${kind}\n---\n`)
+      const found = await new Frontmatter(new Projects([fixture.dir])).check(document)
+      expect(found.filter(d => d.range.start.character === 6)).toHaveLength(kind === 'post' ? 0 : 1)
+    }
     // Completing a word asks about the text without it, which is not the text.
     const half = `---\n${VALID}dra\n---\n`
     const typed = await messages(half)
