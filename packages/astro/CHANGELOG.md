@@ -10,6 +10,7 @@
 
 ### Patch Changes
 
+- 8614659: Vite no longer watches the temporary files contentmap writes. On Deno they could end the dev server with `Cannot add property watcherUnusable, object is not extensible`, and on Node they were most of what Vite's watcher reported during a build.
 - 2fcee2f: - Two Astro collections can be made from one of contentmap's, and both follow edits.
   - A document that Astro's `schema` rejects no longer empties the collection in `astro dev`.
   - Astro's `refreshContent()` fetches remote collections again within their `revalidate` time, and passes its context on.

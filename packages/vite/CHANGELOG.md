@@ -4,6 +4,7 @@
 
 ### Patch Changes
 
+- 8614659: Vite no longer watches the temporary files contentmap writes. On Deno they could end the dev server with `Cannot add property watcherUnusable, object is not extensible`, and on Node they were most of what Vite's watcher reported during a build.
 - 2fcee2f: - `vite.config.ts` type-checks with the plugin on Vite 5, 6 and 7.
   - `vite preview` does not build the content again, so it starts where the sources are not deployed.
   - The dev server restarts when `output.dir` changes, and `vite build --watch` says that it has to be. Both kept serving the old directory.

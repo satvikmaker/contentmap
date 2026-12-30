@@ -50,6 +50,7 @@
 
 ### Patch Changes
 
+- 4a71447: A dev session follows a content folder that is replaced in one step, as `git checkout` or a sync tool can do. On Linux it went on watching the deleted one, so new files and edits were not seen until it was started again.
 - 2c8b336: An async zod transform that throws fails its document, with the file named. It ended the whole process with a bare stack trace. Such transforms also run once for each document now, not twice.
 - 349ca5e: Running `contentmap build` while `contentmap dev` is running no longer removes the drafts from the dev session. The build rewrote the files without them, and the dev session did not notice that they had been replaced. It writes its own again with the next rebuild.
 - 282db1f: Renaming a document or an image so that only the case changes, such as `about.md` to `About.md`, no longer deletes its output on macOS and Windows. The build wrote the new file over the old one, then removed it as a leftover, and reported success: the index imported a module that was not there, and the image was missing from the public folder.
