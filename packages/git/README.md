@@ -28,11 +28,11 @@ Every post now has `created` and `updated`, which are `Date | undefined`, and
 themselves.
 
 - **Renames are followed**, so moving a post does not make it new.
-- **One walk through the history** for all documents, not one for each: 2.7
+- **One walk through the history** for all documents, not one for each: about 3
   seconds for 5,000 documents and 20,000 commits.
-- **Never a wrong date.** In a shallow clone, which is what most hosts build
-  from, git claims that its oldest commit made every file. Those dates are
-  `undefined` here, with a warning that says how to fetch the rest.
+- **No guessed dates.** In a shallow clone, which is what most hosts build from,
+  git claims that its oldest commit made every file. Those dates are `undefined`
+  here, with a warning that says how to fetch the rest.
 - **No email addresses** unless you ask for them with `emails: true`.
 
 ## Hosts

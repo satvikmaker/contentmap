@@ -39,6 +39,8 @@ It needs git 2.22 or later where the site is built, and has no dependencies.
 
 Both dates are when a commit became part of the history, as `git log` sorts it, not when it was first written. They are the same unless a commit was rebased, squashed or cherry-picked.
 
+A merge counts as a change when it left the file different from every branch it joined, as after a conflict. It is then in the history and can be what `updated` says, but whoever merged is not made an author. An edit on a branch that the merge did not keep is not counted.
+
 A file that is not committed yet has no dates and no authors, and neither has a document from a loader. The types say so, so a page has to decide what to show. A date in the frontmatter can come first or second:
 
 ```ts
@@ -102,14 +104,21 @@ contentmap knows which commits those are and does not use them. A date it cannot
     fetch-depth: 0
 ```
 
+A partial clone, as from `git clone --filter=blob:none`, has every commit but not the old contents, so git cannot compare them. There `created` is `undefined` for a file from a commit that also removed one, since it may have been renamed and edited in it. The build says so once.
+
 With `onIncomplete: 'fail'`, a build that lacks the history stops instead. The same goes for content outside a repository, as in a container that `.git` was not copied into, and for a machine without git.
 
 ## What it costs
 
-The history is read once for all documents, on the first call. For 5,000 documents and 20,000 commits that takes 2.7 seconds on an M1 Max, and each document after it well under a millisecond.
+The history is read once for all documents, on the first call. For 5,000 documents and 20,000 commits, a fifth of them merges, that takes about 3 seconds on an M1 Max, and each document after it well under a millisecond.
 
 In dev, a document's dates are read when the document is built. Committing it does not build it again, so its new date shows after the next edit or restart.
 
 ## Renames
 
-A renamed file keeps its history, also when it was edited in the same commit, as long as about half of it stayed the same. That is git's own rule. A change of format is followed too, between `.md`, `.mdx` and `.markdown`, and between the data formats. Two files that traded names keep their own histories, and a new file under an old name starts a new one if the old one was renamed.
+A renamed file keeps its history, also when it was edited in the same commit, as long as about half of it stayed the same. That is git's own rule. A change of format is followed too, between `.md`, `.mdx` and `.markdown`, and between the data formats. A new file under an old name starts a new history if the old one was renamed.
+
+Two cases look different to git than they do to you:
+
+- Two files that traded names in one commit are two edited files to it, so the dates stay with the names.
+- When one commit moves and edits more than 5,000 files, git does not compare them. `created` is then `undefined` for those files, with a warning. Move files in one commit and edit them in the next, and each keeps its history.
