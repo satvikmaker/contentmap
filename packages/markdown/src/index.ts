@@ -114,8 +114,8 @@ function headingIdExtension(): Required<Pick<MarkedExtension, 'renderer' | 'hook
       // taken theirs, as rehype-slug does for raw HTML in @contentmap/unified.
       // Code is escaped by now, so only real tags match.
       postprocess(html: string) {
-        return html.replace(RAW_HEADING, (whole, depth: string, attrs = '', inner: string) => {
-          if (/\sid\s*=/i.test(attrs)) return whole
+        return html.replace(MARKUP, (whole, _text, depth?: string, attrs = '', inner = '') => {
+          if (depth === undefined || /\sid\s*=/i.test(attrs.replace(VALUE, '='))) return whole
           const text = decodeEntities(inner.replace(/<[^>]*>/g, '')).trim()
           if (text === '') return whole
           return `<h${depth} id="${escapeAttr(uniqueSlug(text, seen))}"${attrs}>${inner}</h${depth}>`
@@ -174,8 +174,28 @@ function uniqueSlug(text: string, seen: Map<string, number>): string {
   return id
 }
 
-/** An `<h1>`…`<h6>` element in rendered HTML: depth, attributes, content. */
-const RAW_HEADING = /<h([1-6])(\s[^>]*)?>([\s\S]*?)<\/h\1>/gi
+/** What stands between a tag's name and its `>`, which a quoted value may hold. */
+const ATTRIBUTES = /(?:[^<>=]|=\s*(?:"[^"]*"|'[^']*'|(?=[^\s"'])))*/.source
+
+/**
+ * An `<h1>`…`<h6>` element in rendered HTML: depth, attributes, content.
+ *
+ * Or, with no depth, something no heading is looked for in: a comment, an
+ * element whose content is text, or another tag. An id put into the string of
+ * `el.innerHTML = "<h2>Hi</h2>"` ended that string, and the script with it.
+ */
+const MARKUP = new RegExp(
+  [
+    '<!--[\\s\\S]*?(?:-->|$)',
+    `<(script|style|textarea|title)(?=[\\s>])${ATTRIBUTES}>[\\s\\S]*?</\\1`,
+    `<h([1-6])(\\s${ATTRIBUTES})?>([\\s\\S]*?)</h\\2>`,
+    `<[a-z]${ATTRIBUTES}>`
+  ].join('|'),
+  'gi'
+)
+
+/** A quoted attribute value. */
+const VALUE = /=\s*(?:"[^"]*"|'[^']*')/g
 
 const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" }
 

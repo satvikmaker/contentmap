@@ -113,6 +113,38 @@ describe('headings written as HTML', () => {
     expect(html).toContain('<h3 id="fish-chips" class="lede">')
   })
 
+  it('are only looked for where there are tags', async () => {
+    // Everything that looked like `<h2>` was given an id, inside a script,
+    // an attribute or a comment too. The quotes ended the string or the
+    // attribute they landed in, so the page's script no longer parsed, and
+    // the commented-out heading took the id of the one below it.
+    const body = [
+      '<!-- <h2>Part</h2> -->',
+      '<h2>Part</h2>',
+      '<script>\nroot.innerHTML = "<style></style><h2>Part</h2>"\n</script>',
+      '<iframe srcdoc="<h2>Part</h2>"></iframe>',
+      '<textarea>\n<h2>Part</h2>\n</textarea>',
+      ''
+    ].join('\n\n')
+    const c = ctx(body)
+    const html = await c.markdown()
+
+    expect(html).toContain('<!-- <h2>Part</h2> -->')
+    expect(html).toContain('root.innerHTML = "<style></style><h2>Part</h2>"')
+    expect(html).toContain('srcdoc="<h2>Part</h2>"')
+    expect(html).toContain('<textarea>\n<h2>Part</h2>\n</textarea>')
+    expect(html).toContain('<h2 id="part">Part</h2>')
+    expect(flat(await c.toc()).map(entry => entry.id)).toEqual(['part'])
+  })
+
+  it('are read past a > in an attribute', async () => {
+    const c = ctx('<h2 title="a > b" id="own">One</h2>\n\n<h2 title="my id = 3">Two</h2>')
+    expect(await c.markdown()).toBe(
+      '<h2 title="a > b" id="own">One</h2><h2 id="two" title="my id = 3">Two</h2>'
+    )
+    expect(flat(await c.toc()).map(entry => entry.id)).toEqual(['own', 'two'])
+  })
+
   it('are left alone when headingIds is off', async () => {
     const c = createTransformContext({
       meta,
