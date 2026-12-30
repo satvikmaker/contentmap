@@ -9,6 +9,7 @@ import { writeFileAtomic } from '../src/utils/fd.ts'
 import { stableStringify } from '../src/utils/digest.ts'
 import { cacheFileName, idFromPath, isIdentifier, isWithin, suggest } from '../src/utils/paths.ts'
 import { splitFrontmatter, parseFrontmatterBlock } from '../src/parsers/frontmatter.ts'
+import { frontmatterParser } from '../src/parsers/index.ts'
 import { serialize, SerializeError, moduleNameFor } from '../src/write/serialize.ts'
 import { dotPath } from '../src/validate/standard.ts'
 import { collection } from '../src/runtime/index.ts'
@@ -283,6 +284,45 @@ describe('frontmatter', () => {
     expect(data['zip']).toBe('01234')
     expect(data['time']).toBe('12:30')
     expect(data['country']).toBe('NO')
+  })
+
+  describe('that would be lost', () => {
+    const parse = (content: string) => frontmatterParser.parse({ content, path: 'a.md' })
+
+    for (const [name, content] of [
+      ['YAML', '---\ntitle: Secret\ndraft: true\n\nNot ready.\n'],
+      ['a closing line that is too long', '---\ntitle: Secret\n----\n\nNot ready.\n'],
+      ['Windows line ends', '---\r\ntitle: Secret\r\n\r\nNot ready.\r\n'],
+      ['TOML', '+++\ntitle = "Secret"\n\nNot ready.\n'],
+      ['JSON', ';;;\n{ "title": "Secret" }\n\nNot ready.\n']
+    ] as const) {
+      it(`is an error when it is not closed: ${name}`, () => {
+        expect(() => parse(content)).toThrow(/is not closed/)
+      })
+    }
+
+    it('is an error below an empty line, and names the line', () => {
+      expect(() => parse('\n\n---\ntitle: Secret\n---\n\nNot ready.\n')).toThrow(
+        expect.objectContaining({
+          message: 'Frontmatter has to begin on the first line of the file',
+          line: 3
+        })
+      )
+    })
+
+    it('is not seen in a file that begins with a rule', () => {
+      for (const content of [
+        '---\n\nNote: this page is old.\n',
+        '---\n# Heading\n',
+        '---\nJust text.\n',
+        '---\nhttps://example.com\n',
+        '---',
+        'Text\n\n---\ntitle: in the middle\n',
+        '```yaml\n---\ntitle: in code\n```\n'
+      ]) {
+        expect(parse(content)).toMatchObject({ data: {}, body: content.trim() })
+      }
+    })
   })
 
   it('rejects non-mapping frontmatter', () => {

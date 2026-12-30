@@ -56,6 +56,8 @@ So are the values of `--format` and `--on-validation-error`, and `--drafts` toge
   Did you mean "warn"?
 ```
 
+No command takes an argument after its name, and one that is there exits 1. The usual cause is `pnpm build -- --drafts`: unlike npm, pnpm hands the `--` on, and what is behind it is no longer a flag. Use `pnpm build --drafts`.
+
 Flags override the config, and the config overrides the defaults. The full list of defaults is in [configuration](/contentmap/docs/reference/configuration/#builder-options).
 
 ## build

@@ -71,6 +71,14 @@ The one in `context` is used, as webpack does for everything else.
 
 ## Stricter
 
+### Frontmatter that is not closed
+
+**Affects you if** a Markdown file has frontmatter without its closing `---`, or with an empty line above the opening one.
+
+It is an error, with its line. The fields were taken for the text of the page before, and a page with `draft: true` in such frontmatter was published.
+
+**What to do:** correct the files the build names, and check that none of them was a draft. If a file begins with a rule and not frontmatter, put an empty line below the rule.
+
 ### Syntax errors in `.jsonc` files
 
 **Affects you if** such a file has a mistake that nothing reported until now.
@@ -78,6 +86,22 @@ The one in `context` is used, as webpack does for everything else.
 It is an error, with its line. What could be made of the file was used before, and the fields after the mistake were lost. Comments and trailing commas are still fine.
 
 **What to do:** correct the files the build names.
+
+### Arguments the CLI does not know
+
+**Affects you if** a script passes flags behind a `--`, as in `pnpm build -- --drafts`.
+
+It is an error. pnpm hands the `--` on, and everything behind it was ignored: this one built without the drafts.
+
+**What to do:** leave out the `--` with pnpm. With npm it is needed, and npm removes it.
+
+### A remote API that redirects to another host
+
+**Affects you if** you use `http()` with a key in a header of its own, such as `X-Api-Key`, and the address answers with a redirect to another host.
+
+The key is not sent to that host. `fetch` leaves out `Authorization` and `Cookie` by itself, but passed on every other header.
+
+**What to do:** set `url` to the address the redirect leads to.
 
 ### Fields Orama only stores
 

@@ -1,4 +1,4 @@
-import { access, readdir, readFile, rm, stat } from 'node:fs/promises'
+import { access, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { describe, expect } from 'vitest'
@@ -433,6 +433,24 @@ describe('the CLI', () => {
     await seed(fixture)
     await rm(join(fixture.dir, 'content/wip.md'))
     expect(plain((await cli(fixture.dir, ['build'])).out)).toMatch(/in 1 collection \(/)
+  })
+
+  fixtureTest('refuses a flag that a `--` made an argument', async ({ fixture }) => {
+    await seed(fixture)
+    const { code, err } = await cli(fixture.dir, ['build', '--', '--drafts'])
+    expect(code).toBe(1)
+    expect(plain(err)).toContain('`build` takes no argument, got "--drafts"')
+    expect(plain(err)).toContain('Leave out the `--`')
+    await expect(access(join(fixture.dir, '.contentmap'))).rejects.toThrow()
+  })
+
+  fixtureTest('does not publish a draft whose frontmatter is not closed', async ({ fixture }) => {
+    await seed(fixture)
+    await writeFile(join(fixture.dir, 'content/wip.md'), '---\ntitle: Wip\ndraft: true\n\nText\n')
+    const { code, err } = await cli(fixture.dir, ['build'])
+    expect(code).toBe(1)
+    expect(plain(err)).toContain('The frontmatter opened with "---" is not closed')
+    expect(plain(err)).toContain('Add a line with only "---"')
   })
 
   fixtureTest('refuses --drafts with --no-drafts', async ({ fixture }) => {

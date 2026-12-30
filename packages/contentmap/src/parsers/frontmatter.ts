@@ -22,10 +22,12 @@ class FrontmatterError extends Error {
   override readonly name = 'FrontmatterError'
   readonly line: number | undefined
   readonly column: number | undefined
-  constructor(message: string, line?: number, column?: number) {
+  readonly hint: string | undefined
+  constructor(message: string, line?: number, column?: number, hint?: string) {
     super(message)
     this.line = line
     this.column = column
+    this.hint = hint
   }
 }
 
@@ -61,6 +63,38 @@ export function splitFrontmatter(source: string): SplitResult {
     if (m) return { raw: m[1] ?? '', format: 'json', body: text.slice(m[0].length), offset: OFFSET }
   }
   return { raw: null, format: 'yaml', body: text, offset: 1 }
+}
+
+/** An opening fence with a field on the line below, and any empty lines above. */
+const MEANT_RE =
+  /^((?:[ \t]*\r?\n)*)(---|\+\+\+|;;;)[ \t]*\r?\n[ \t{]*["']?[\w.-]+["']?[ \t]*(?::(?:["'\s]|$)|=)/
+
+/**
+ * Refuse a file whose fields would be taken for its text.
+ *
+ * Without the closing line, or with an empty line above the opening one, there
+ * is no frontmatter: the fields were printed on the page, and `draft: true`
+ * among them did not keep it from being published. A rule can begin a Markdown
+ * file too, but a field right below one is hardly ever its next paragraph.
+ */
+export function assertNoStrayFrontmatter(body: string): void {
+  const meant = MEANT_RE.exec(body)
+  if (meant === null) return
+  const [, above = '', fence] = meant
+  const line = above.split('\n').length
+  throw above === ''
+    ? new FrontmatterError(
+        `The frontmatter opened with "${fence}" is not closed`,
+        line,
+        1,
+        `Add a line with only "${fence}" below the last field. If it is a rule and not frontmatter, put an empty line below it.`
+      )
+    : new FrontmatterError(
+        'Frontmatter has to begin on the first line of the file',
+        line,
+        1,
+        `Remove the empty ${line === 2 ? 'line' : 'lines'} above it.`
+      )
 }
 
 export function parseFrontmatterBlock(

@@ -1,6 +1,14 @@
 import { parseJSON5, parseJSONC, parseTOML, parseYAML, type JSONCParseError } from 'confbox'
 import type { Parser, ParsedFile } from '../types.ts'
-import { parseFrontmatterBlock, splitFrontmatter } from './frontmatter.ts'
+import { assertNoStrayFrontmatter, parseFrontmatterBlock, splitFrontmatter } from './frontmatter.ts'
+
+/** The fields and the body of a file, or an error for fields that would be lost. */
+function readFrontmatter(content: string): { data: Record<string, unknown>; body: string } {
+  const { raw, format, body, offset } = splitFrontmatter(content)
+  if (raw !== null) return { data: parseFrontmatterBlock(raw, format, offset), body }
+  assertNoStrayFrontmatter(body)
+  return { data: {}, body }
+}
 
 /** Markdown-ish files: frontmatter plus a body. */
 export const frontmatterParser: Parser = {
@@ -8,8 +16,7 @@ export const frontmatterParser: Parser = {
   extensions: ['.md', '.mdx', '.markdown'],
   hasBody: true,
   parse({ content }) {
-    const { raw, format, body, offset } = splitFrontmatter(content)
-    const data = raw === null ? {} : parseFrontmatterBlock(raw, format, offset)
+    const { data, body } = readFrontmatter(content)
     return { data, body: body.trim() }
   }
 }
@@ -20,8 +27,7 @@ export const frontmatterOnlyParser: Parser = {
   extensions: [],
   hasBody: false,
   parse({ content }) {
-    const { raw, format, offset } = splitFrontmatter(content)
-    return { data: raw === null ? {} : parseFrontmatterBlock(raw, format, offset) }
+    return { data: readFrontmatter(content).data }
   }
 }
 

@@ -90,6 +90,19 @@ export async function run(argv: readonly string[] = process.argv.slice(2)): Prom
     return command === undefined ? 1 : 0
   }
 
+  // `pnpm build -- --drafts` hands the `--` on, and what is behind it is no
+  // flag to the parser: the build ran without the drafts and did not say so.
+  if (positionals.length > 1) {
+    const extra = positionals.slice(1).join(' ')
+    const flag = positionals[1]!.startsWith('-')
+    process.stderr.write(
+      `${red('✖')} \`${command}\` takes no argument, got "${extra}"\n${
+        flag ? `  ${dim('Leave out the `--` before it.')}\n` : ''
+      }`
+    )
+    return 1
+  }
+
   const concurrency = numeric(values.concurrency, 'concurrency')
   const debounce = numeric(values.debounce, 'debounce')
   if (concurrency instanceof Error || debounce instanceof Error) {

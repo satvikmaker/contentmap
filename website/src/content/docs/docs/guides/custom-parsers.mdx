@@ -95,7 +95,7 @@ The body.
 The body.
 ```
 
-The JSON form is parsed as JSON5 too. A leading byte-order mark is ignored. A file with no frontmatter block is all body, with empty data. Frontmatter must be a mapping: a list or a bare value at the top is a parse error. Parse errors are reported with line numbers relative to the whole file, not the block, and a code frame pointing at the line.
+The JSON form is parsed as JSON5 too. A leading byte-order mark is ignored. A file with no frontmatter block is all body, with empty data. One whose block is never closed, or begins below an empty line, is a parse error: taken for the body, its fields would be printed on the page. A file that begins with a rule and then text is fine; put an empty line below the rule if the text looks like `key: value`. Frontmatter must be a mapping: a list or a bare value at the top is a parse error. Parse errors are reported with line numbers relative to the whole file, not the block, and a code frame pointing at the line.
 
 ## Bodies and the `content` field
 

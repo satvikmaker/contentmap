@@ -1,5 +1,5 @@
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
-import { dirname, extname, isAbsolute, join, relative, resolve } from 'node:path'
+import { dirname, extname, join, resolve } from 'node:path'
 import {
   codeFrame,
   DiagnosticBag,
@@ -710,8 +710,9 @@ export class Builder {
     for (const absolute of changed) {
       for (const collection of Object.values(config.collections)) {
         if (!collection.directory) continue
-        const rel = relative(collection.directory, absolute)
-        if (!rel.startsWith('..') && !isAbsolute(rel)) out.add(toPosix(rel))
+        if (isWithin(collection.directory, absolute)) {
+          out.add(relPosix(collection.directory, absolute))
+        }
       }
     }
     return out
@@ -2035,7 +2036,8 @@ export class Builder {
             }
           : {}),
         ...(position ? { frame: codeFrame(file.content, position) } : {}),
-        hint: `Parsed with the "${parser.name}" parser.`
+        hint:
+          (error as { hint?: string } | null)?.hint ?? `Parsed with the "${parser.name}" parser.`
       })
       return []
     }
