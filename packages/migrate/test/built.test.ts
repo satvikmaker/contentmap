@@ -1278,6 +1278,94 @@ export default makeSource({ contentDirPath: './', documentTypes: [Post] })
   })
 })
 
+describe('options that arrive through a spread', () => {
+  // Fields were read through a spread and nothing else was. `...base` on the
+  // config lost `strict: true`, so a build that failed on bad content began to
+  // publish it; a shared `include` or `required: true` went the same way, and
+  // the report had not a word on any of it.
+  const files = {
+    'data/posts/a.yaml': 'title: A\nsub: x\n',
+    'data/posts/_draft.yaml': 'title: D\nsub: x\n',
+    'data/pages/a.yaml': 'title: P\n'
+  }
+
+  fixtureTest('are kept from a velite config', async ({ fixture }) => {
+    const built = await migrateAndBuild(
+      fixture,
+      'velite',
+      `import { defineConfig, defineCollection, s } from 'velite'
+import { shared } from './shared'
+const paths = { data: '.generated' }
+const base = { root: 'data', strict: true, output: { ...paths, clean: true } }
+const yaml = { pattern: 'none', schema: s.object({ title: s.string() }) }
+const posts = defineCollection({ ...yaml, ...shared, name: 'Post', pattern: 'posts/*.yaml' })
+export default defineConfig({ ...base, collections: { posts } })
+`,
+      files
+    )
+    expect(built.errors, built.report).toBe(0)
+    expect(built.documents('posts')).toMatchObject([{ title: 'A' }])
+    expect(built.config).not.toContain('onValidationError')
+    expect(built.config).toContain("output: { dir: '.generated', clean: true }")
+    expect(note(built.result, 'output')).toBeUndefined()
+    // What cannot be followed is named.
+    expect(note(built.result, 'posts.options')?.message).toContain('`...shared`')
+  })
+
+  fixtureTest('are kept from a contentlayer config', async ({ fixture }) => {
+    const built = await migrateAndBuild(
+      fixture,
+      'contentlayer2',
+      `import { defineDocumentType, makeSource } from 'contentlayer2/source-files'
+import { shared } from './shared'
+const text = { type: 'string', required: true } as const
+const data = { contentType: 'data', fields: { title: { ...text } } } as const
+const Post = defineDocumentType(() => ({
+  ...data, name: 'Post', filePathPattern: 'posts/*.yaml',
+  fields: { ...data.fields, sub: { ...text }, other: { ...shared.text } }
+}))
+const Page = defineDocumentType(() => ({ ...data, ...shared, name: 'Page', filePathPattern: 'pages/*.yaml' }))
+const base = { contentDirPath: 'data', onExtraFieldData: 'fail' } as const
+export default makeSource({ ...base, ...shared, documentTypes: [Post, Page] })
+`,
+      files
+    )
+    expect(built.errors, built.report).toBe(0)
+    expect(built.documents('pages')).toMatchObject([{ title: 'P', type: 'Page' }])
+    expect(built.config).toContain('sub: z.string(),')
+    expect(built.config).toContain("onUnknownField: 'fail'")
+    expect(note(built.result, 'options')?.message).toContain('`...shared`')
+    expect(note(built.result, 'pages.options')?.message).toContain('`...shared`')
+    // Without its type, it was taken for optional text.
+    expect(note(built.result, 'posts.other')?.message).toContain('accepts anything')
+  })
+
+  fixtureTest('are kept from a content-collections config', async ({ fixture }) => {
+    const built = await migrateAndBuild(
+      fixture,
+      'content-collections',
+      `import { defineConfig, defineCollection } from '@content-collections/core'
+import { z } from 'zod'
+import { shared } from './shared'
+const yaml = {
+  include: '*.yaml', exclude: '_*.yaml', parser: 'yaml',
+  transform: (doc: any) => ({ ...doc, slug: doc._meta.path })
+} as const
+const schema = z.object({ title: z.string() })
+const posts = defineCollection({ ...yaml, ...shared, name: 'posts', directory: 'data/posts', schema })
+const base = { content: [posts] }
+export default defineConfig({ ...base, ...shared })
+`,
+      files
+    )
+    expect(built.errors, built.report).toBe(0)
+    expect(built.documents('posts')).toMatchObject([{ title: 'A', slug: 'a' }])
+    expect(built.documents('posts')).toHaveLength(1)
+    expect(note(built.result, 'options')?.message).toContain('`...shared`')
+    expect(note(built.result, 'posts.options')?.message).toContain('`...shared`')
+  })
+})
+
 describe('a collection named with a reserved word', () => {
   fixtureTest('is renamed, whichever word it is', async ({ fixture }) => {
     // The list had 17 of the words contentmap refuses. `const static = …`

@@ -20,6 +20,7 @@ import {
   BLANK_DATE,
   propertyKey,
   reindent,
+  spreadOptions,
   textDates,
   UNFILLED_DEFAULT,
   type CollectionPlan,
@@ -190,6 +191,7 @@ export function migrateVelite(file: ts.SourceFile): EmitPlan {
   // `defineConfig` only adds types, and velite loads a plain object as well.
   const configCall = callsTo(file, 'defineConfig')[0]
   const configObject = resolveObject(file, configCall ? configCall.arguments[0] : exported(file))
+  notes.push(...spreadOptions(file, configObject))
   const rootExpr = configObject && prop(configObject, 'root')
   const root = stringOf(rootExpr) ?? (rootExpr ? { code: text(rootExpr) } : 'content')
   if (rootExpr) context.carry.push(rootExpr)
@@ -227,6 +229,7 @@ export function migrateVelite(file: ts.SourceFile): EmitPlan {
       exclude: UNDERSCORED,
       fields: []
     }
+    notes.push(...spreadOptions(file, object, key))
     const typeName = stringOf(prop(object, 'name'))
     if (typeName !== undefined) plan.typeName = typeName
     const pattern = prop(object, 'pattern')
@@ -336,15 +339,16 @@ export function migrateVelite(file: ts.SourceFile): EmitPlan {
     if (mapped.length) configProps.push(`output: { ${mapped.join(', ')} }`)
     // A key with no equivalent would otherwise go the way the whole block used
     // to: not read, not reported, and quietly not doing what it says.
-    for (const member of outputObject.properties) {
-      const named = member.name && ts.isIdentifier(member.name) ? member.name.text : undefined
-      if (named !== undefined && named in EQUIVALENT) continue
+    const unknown = (what: string): void => {
       notes.push({
         kind: 'unsupported',
         subject: 'output',
-        message: `\`${named ?? short(member)}\` has no equivalent on contentmap's output`,
+        message: `\`${what}\` has no equivalent on contentmap's output`,
         hint: 'Not carried over. contentmap maps data, assets, base, name and clean.'
       })
+    }
+    for (const { name } of entriesOf(file, outputObject, node => unknown(short(node)))) {
+      if (!(name in EQUIVALENT)) unknown(name)
     }
   } else if (output) {
     notes.push({

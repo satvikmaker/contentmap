@@ -1,6 +1,6 @@
-import type { Node, SourceFile } from 'typescript'
+import type { Node, ObjectLiteralExpression, SourceFile } from 'typescript'
 import type { Carried } from './carry.ts'
-import { callsTo } from './ts.ts'
+import { callsTo, short, unfollowedSpreads } from './ts.ts'
 import type { Field, Note } from './types.ts'
 
 /**
@@ -99,6 +99,21 @@ export function textDates(file: SourceFile, tool: string): Note | undefined {
       'Declare such a field `z.coerce.date()`, or keep the text with ' +
       '`z.preprocess(v => (v instanceof Date ? v.toISOString().slice(0, 10) : v), z.string())`.'
   }
+}
+
+/** For the options, of the config or of a collection, that come from another file. */
+export function spreadOptions(
+  file: SourceFile,
+  object: ObjectLiteralExpression | undefined,
+  collection?: string
+): Note[] {
+  return (object ? unfollowedSpreads(file, object) : []).map(node => ({
+    kind: 'manual',
+    ...(collection === undefined ? {} : { collection }),
+    subject: 'options',
+    message: `\`${short(node)}\` could not be followed, so the options it sets were not carried over`,
+    hint: 'Look at what it holds, and set the same by hand.'
+  }))
 }
 
 const quote = (s: string): string => `'${s.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`

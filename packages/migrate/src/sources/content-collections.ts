@@ -15,7 +15,13 @@ import {
   ts,
   unwrap
 } from '../ts.ts'
-import { textDates, type CollectionPlan, type ConfigProp, type EmitPlan } from '../emit.ts'
+import {
+  spreadOptions,
+  textDates,
+  type CollectionPlan,
+  type ConfigProp,
+  type EmitPlan
+} from '../emit.ts'
 import { afterBuildValue, documentsOf, type HookSource } from '../hook.ts'
 import type { Note } from '../types.ts'
 import { isBoundWithin, topLevelBindings } from '../carry.ts'
@@ -37,6 +43,8 @@ export function migrateContentCollections(file: ts.SourceFile): EmitPlan {
 
   const configCall = callsTo(file, 'defineConfig')[0]
   const configObject = configCall ? resolveObject(file, configCall.arguments[0]) : undefined
+
+  notes.push(...spreadOptions(file, configObject))
 
   // `content` is current; `collections` is deprecated but still everywhere.
   const listExpr =
@@ -82,6 +90,7 @@ export function migrateContentCollections(file: ts.SourceFile): EmitPlan {
     const key = ts.isIdentifier(element) ? element.text : name
     const single = isSingleton(file, element)
 
+    notes.push(...spreadOptions(file, object, key))
     const plan: CollectionPlan = { key, name, fields: [] }
     // `directory: `${CONTENT}/posts`` is as usual as a plain string, and was
     // left out without a word: the build stopped on a collection with no

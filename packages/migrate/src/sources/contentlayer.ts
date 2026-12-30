@@ -11,6 +11,7 @@ import {
   BLANK_DATE,
   propertyKey,
   reindent,
+  spreadOptions,
   UNFILLED_DEFAULT,
   type Code,
   type CollectionPlan,
@@ -41,6 +42,7 @@ import {
   stringOf,
   text,
   ts,
+  unfollowedSpreads,
   unwrap,
   type Entry
 } from '../ts.ts'
@@ -203,6 +205,7 @@ export function migrateContentlayer(file: ts.SourceFile): EmitPlan {
     ? (resolveObject(file, source.arguments[0]) ?? resolveObject(file, source))
     : undefined
 
+  notes.push(...spreadOptions(file, options))
   const dirExpr = options && prop(options, 'contentDirPath')
   const contentDir = workedOut(dirExpr) ?? 'content'
   if (dirExpr) carry.push(dirExpr)
@@ -243,6 +246,7 @@ export function migrateContentlayer(file: ts.SourceFile): EmitPlan {
     exported.push({ name: exportName(typeName, single), key, single })
     const sink: Sink = { key, notes, carry, install, self: object, typeField }
 
+    notes.push(...spreadOptions(file, object, key))
     const pattern = prop(object, 'filePathPattern')
     const include = workedOut(pattern)
     if (pattern && include !== undefined) {
@@ -493,7 +497,7 @@ function translateFields(
   for (const entry of entries) {
     const name = `${path}${entry.name}`
     const def = resolveObject(file, entry.value)
-    if (!def) {
+    if (!def || (!prop(def, 'type') && unfollowedSpreads(file, def).length > 0)) {
       // Kept, accepting anything, rather than dropped: a dropped field turns
       // every document's value into an unknown-field warning.
       sink.notes.push({
