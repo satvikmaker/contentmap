@@ -191,7 +191,9 @@ async function read(input: RenderInput, options: MdxOptions, host?: MdxHost): Pr
     html = textAsHtml(tree)
   }
   const body = String(
-    await compile(source, settings('function-body', [collectEsm(imports, awaits), show]))
+    await compile(source, settings('function-body', [collectEsm(imports, awaits), show])).catch(
+      withPlace
+    )
   )
   return {
     body,
@@ -200,6 +202,21 @@ async function read(input: RenderInput, options: MdxOptions, host?: MdxHost): Pr
     html,
     program: async () => String(await compile(source, settings('program', [])))
   }
+}
+
+/**
+ * An error from the compiler or a plugin, with its place in the message.
+ *
+ * It is on the error as `line` and `column`, which a build report does not
+ * look at. MDX writes it into the text for an unclosed tag and nothing else,
+ * so a stray brace was reported with the name of the file alone.
+ */
+function withPlace(error: unknown): never {
+  if (error instanceof Error && !/\(\d+:\d+/.test(error.message)) {
+    const { line, column } = error as { line?: number; column?: number }
+    if (line !== undefined && column !== undefined) error.message += ` (${line}:${column})`
+  }
+  throw error
 }
 
 /** Is this document known to be MDX, which the renderer could not read? */
