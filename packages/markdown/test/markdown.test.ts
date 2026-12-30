@@ -202,7 +202,8 @@ describe('headings written as HTML', () => {
 
   it('are read past a > in an attribute', async () => {
     const c = ctx('<h2 title="a > b" id="own">One</h2>\n\n<h2 title="my id = 3">Two</h2>')
-    expect(await c.markdown()).toBe(
+    // marked puts a line break between the two from 18.4 on.
+    expect((await c.markdown()).replace(/\n/g, '')).toBe(
       '<h2 title="a > b" id="own">One</h2><h2 id="two" title="my id = 3">Two</h2>'
     )
     expect(flat(await c.toc()).map(entry => entry.id)).toEqual(['own', 'two'])
