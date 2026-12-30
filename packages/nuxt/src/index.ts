@@ -34,6 +34,7 @@ export interface NuxtLike {
     typescript?: { tsConfig?: TsConfigLike }
   }
   hook(name: string, cb: (...args: never[]) => unknown): void
+  callHook?(name: 'restart'): unknown
 }
 
 export interface NuxtModuleOptions extends BuilderOptions {
@@ -157,7 +158,11 @@ export function contentmapModule(options: NuxtModuleOptions = {}): ContentmapNux
         // A late subscriber is replayed the first build, reported above.
         let live = false
         builder.on(event => {
-          if (live && event.type === 'build:end') report(event.result)
+          if (!live || event.type !== 'build:end') return
+          report(event.result)
+          // Nuxt read the alias when it started. Until it does again every
+          // import leads to the directory the config used to name.
+          if (builder.config?.output.dir !== generated) void nuxt.callHook?.('restart')
         })
         live = true
         await builder.watch()

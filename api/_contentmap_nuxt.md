@@ -4,7 +4,7 @@
 
 - ContentmapNuxtModule  interface ContentmapNuxtModule { (inlineOptions: NuxtModuleOptions | undefined, nuxt: NuxtLike): Promise<void>; getMeta(): Promise<ModuleMeta> & ModuleMeta; meta: ModuleMeta; setup(moduleOptions: NuxtModuleOptions | undefined, nuxt: NuxtLike): Promise<void>; }
 - ModuleMeta  type ModuleMeta = { name: string; configKey: string; };
-- NuxtLike  interface NuxtLike { options: { rootDir: string; alias: Record<string, string>; dev?: boolean; _prepare?: boolean; nitro: { typescript?: { tsConfig?: TsConfigLike; }; externals?: { inline?: unknown[]; }; }; typescript?: { tsConfig?: TsConfigLike; }; }; hook(name: string, cb: (...args: never[]) => unknown): void; }
+- NuxtLike  interface NuxtLike { options: { rootDir: string; alias: Record<string, string>; dev?: boolean; _prepare?: boolean; nitro: { typescript?: { tsConfig?: TsConfigLike; }; externals?: { inline?: unknown[]; }; }; typescript?: { tsConfig?: TsConfigLike; }; }; hook(name: string, cb: (...args: never[]) => unknown): void; callHook?(name: "restart"): unknown; }
 - NuxtModuleOptions  interface NuxtModuleOptions extends BuilderOptions { watch?: boolean; }
 - contentmapModule  declare function contentmapModule(options?: NuxtModuleOptions): ContentmapNuxtModule;
 - default  module: ContentmapNuxtModule

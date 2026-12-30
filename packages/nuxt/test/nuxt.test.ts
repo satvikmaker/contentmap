@@ -83,20 +83,64 @@ describe('watching', () => {
     expect(index).not.toContain('"b"')
   })
 
-  fixtureTest('nuxt dev does', async ({ fixture }) => {
-    await seed(fixture)
-    const { nuxt, hooks } = nuxtFor(fixture.dir, true)
-    await contentmapModule().setup({}, nuxt as never)
-    try {
-      expect(hooks.has('close')).toBe(true)
-      const write = () => fixture.write('content/b.md', '---\ntitle: B\n---\nbody')
-      await write()
-      const index = join(fixture.dir, '.contentmap/posts/index.js')
-      expect(await until(async () => (await readFile(index, 'utf8')).includes('"b"'), write)).toBe(true)
-    } finally {
-      await hooks.get('close')?.()
-    }
-  }, 30_000)
+  fixtureTest(
+    'nuxt dev does',
+    async ({ fixture }) => {
+      await seed(fixture)
+      const { nuxt, hooks } = nuxtFor(fixture.dir, true)
+      await contentmapModule().setup({}, nuxt as never)
+      try {
+        expect(hooks.has('close')).toBe(true)
+        const write = () => fixture.write('content/b.md', '---\ntitle: B\n---\nbody')
+        await write()
+        const index = join(fixture.dir, '.contentmap/posts/index.js')
+        expect(
+          await until(async () => (await readFile(index, 'utf8')).includes('"b"'), write)
+        ).toBe(true)
+      } finally {
+        await hooks.get('close')?.()
+      }
+    },
+    30_000
+  )
+})
+
+describe('output.dir', () => {
+  fixtureTest(
+    'restarts Nuxt when the contentmap config moves it',
+    async ({ fixture }) => {
+      // Nuxt reads the alias once, as it starts. The content went to the new
+      // directory and every import still led to the old one, so nothing changed
+      // on the page again until `nuxt dev` was stopped.
+      await seed(fixture)
+      const { nuxt, hooks } = nuxtFor(fixture.dir, true)
+      const called: string[] = []
+      await contentmapModule().setup({}, {
+        ...nuxt,
+        callHook: async (name: string) => void called.push(name)
+      } as never)
+      try {
+        const config = await fixture.read('contentmap.config.ts')
+        let title = 0
+        const edit = () => fixture.write('content/a.md', `---\ntitle: A${title++}\n---\nbody`)
+        await edit()
+        const index = join(fixture.dir, '.contentmap/posts/index.js')
+        expect(await until(async () => /A\d/.test(await readFile(index, 'utf8')), edit)).toBe(true)
+        expect(called).toEqual([])
+
+        const move = () =>
+          fixture.write(
+            'contentmap.config.ts',
+            config.replace('{ collections:', `{ output: { dir: 'moved' }, collections:`)
+          )
+        await move()
+        expect(await until(async () => called.includes('restart'), move)).toBe(true)
+      } finally {
+        await hooks.get('close')?.()
+      }
+    },
+    30_000
+  )
 })
 
 describe('server routes', () => {
@@ -147,20 +191,24 @@ describe('warnings', () => {
     expect(err.output.join('')).toContain(HINT)
   })
 
-  fixtureTest('nuxt dev prints them on a rebuild', async ({ fixture }) => {
-    await seed(fixture)
-    const { nuxt, hooks } = nuxtFor(fixture.dir, true)
-    const err = stderr()
-    try {
-      await contentmapModule().setup({}, nuxt as never)
-      const write = () => fixture.write('content/typo.md', TYPO)
-      await write()
-      expect(await until(async () => err.output.join('').includes(HINT), write)).toBe(true)
-    } finally {
-      err.restore()
-      await hooks.get('close')?.()
-    }
-  }, 30_000)
+  fixtureTest(
+    'nuxt dev prints them on a rebuild',
+    async ({ fixture }) => {
+      await seed(fixture)
+      const { nuxt, hooks } = nuxtFor(fixture.dir, true)
+      const err = stderr()
+      try {
+        await contentmapModule().setup({}, nuxt as never)
+        const write = () => fixture.write('content/typo.md', TYPO)
+        await write()
+        expect(await until(async () => err.output.join('').includes(HINT), write)).toBe(true)
+      } finally {
+        err.restore()
+        await hooks.get('close')?.()
+      }
+    },
+    30_000
+  )
 })
 
 /** `seed` with a draft in it, and the collection told which one it is. */
