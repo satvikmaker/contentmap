@@ -166,6 +166,43 @@ describe('a user-shaped config compiles', () => {
   })
 })
 
+describe('a transform typed with an interface', () => {
+  // An interface has no index signature, unlike a type alias of the same
+  // shape. The generated type was `never`, and nothing read from it compiled.
+  interface Entry {
+    title: string
+    words: number
+    html: string
+    related: Entry[]
+  }
+  const base = {
+    directory: 'content',
+    include: '*.md',
+    schema: z.object({ title: z.string() })
+  }
+  const entries = defineCollection({
+    ...base,
+    name: 'entries',
+    transform: ({ title }): Entry => ({ title, words: 1, html: '', related: [] })
+  })
+  const loaded = defineCollection({
+    ...base,
+    name: 'loaded',
+    transform: async ({ title }): Promise<Entry> => ({ title, words: 1, html: '', related: [] })
+  })
+  const config = defineConfig({ collections: { entries, loaded } })
+
+  it('has the fields of the interface', () => {
+    expectTypeOf<InferDoc<typeof config, 'entries'>['words']>().toEqualTypeOf<number>()
+    expectTypeOf<InferDoc<typeof config, 'entries'>['_meta']['id']>().toEqualTypeOf<string>()
+    expectTypeOf<InferDoc<typeof config, 'loaded'>['related']>().toEqualTypeOf<Entry[]>()
+    expectTypeOf<keyof InferIndex<typeof config, 'entries'>>().toEqualTypeOf<
+      'title' | 'words' | 'related' | '_meta'
+    >()
+    expectTypeOf<DocumentOf<typeof entries>['words']>().toEqualTypeOf<number>()
+  })
+})
+
 describe('the index type follows `index` and `heavy`', () => {
   // defineCollection returned the erased CollectionDefinition, so a literal
   // `index: ['title']` reached InferIndex as an optional `string[]`. InferIndex
