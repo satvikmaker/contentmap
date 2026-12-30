@@ -156,11 +156,12 @@ describe('dev', () => {
   fixtureTest(
     'saves during a slow build make one more build, not one each',
     async ({ fixture }) => {
+      // The build waits for this test rather than for a time. With a build of
+      // 400 ms, a pause on a busy machine let the last save arrive after it.
+      const gate = globalThis as { slowBuild?: (() => Promise<void>) | undefined }
       await fixture.write(
         'contentmap.config.ts',
-        config(
-          ',\n  transform: async doc => { await new Promise(r => setTimeout(r, 400)); return doc }'
-        )
+        config(',\n  transform: async doc => { await globalThis.slowBuild?.(); return doc }')
       )
       const path = await fixture.write('content/a.md', '---\ntitle: A\n---\nbody')
       const watcher = new FakeWatcher()
@@ -169,11 +170,29 @@ describe('dev', () => {
       await loader.load(context as never)
       const builds = loader.buildCount
 
-      // The first of these starts a build, and the rest arrive while it runs.
-      for (const title of ['B', 'C', 'D']) {
+      let started = false
+      let finish = (): void => {}
+      const finished = new Promise<void>(resolve => (finish = resolve))
+      gate.slowBuild = () => {
+        started = true
+        return finished
+      }
+      const save = async (title: string): Promise<void> => {
         await fixture.write('content/a.md', `---\ntitle: ${title}\n---\nbody`)
         watcher.emit('change', path)
-        await new Promise(resolve => setTimeout(resolve, 120))
+      }
+      try {
+        // The first of these starts a build, and the rest arrive while it runs,
+        // each long enough after the last to ask for a build of its own.
+        await save('B')
+        expect(await until(() => started)).toBe(true)
+        for (const title of ['C', 'D']) {
+          await save(title)
+          await new Promise(resolve => setTimeout(resolve, 120))
+        }
+      } finally {
+        finish()
+        gate.slowBuild = undefined
       }
       expect(await until(() => store.get('a')?.['title'] === 'D')).toBe(true)
       await new Promise(resolve => setTimeout(resolve, 600))
