@@ -186,6 +186,26 @@ describe('assets', () => {
     expect(code).toContain("src: './g.png'")
   })
 
+  it('points every candidate of a srcset at its copy', async () => {
+    // Only `src` and its like were read, so a `<picture>` kept asking for
+    // `./wide.webp` next to the page, and showed nothing where the browser
+    // picked it. ctx.markdown() has always copied these.
+    host.asked = []
+    const code = await mdx({ assets: true }).compile(
+      input(`<picture>
+  <source srcSet="./wide.webp 2x, ./slim.webp" media="(min-width: 40em)" />
+  <img src="./a.png" srcset="/logo.png 1x,./b.png 2x, https://cdn.test/w_400,h_300/c.png 3x" />
+</picture>
+`),
+      undefined,
+      host
+    )
+    expect(code).toContain('srcSet: "/_content/wide.webp 2x, /_content/slim.webp"')
+    expect(code).toContain(
+      '"/logo.png 1x, /_content/b.png 2x, https://cdn.test/w_400,h_300/c.png 3x"'
+    )
+  })
+
   it('copies nothing unless asked to, or for the text alone', async () => {
     host.asked = []
     expect(await mdx().compile(input(BODY), undefined, host)).toContain('src: "./a.png"')
