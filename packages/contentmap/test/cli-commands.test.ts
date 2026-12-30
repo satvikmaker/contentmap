@@ -334,6 +334,19 @@ export default defineConfig({ collections: { docs } })
   })
 })
 
+describe('--config', () => {
+  fixtureTest('says that the file is not there', async ({ fixture }) => {
+    // It printed ENOENT, with a code frame of contentmap's own source.
+    await fixture.write('app/a.txt', '')
+    for (const path of ['missing.config.ts', 'app']) {
+      const { code, err } = await cli(['build', '--config', join(fixture.dir, path)])
+      expect(code).toBe(1)
+      expect(err).toContain(`No contentmap config at ${join(fixture.dir, path)}`)
+      expect(err).not.toContain('load.ts')
+    }
+  })
+})
+
 describe('--json', () => {
   fixtureTest('emits a stable, parseable envelope', async ({ fixture }) => {
     await seed(fixture)
