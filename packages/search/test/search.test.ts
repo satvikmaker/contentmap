@@ -234,6 +234,67 @@ export default defineConfig({
   })
 })
 
+describe('a field that holds an object', () => {
+  // MiniSearch made text of one with toString(), so "object" found every
+  // document that had an author. Pagefind has no place for one and left it
+  // out, saying nothing.
+  const seedAuthors = async (fixture: Fixture, hook: string): Promise<string[]> => {
+    await fixture.write(
+      'contentmap.config.ts',
+      `import { defineConfig, defineCollection } from ${JSON.stringify(CORE)}
+import { miniSearch, pagefind } from ${JSON.stringify(SEARCH)}
+import { z } from 'zod'
+const author = z.object({ name: z.string() })
+const posts = defineCollection({
+  directory: 'content', include: '**/*.md',
+  schema: z.object({ title: z.string(), author, links: z.array(author) })
+})
+export default defineConfig({ collections: { posts }, afterBuild: ${hook} })
+`
+    )
+    await fixture.write(
+      'content/a.md',
+      '---\ntitle: Estuary\nauthor: { name: Rachel }\nlinks: [{ name: Tides }]\n---\n'
+    )
+    const warnings: string[] = []
+    const builder = createBuilder({ root: fixture.dir })
+    builder.on(event => {
+      if (event.type === 'log' && event.level === 'warn') warnings.push(event.message)
+    })
+    const result = await builder.build()
+    expect(result.diagnostics.filter(d => d.severity === 'error')).toEqual([])
+    return warnings
+  }
+
+  fixtureTest('is not indexed as "[object Object]" by minisearch', async ({ fixture }) => {
+    const warnings = await seedAuthors(
+      fixture,
+      "miniSearch({ collections: [posts], fields: ['title', 'author', 'links', 'author.name'], store: ['author'], out: 'search.json' })"
+    )
+    const { options, index } = JSON.parse(await fixture.read('search.json'))
+    const { default: MiniSearch } = await import('minisearch')
+    const search = MiniSearch.loadJSON(JSON.stringify(index), options)
+    expect(search.search('object')).toEqual([])
+    // Stored, an object is what a hit carries, and a part of one is text.
+    expect(search.search('rachel')[0]!['author']).toEqual({ name: 'Rachel' })
+    expect(warnings).toEqual([
+      expect.stringMatching(/^minisearch: `author` holds an object/),
+      expect.stringMatching(/^minisearch: `links` holds an object/)
+    ])
+  })
+
+  fixtureTest('is named when pagefind leaves it out', async ({ fixture }) => {
+    const warnings = await seedAuthors(
+      fixture,
+      "pagefind({ collections: [posts], fields: ['title', 'links'], store: ['author'], filters: ['author', 'author.name'], out: 'pagefind' })"
+    )
+    expect(warnings).toEqual([
+      expect.stringMatching(/^pagefind: `links` holds an object/),
+      expect.stringMatching(/^pagefind: `author` holds an object/)
+    ])
+  })
+})
+
 describe('a document field named id or collection', () => {
   // The hook's own `id` is `<collection>/<_meta.id>`, unique across
   // collections. A frontmatter `id: 1` in two collections, spread over it,
