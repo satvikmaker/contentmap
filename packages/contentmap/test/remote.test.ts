@@ -284,6 +284,30 @@ describe('remote collections', () => {
     ])
   })
 
+  fixtureTest('says why a request failed', async ({ fixture }) => {
+    // "fetch failed" is all the error itself says, for a host that does not
+    // exist and for a server that is not running.
+    const causes = [
+      `new Error('connect ECONNREFUSED 127.0.0.1:1')`,
+      `Object.assign(new AggregateError([]), { code: 'ENOTFOUND' })`
+    ]
+    const messages: string[] = []
+    for (const cause of causes) {
+      await fixture.write(
+        'contentmap.config.ts',
+        config(
+          scriptedLoader(`async () => { throw new TypeError('fetch failed', { cause: ${cause} }) }`)
+        )
+      )
+      const { diagnostics } = await createBuilder({ root: fixture.dir }).build()
+      messages.push(...diagnostics.map(d => d.message))
+    }
+    expect(messages).toEqual([
+      expect.stringContaining('fetch failed: connect ECONNREFUSED 127.0.0.1:1'),
+      expect.stringContaining('fetch failed: ENOTFOUND')
+    ])
+  })
+
   fixtureTest('onError "fail" stops the build instead', async ({ fixture }) => {
     const script = `async () => { throw new Error('network down') }`
     await fixture.write(

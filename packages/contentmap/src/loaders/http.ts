@@ -106,7 +106,7 @@ export function http<T = unknown>(options: HttpLoaderOptions<T>): Loader {
       try {
         response = await request(doFetch, url, headers, ctx.signal)
       } catch (error) {
-        return handleFailure(ctx, snapshot, onError, (error as Error).message)
+        return handleFailure(ctx, snapshot, onError, reasonOf(error))
       }
 
       // 304 costs one round trip and no parsing at all.
@@ -126,7 +126,7 @@ export function http<T = unknown>(options: HttpLoaderOptions<T>): Loader {
       } catch (error) {
         // The headers arrived and the connection dropped during the body:
         // the same failed request as one that never connected.
-        return handleFailure(ctx, snapshot, onError, (error as Error).message)
+        return handleFailure(ctx, snapshot, onError, reasonOf(error))
       }
       const digest = ctx.digest(text)
 
@@ -267,6 +267,15 @@ function unescaped(text: string): string {
   } catch {
     return text // a stray `%`
   }
+}
+
+/** Why a request failed. `fetch` says "fetch failed", and why only in the cause. */
+function reasonOf(error: unknown): string {
+  const { message, cause } = error as Error & { cause?: { message?: string; code?: string } }
+  // For a host with two addresses the cause is one error per address, and has
+  // a code and no message.
+  const why = cause?.message || cause?.code
+  return why && !message.includes(why) ? `${message}: ${why}` : message
 }
 
 function handleFailure(
