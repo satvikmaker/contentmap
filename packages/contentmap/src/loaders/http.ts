@@ -1,3 +1,4 @@
+import { stableStringify } from '../utils/digest.ts'
 import {
   defineLoader,
   type LoadedRecord,
@@ -103,9 +104,9 @@ export function http<T = unknown>(options: HttpLoaderOptions<T>): Loader {
 
       let response: Response
       try {
-        response = await doFetch(url, { headers, signal: ctx.signal })
+        response = await request(doFetch, url, headers, ctx.signal)
       } catch (error) {
-        return handleFailure(ctx, snapshot, onError, (error as Error).message)
+        return handleFailure(ctx, snapshot, onError, reasonOf(error))
       }
 
       // 304 costs one round trip and no parsing at all.
@@ -125,7 +126,7 @@ export function http<T = unknown>(options: HttpLoaderOptions<T>): Loader {
       } catch (error) {
         // The headers arrived and the connection dropped during the body:
         // the same failed request as one that never connected.
-        return handleFailure(ctx, snapshot, onError, (error as Error).message)
+        return handleFailure(ctx, snapshot, onError, reasonOf(error))
       }
       const digest = ctx.digest(text)
 
@@ -160,7 +161,9 @@ export function http<T = unknown>(options: HttpLoaderOptions<T>): Loader {
           id,
           data,
           ...(body === undefined ? {} : { body }),
-          digest: ctx.digest(JSON.stringify({ id, data, body }))
+          // Not JSON.stringify, to which every Set and Map is `{}`: an edit
+          // inside one went unnoticed.
+          digest: ctx.digest(stableStringify({ id, data, body }))
         }
       })
 
@@ -187,6 +190,45 @@ export function http<T = unknown>(options: HttpLoaderOptions<T>): Loader {
 const CREDENTIAL_HEADER =
   /auth|token|secret|key|cookie|session|password|passwd|signature|credential/i
 
+const REDIRECTS = new Set([301, 302, 303, 307, 308])
+
+/** As many as `fetch` follows. */
+const MAX_REDIRECTS = 20
+
+/**
+ * `fetch`, without handing a credential to another host.
+ *
+ * Redirected to another origin, `fetch` leaves out `Authorization` and
+ * `Cookie`, and sends every other header again. A key in a header of its own,
+ * such as `X-Api-Key`, went to whichever host the answer named.
+ */
+async function request(
+  doFetch: typeof globalThis.fetch,
+  url: string,
+  headers: Record<string, string>,
+  signal: AbortSignal
+): Promise<Response> {
+  if (!Object.keys(headers).some(name => CREDENTIAL_HEADER.test(name))) {
+    return await doFetch(url, { headers, signal })
+  }
+  let target = url
+  let sent = headers
+  for (let hops = 0; ; hops += 1) {
+    const response = await doFetch(target, { headers: sent, signal, redirect: 'manual' })
+    const location = REDIRECTS.has(response.status) ? response.headers.get('location') : null
+    if (location === null) return response
+    if (hops === MAX_REDIRECTS) throw new Error('redirected too many times')
+    await response.body?.cancel()
+    const next = new URL(location, target)
+    if (next.origin !== new URL(target).origin) {
+      sent = Object.fromEntries(
+        Object.entries(sent).filter(([name]) => !CREDENTIAL_HEADER.test(name))
+      )
+    }
+    target = next.href
+  }
+}
+
 /**
  * The credentials a request sends: credential-like headers (and the token
  * after an `Authorization` scheme, and a Basic password), and the password
@@ -206,16 +248,34 @@ function credentialsOf(url: string, headers: Record<string, string>): string[] {
       if (colon !== -1) out.push(decoded.slice(colon + 1))
     }
   }
-  try {
-    const parsed = new URL(url)
-    if (parsed.password) out.push(decodeURIComponent(parsed.password))
-    for (const [name, value] of parsed.searchParams) {
-      if (CREDENTIAL_HEADER.test(name)) out.push(value)
-    }
-  } catch {
-    // Not an absolute URL: the fetch reports that itself.
+  // Read from the text and not with `new URL`, which refuses a relative
+  // address: the error saying so prints it. Both as written, which is what a
+  // message holds, and decoded, which is what a record would.
+  const add = (value: string, decoded: string): void => void out.push(value, decoded)
+  const password = /^[^/?#]*\/\/[^/?#:]*:([^/?#]*)@/.exec(url)?.[1]
+  if (password) add(password, unescaped(password))
+  for (const pair of /\?([^#]*)/.exec(url)?.[1]?.split('&') ?? []) {
+    const [[name, value] = ['', '']] = new URLSearchParams(pair)
+    if (CREDENTIAL_HEADER.test(name)) add(pair.slice(pair.indexOf('=') + 1), value)
   }
   return out
+}
+
+function unescaped(text: string): string {
+  try {
+    return decodeURIComponent(text)
+  } catch {
+    return text // a stray `%`
+  }
+}
+
+/** Why a request failed. `fetch` says "fetch failed", and why only in the cause. */
+function reasonOf(error: unknown): string {
+  const { message, cause } = error as Error & { cause?: { message?: string; code?: string } }
+  // For a host with two addresses the cause is one error per address, and has
+  // a code and no message.
+  const why = cause?.message || cause?.code
+  return why && !message.includes(why) ? `${message}: ${why}` : message
 }
 
 function handleFailure(

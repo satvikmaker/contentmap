@@ -51,16 +51,18 @@ export const CONFIG_NAMES: readonly string[] = [
 export async function findConfig(root: string): Promise<string> {
   for (const name of CONFIG_NAMES) {
     const candidate = resolve(root, name)
-    try {
-      const s = await stat(candidate)
-      if (s.isFile()) return candidate
-    } catch {
-      // next candidate
-    }
+    if (await isFile(candidate)) return candidate
   }
   throw new ConfigError(
     `No contentmap config found in ${root}`,
     `Create one of: ${CONFIG_NAMES.join(', ')} — or pass --config <path>.`
+  )
+}
+
+async function isFile(path: string): Promise<boolean> {
+  return await stat(path).then(
+    s => s.isFile(),
+    () => false
   )
 }
 
@@ -73,6 +75,14 @@ export async function resolveConfig(options: BuilderOptions = {}): Promise<Resol
       ? options.config
       : resolve(cwd, options.config)
     : await findConfig(cwd)
+  // Reading it failed with a bare ENOENT, or EISDIR for a folder, and the CLI
+  // showed the line of its own source that had tried.
+  if (options.config !== undefined && !(await isFile(configPath))) {
+    throw new ConfigError(
+      `No contentmap config at ${configPath}`,
+      isAbsolute(options.config) ? undefined : `A relative path is read from ${cwd}.`
+    )
+  }
 
   const loaded = await loadModule(configPath)
   const user = loaded.value as UserConfig | undefined

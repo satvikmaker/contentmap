@@ -106,7 +106,7 @@ Pass an object to match fields by value:
 const news = posts.where({ draft: false, category: 'news' }).all()
 ```
 
-Every key must match, compared with `===`. That suits strings, numbers, booleans and `null`. A `Date` or an array is never `===` to a new value you construct, so `where({ date: new Date('2026-02-01') })` matches nothing.
+Every key must match, compared with `===`, or by time for a `Date`: `where({ date: new Date('2026-02-01') })` finds the posts of that instant. An array or an object is never equal to a new one you construct.
 
 For anything else, pass a function. It receives the whole index row, typed, whatever you selected:
 
@@ -127,14 +127,13 @@ const newest = posts.sortBy('date', 'desc').all()
 const az = posts.sortBy('title').all() // 'asc' is the default
 ```
 
-`sortBy` takes any field in the index and compares values with `<`, which orders numbers and `Date`s by value and booleans with `false` first. Documents where the field is `undefined` or `null` always come last, in either direction, so `sortBy('featured', 'desc')` puts every featured post first and the rest after.
+`sortBy` takes any field in the index and compares values with `<`, which orders numbers and `Date`s by value and booleans with `false` first. Documents where the field is `undefined`, `null`, `NaN` or an invalid `Date` always come last, in either direction, so `sortBy('featured', 'desc')` puts every featured post first and the rest after.
 
 Without a `sortBy`, documents are in the collection's order: by id, or by the collection's [`sort`](/contentmap/docs/guides/collections/#sort) if it has one, which costs nothing at runtime.
 
-Two details matter for what readers see:
+**Strings compare by UTF-16 code unit, not by locale.** Uppercase sorts before lowercase, and accented letters after `z`. For alphabetical order in a human language, sort a copy of the result yourself: `[...posts.all()].sort((a, b) => a.title.localeCompare(b.title))`.
 
-- **Strings compare by UTF-16 code unit, not by locale.** Uppercase sorts before lowercase, and accented letters after `z`. For alphabetical order in a human language, sort a copy of the result yourself: `[...posts.all()].sort((a, b) => a.title.localeCompare(b.title))`.
-- **Equal `Date`s have no defined order.** Two posts with the same date are two different `Date` objects, so `sortBy` cannot tell they are equal, and which comes first is up to the JavaScript engine. If ties must be stable, sort the result of `all()` with your own comparator that falls back to another field.
+The sort is stable: two posts with the same date stay in the order they were in. For a second key, sort by it first: `posts.sortBy('title').sortBy('date', 'desc')`.
 
 ## `limit` and `skip`: page
 
@@ -205,7 +204,7 @@ for (const [category, items] of byCategory) {
 
 `groupBy` groups on the whole row and collects the projected one, so you can group by a field you did not select. It returns a `Map` whose keys are the field's values, in the order each value first appears.
 
-Keys are compared the way `Map` compares them, by identity for objects. Grouping by a string, number or boolean works as you expect. Grouping by a `Date` or an array gives one group per document, because no two are the same object. To group by tag, build the map yourself:
+Grouping by a string, number, boolean or `Date` works as you expect. Arrays and other objects are compared by identity, so grouping by one gives a group per document. To group by tag, build the map yourself:
 
 ```ts
 const byTag = new Map<string, string[]>()

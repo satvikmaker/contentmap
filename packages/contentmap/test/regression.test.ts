@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { createBuilder } from '../src/builder.ts'
@@ -806,6 +806,38 @@ export default defineConfig({ collections: { titles } })`
 })
 
 describe('parsers', () => {
+  fixtureTest('a date in TOML is one instant everywhere', async ({ fixture }) => {
+    // It prints itself as it was written, so the module said
+    // `new Date("2026-01-02T03:04:05.000")`, which each time zone reads
+    // differently, and `new Date("07:32:00.000")`, which is no date.
+    await fixture.write(
+      'contentmap.config.ts',
+      config(`
+const posts = defineCollection({
+  directory: 'content', include: '*.md',
+  schema: z.object({ local: z.date(), day: z.date(), time: z.date(), zoned: z.date() }),
+  transform: async (post, ctx) => ({ ...post, cached: await ctx.cache('date', () => post.local) })
+})
+export default defineConfig({ collections: { posts } })`)
+    )
+    await fixture.write(
+      'content/a.md',
+      '+++\nlocal = 2026-01-02T03:04:05\nday = 2026-01-02\ntime = 07:32:00\nzoned = 2026-01-02T03:04:05+02:00\n+++\n'
+    )
+    expect((await createBuilder({ root: fixture.dir }).build()).errors).toBe(0)
+    const written = await fixture.read('.contentmap/posts/a.js')
+    expect(written).toContain('local: new Date("2026-01-02T03:04:05.000Z")')
+    expect(written).toContain('day: new Date("2026-01-02T00:00:00.000Z")')
+    expect(written).toContain('time: new Date("0000-01-01T07:32:00.000Z")')
+    expect(written).toContain('zoned: new Date("2026-01-02T01:04:05.000Z")')
+
+    // Nor does it change once it comes from the cache on disk.
+    await rm(join(fixture.dir, '.contentmap/posts'), { recursive: true })
+    await createBuilder({ root: fixture.dir }).build()
+    expect(await fixture.read('.contentmap/posts/a.js')).toBe(written)
+    expect(written).toContain('cached: new Date("2026-01-02T03:04:05.000Z")')
+  })
+
   fixtureTest('reads a data file saved with a byte-order mark', async ({ fixture }) => {
     await fixture.write(
       'contentmap.config.ts',
@@ -1096,11 +1128,89 @@ export default defineConfig({ collections: { tags, posts } })`)
 
     const first = await builder.build()
     expect(first.errors).toBe(1)
+    expect(first.scanned).toBe(4)
 
     await fixture.write('content/a.md', '---\ntitle: A2\n---\nbody')
     const second = await builder.build()
     expect(second.errors).toBe(1)
     expect(second.diagnostics[0]?.file).toBe('all.yaml')
+    // It was counted by what survived: "1 error in 3 documents".
+    expect(second.scanned).toBe(4)
+  })
+  fixtureTest('a failed record in a data file is tried again', async ({ fixture }) => {
+    // Its file counted as built, because the other records were. Adding the
+    // tag it asked for changed nothing: the old error was reported until the
+    // data file itself was saved.
+    await fixture.write(
+      'contentmap.config.ts',
+      config(`
+const tags = defineCollection({
+  directory: 'tags', include: '*.yaml', schema: z.object({ label: z.string() })
+})
+const people = defineCollection({
+  directory: 'people', include: '*.yaml', schema: z.object({ name: z.string(), tag: z.string() }),
+  transform: async (person, ctx) => {
+    if (person.tag === 'maybe' && (await ctx.documents('tags')).length < 2) ctx.skip()
+    if (person.tag === 'maybe') return { name: person.name, tag: 'some' }
+    return { name: person.name, tag: (await ctx.resolve('tags', person.tag)).label }
+  }
+})
+export default defineConfig({ collections: { tags, people } })`)
+    )
+    await fixture.write('tags/a.yaml', 'label: A')
+    await fixture.write(
+      'people/team.yaml',
+      '- { name: Ada, tag: a }\n- { name: Bob, tag: b }\n- { name: Cy, tag: maybe }\n'
+    )
+    const builder = createBuilder({ root: fixture.dir })
+    expect((await builder.build()).errors).toBe(1)
+    expect(builder.documentsOf('people').map(d => d['name'])).toEqual(['Ada'])
+
+    await fixture.write('tags/b.yaml', 'label: B')
+    expect((await builder.build()).errors).toBe(0)
+    expect(builder.documentsOf('people').map(d => d['name'])).toEqual(['Ada', 'Bob', 'Cy'])
+    // And reused again, now that all of it is built.
+    expect((await builder.build()).cacheHits).toBe(3)
+  })
+  fixtureTest('two files with one id do not mix what they depend on', async ({ fixture }) => {
+    // Both were processed under the id they share, so the one that was kept
+    // could be recorded with the references of the other. After the duplicate
+    // was deleted, an edit to the author it embeds no longer reached the page.
+    await fixture.write(
+      'contentmap.config.ts',
+      config(`
+const authors = defineCollection({
+  directory: 'authors', include: '*.yaml', schema: z.object({ name: z.string() })
+})
+const posts = defineCollection({
+  directory: 'content', include: '**/*.md', schema: z.object({ by: z.string() }),
+  transform: async (post, ctx) => ({ by: (await ctx.resolve('authors', post.by)).name })
+})
+export default defineConfig({ collections: { authors, posts } })`)
+    )
+    await fixture.write('authors/ann.yaml', 'name: Ann')
+    await fixture.write('authors/bob.yaml', 'name: Bob')
+    await fixture.write('content/a.md', '---\nby: ann\n---\n')
+    await fixture.write('content/a/index.md', '---\nby: bob\n---\n')
+    const builder = createBuilder({ root: fixture.dir })
+    const duplicates = async (): Promise<unknown[]> =>
+      (await builder.build()).diagnostics.map(d => [d.code, d.file])
+    const by = (): unknown[] => builder.documentsOf('posts').map(d => d['by'])
+    expect(await duplicates()).toEqual([['CM_DUPLICATE_ID', 'a/index.md']])
+    expect(by()).toEqual(['Ann'])
+
+    // An edit to the one that is kept does not make it the duplicate.
+    await fixture.write('content/a.md', '---\nby: ann\n---\nedited')
+    expect(await duplicates()).toEqual([['CM_DUPLICATE_ID', 'a/index.md']])
+    await fixture.write('authors/ann.yaml', 'name: Ann Lee')
+    await duplicates()
+    expect(by()).toEqual(['Ann Lee'])
+
+    await rm(join(fixture.dir, 'content/a/index.md'))
+    expect(await duplicates()).toEqual([])
+    await fixture.write('authors/ann.yaml', 'name: Ann Moore')
+    await duplicates()
+    expect(by()).toEqual(['Ann Moore'])
   })
 })
 
@@ -1255,6 +1365,40 @@ export default defineConfig({ collections: { pages } })
     const titles = await Promise.all(modules.map(f => readFile(join(dir, f), 'utf8')))
     expect(titles.join('\n')).toContain('"capital"')
     expect(titles.join('\n')).toContain('"lower"')
+  })
+
+  fixtureTest('survive a rename that changes only the case', async ({ fixture }) => {
+    // On macOS and Windows both names are one file. The new module and the new
+    // copy of the image were written over the old ones, which were then
+    // removed as leftovers, and the build reported success.
+    await fixture.write(
+      'contentmap.config.ts',
+      config(`
+const posts = defineCollection({
+  directory: 'content', include: '**/*.md',
+  schema: z.object({ logo: z.string() }),
+  transform: async (doc, ctx) => ({ logo: await ctx.asset(doc.logo) })
+})
+export default defineConfig({ collections: { posts } })`)
+    )
+    await fixture.write('content/Logo.png', 'an image')
+    await fixture.write('content/about.md', '---\nlogo: ./Logo.png\n---\n')
+    const live = createBuilder({ root: fixture.dir })
+    await live.build()
+
+    await rename(join(fixture.dir, 'content/Logo.png'), join(fixture.dir, 'content/logo.png'))
+    await rename(join(fixture.dir, 'content/about.md'), join(fixture.dir, 'content/About.md'))
+    await fixture.write('content/About.md', '---\nlogo: ./logo.png\n---\n')
+    await live.build()
+
+    // The names as listed, not as opened: a deploy from here to Linux needs them.
+    const listed = async (dir: string) => (await readdir(join(fixture.dir, dir))).sort()
+    expect(await listed('.contentmap/posts')).toEqual(['About.js', 'index.js'])
+    expect(await listed('public/_content')).toEqual([expect.stringMatching(/^logo-\w{8}\.png$/)])
+
+    await rename(join(fixture.dir, 'content/About.md'), join(fixture.dir, 'content/about.md'))
+    await live.build()
+    expect(await listed('.contentmap/posts')).toEqual(['about.js', 'index.js'])
   })
 
   fixtureTest('a document whose id is "index" keeps its own module', async ({ fixture }) => {

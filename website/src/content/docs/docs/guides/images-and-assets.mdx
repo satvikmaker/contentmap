@@ -167,10 +167,11 @@ A relative reference to an asset file that does not exist fails the document, wh
 ```txt
   Transform (1)
   └─ hello.md
-                  ENOENT: no such file or directory, open '/home/you/site/content/posts/hello/missing.pdf'
+                  Asset not found relative to this document: ./hello/missing.pdf
+                  There is no file at content/posts/hello/missing.pdf.
 ```
 
-The build stops rather than publishing a broken link. A reference that is not an asset at all, a rooted path or a link to another page, is not checked.
+The build stops rather than publishing a broken link. In `contentmap dev`, adding the file is enough to build the document again. A reference that is not an asset at all, a rooted path or a link to another page, is not checked.
 
 ## Copying, once
 

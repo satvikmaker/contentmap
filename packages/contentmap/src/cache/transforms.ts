@@ -33,6 +33,7 @@ export class TransformCache {
   #dir: string
   #configDigest: string
   #loaded = new Map<string, CollectionCache>()
+  #reading = new Map<string, Promise<CollectionCache>>()
   #next = new Map<string, CollectionCache>()
   #dirty = new Set<string>()
   #warn: ((message: string) => void) | undefined
@@ -53,9 +54,20 @@ export class TransformCache {
     return cacheKey(this.#configDigest, stableStringify(input), work)
   }
 
-  async #load(collection: string): Promise<CollectionCache> {
+  #load(collection: string): Promise<CollectionCache> {
     const existing = this.#loaded.get(collection)
-    if (existing) return existing
+    if (existing) return Promise.resolve(existing)
+    // One read for all who ask. The documents of a collection start together,
+    // and each of the first 64 read and parsed the whole file.
+    let reading = this.#reading.get(collection)
+    if (reading === undefined) {
+      reading = this.#read(collection).finally(() => this.#reading.delete(collection))
+      this.#reading.set(collection, reading)
+    }
+    return reading
+  }
+
+  async #read(collection: string): Promise<CollectionCache> {
     // Absent is a cold cache; corrupt is the same, but said out loud.
     const raw = await readCacheFile(this.#file(collection), this.#warn)
     const parsed: CollectionCache = record(raw)

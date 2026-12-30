@@ -1,3 +1,4 @@
+import { isoOf } from '../utils/date.ts'
 import { digest } from '../utils/digest.ts'
 
 /**
@@ -63,7 +64,7 @@ function write(
     if (value instanceof Date) {
       return Number.isNaN(value.getTime())
         ? 'new Date(NaN)'
-        : `new Date(${JSON.stringify(value.toISOString())})`
+        : `new Date(${JSON.stringify(isoOf(value))})`
     }
     if (value instanceof RegExp) return String(value)
     if (value instanceof URL) return `new URL(${JSON.stringify(value.href)})`

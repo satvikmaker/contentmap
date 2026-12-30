@@ -337,9 +337,12 @@ export type CollectionRef = { readonly schema: StandardSchemaV1 } | { name: stri
 export type DocumentOf<C> =
   C extends CollectionDefinition<infer S, infer O>
     ? (unknown extends O ? InferOutput<S> : O) extends infer Data
-      ? Data extends Record<string, unknown>
-        ? Data & { _meta: Omit<DocumentMeta, 'digest'> }
-        : AnyDocument
+      ? // As InferDoc: `object`, so that an interface counts.
+        Data extends readonly unknown[]
+        ? AnyDocument
+        : Data extends object
+          ? Data & { _meta: Omit<DocumentMeta, 'digest'> }
+          : AnyDocument
       : AnyDocument
     : AnyDocument
 

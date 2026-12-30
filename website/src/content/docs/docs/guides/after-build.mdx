@@ -74,8 +74,8 @@ A hook may return a promise, which is awaited; whatever it resolves to is ignore
 A hook that throws fails the build like any other error, and `contentmap build` exits 1:
 
 ```
-  CM_AFTER_BUILD (1)
-  └─ (unknown)
+  afterBuild hook (1)
+  └─ (build)
                   afterBuild failed: search service is down
                   Every document was written; only what this hook produces is missing or out of date.
 ```

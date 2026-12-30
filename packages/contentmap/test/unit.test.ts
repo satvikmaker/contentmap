@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, posix, win32 } from 'node:path'
 import { mapLimit } from '../src/utils/limit.ts'
 import { applySort } from '../src/builder.ts'
+import { TransformCache } from '../src/cache/transforms.ts'
 import { writeFileAtomic } from '../src/utils/fd.ts'
 import { stableStringify } from '../src/utils/digest.ts'
 import { cacheFileName, idFromPath, isIdentifier, isWithin, suggest } from '../src/utils/paths.ts'
@@ -55,6 +56,27 @@ describe('mapLimit', () => {
     // no workers at all, so every result came back undefined and a build
     // reported 0 documents with exit code 0.
     expect(await mapLimit([1, 2, 3], Number.NaN, async n => n * 2)).toEqual([2, 4, 6])
+  })
+})
+
+describe('TransformCache', () => {
+  it('reads its file once for documents that start together', async () => {
+    // Each of them read and parsed all of it: a warm build of 3,000 documents
+    // took a gigabyte. A file that cannot be read is reported per read.
+    const dir = await mkdtemp(join(tmpdir(), 'contentmap-transforms-'))
+    try {
+      await writeFile(join(dir, `${cacheFileName('posts')}.json`), '{ "a": ')
+      const warnings: string[] = []
+      const cache = new TransformCache(dir, 'config', message => warnings.push(message))
+      const ids = ['a', 'b', 'c', 'd']
+      const results = await Promise.all(
+        ids.map(id => cache.through('posts', id, id, () => id + id))
+      )
+      expect(results).toEqual(['aa', 'bb', 'cc', 'dd'])
+      expect(warnings).toHaveLength(1)
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
   })
 })
 
@@ -419,6 +441,41 @@ describe('runtime Query', () => {
 
     expect(q.sortBy('date').ids()).toEqual(['c', 'a', 'b', 'd'])
     expect(q.sortBy('date', 'desc').ids()).toEqual(['a', 'b', 'd', 'c'])
+  })
+
+  it('loads every document of a bundle without reading the index for each', async () => {
+    let reads = 0
+    const rows = Array.from({ length: 500 }, (_, i) => ({
+      get _meta() {
+        reads += 1
+        return { id: String(i) }
+      }
+    }))
+    const all = await collection<(typeof rows)[number]>(rows, {}).loadAll()
+    expect(all).toEqual(rows)
+    expect(all[499]).toBe(rows[499])
+    // It was the sum of 1 to 500, and as many again for the ids.
+    expect(reads).toBeLessThan(5_000)
+  })
+
+  it('sorts around a value that has no order', () => {
+    // NaN is neither less nor greater, so the comparator contradicted itself
+    // and the rows around one were left as they were.
+    const sorted = (values: unknown[], direction?: 'asc' | 'desc') =>
+      collection<{ n: unknown; _meta: { id: string } }>(
+        values.map((n, i) => ({ n, _meta: { id: String(i) } })),
+        {}
+      )
+        .sortBy('n', direction)
+        .ids()
+        .join()
+    expect(sorted([3, Number.NaN, 1, 2, Number.NaN, 0])).toBe('5,2,3,0,1,4')
+    expect(sorted([3, Number.NaN, 1, 2, Number.NaN, 0], 'desc')).toBe('0,3,2,5,1,4')
+    const dates = ['2024', 'x', '2022', '2023', '2021'].map(date => new Date(date))
+    expect(sorted(dates)).toBe('4,2,3,0,1')
+    // Ties, so in the order they were in.
+    expect(sorted([null, undefined, null, undefined, 1])).toBe('4,0,1,2,3')
+    expect(sorted([undefined, null, 1, undefined], 'desc')).toBe('2,0,1,3')
   })
 
   it('sorts null and undefined last', () => {

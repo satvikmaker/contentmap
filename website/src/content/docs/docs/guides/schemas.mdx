@@ -116,7 +116,7 @@ The schema receives what the parser produced: the frontmatter of a Markdown file
 
 A few things about that input are worth knowing:
 
-- **The body is only kept if you declare it.** A schema without `content` drops the body, and contentmap does not report that as an unknown field, because it put the field there itself. `ctx.body` still holds it inside a transform.
+- **The body is only kept if you declare it.** A schema without `content` drops the body, and contentmap does not report that as an unknown field, because it put the field there itself. The same goes for a strict schema, such as `z.strictObject()`: it does not have to name `content`. `ctx.body` still holds it inside a transform.
 - **YAML and TOML have dates.** An unquoted `date: 2026-01-01` reaches your schema as a `Date`; a quoted `"2026-01-01"` as a string. `z.coerce.date()` accepts both. A validator's plain date type may accept only one of them.
 - **A missing date has a confusing message in zod 4.** `z.coerce.date()` turns a missing value into an invalid `Date` before checking it, so zod 4.4 reports `Invalid input: expected date, received Date`. It means the field is missing or unparseable. Mark an optional date `.nullish()`, for the reason below, and check the file for a misspelt key: contentmap's [did-you-mean hints](#did-you-mean-hints) name the field it found instead.
 - **A date left blank becomes 1970.** `updated:` with nothing after it is `null` in YAML, and `z.coerce.date()` reads `null` as 1 January 1970, with `.optional()` too. `z.coerce.date().nullish()` keeps it `null`. For a date that has to be there, refuse it first: `z.unknown().refine(v => v != null, 'needs a date').pipe(z.coerce.date())`.
@@ -238,7 +238,7 @@ There is no command-line flag for it. A schema that keeps unknown keys, such as 
 
 Typos show up in two shapes, and both get a hint when a close match exists, meaning one or two edits away:
 
-- **A required field is missing, and the file has a key close to it.** `tilte: Hello` fails on `title`, with the hint `Did you mean "tilte"?`, naming the key you actually wrote.
+- **A required field is missing, and the file has a key close to it.** `tilte: Hello` fails on `title`, with the hint `The file has "tilte". Did you mean "title"?`.
 - **A key was discarded, and the document has a field close to it.** `drafts: true`, next to a schema with `draft: z.boolean().default(false)`, is reported as unknown with the hint `Did you mean "draft"?`.
 
 The second kind is drawn from the fields the validated document actually has. A misspelt optional field that is absent from the document, `sumary` for an optional `summary`, is still reported as unknown, but without a suggestion.

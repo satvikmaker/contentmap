@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { createServer, type IncomingHttpHeaders, type RequestListener } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { createBuilder } from '../src/builder.ts'
@@ -103,6 +105,17 @@ describe('secret screening', () => {
       screenForSecrets({ a: { b: 'ghp_0123456789abcdefghij' } }, 'test')
     } catch (error) {
       expect((error as SecretLeakError).path).toBe('$.a.b')
+    }
+  })
+
+  it('looks inside a Set and a Map', () => {
+    const known = ['correct-horse-battery']
+    for (const value of [
+      new Set(['correct-horse-battery']),
+      new Map([['key', 'correct-horse-battery']]),
+      new Map([['correct-horse-battery', { deep: new Set() }]])
+    ]) {
+      expect(() => screenForSecrets({ value }, 'a test', { known })).toThrow(SecretLeakError)
     }
   })
 
@@ -268,6 +281,30 @@ describe('remote collections', () => {
       undefined,
       '"one"',
       undefined
+    ])
+  })
+
+  fixtureTest('says why a request failed', async ({ fixture }) => {
+    // "fetch failed" is all the error itself says, for a host that does not
+    // exist and for a server that is not running.
+    const causes = [
+      `new Error('connect ECONNREFUSED 127.0.0.1:1')`,
+      `Object.assign(new AggregateError([]), { code: 'ENOTFOUND' })`
+    ]
+    const messages: string[] = []
+    for (const cause of causes) {
+      await fixture.write(
+        'contentmap.config.ts',
+        config(
+          scriptedLoader(`async () => { throw new TypeError('fetch failed', { cause: ${cause} }) }`)
+        )
+      )
+      const { diagnostics } = await createBuilder({ root: fixture.dir }).build()
+      messages.push(...diagnostics.map(d => d.message))
+    }
+    expect(messages).toEqual([
+      expect.stringContaining('fetch failed: connect ECONNREFUSED 127.0.0.1:1'),
+      expect.stringContaining('fetch failed: ENOTFOUND')
     ])
   })
 
@@ -519,6 +556,51 @@ export default defineConfig({ collections: { items } })
     })
   })
 
+  fixtureTest('a redirect to another host does not carry the credentials', async ({ fixture }) => {
+    // `fetch` drops Authorization there and nothing else, so a key in a header
+    // of its own went to whichever host the API named.
+    const seen: Record<string, IncomingHttpHeaders> = {}
+    const listen = async (name: string, answer: RequestListener) => {
+      const server = createServer((request, response) => {
+        seen[`${name}${request.url}`] = request.headers
+        answer(request, response)
+      })
+      await new Promise<void>(done => server.listen(0, '127.0.0.1', done))
+      const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+      return { origin, close: () => new Promise(done => server.close(done)) }
+    }
+    const other = await listen('other', (_, response) => response.end(RECORDS))
+    const api = await listen('api', (request, response) => {
+      const location = request.url === '/old' ? '/new' : `${other.origin}/moved`
+      response.writeHead(302, { location }).end()
+    })
+    try {
+      await fixture.write(
+        'contentmap.config.ts',
+        config(`http({
+    url: '${api.origin}/old',
+    headers: () => ({ 'X-Api-Key': 'key-0123456789', Authorization: 'Bearer abc', Accept: 'text/x' }),
+    select: (p) => p.items,
+    id: (r) => r.slug
+  })`)
+      )
+      const result = await createBuilder({ root: fixture.dir }).build()
+      expect(result.diagnostics).toEqual([])
+      expect(result.documents).toBe(2)
+    } finally {
+      await api.close()
+      await other.close()
+    }
+    // The same host still gets them.
+    expect(seen['api/new']).toMatchObject({
+      'x-api-key': 'key-0123456789',
+      authorization: 'Bearer abc'
+    })
+    expect(seen['other/moved']).toMatchObject({ accept: 'text/x' })
+    expect(seen['other/moved']).not.toHaveProperty('x-api-key')
+    expect(seen['other/moved']).not.toHaveProperty('authorization')
+  })
+
   fixtureTest('a failed request does not print the credential it sent', async ({ fixture }) => {
     await fixture.write(
       'contentmap.config.ts',
@@ -534,6 +616,25 @@ export default defineConfig({ collections: { items } })
     const message = result.diagnostics.find(d => d.code === 'CM_LOADER')?.message ?? ''
     expect(message).toContain('[redacted]')
     expect(message).not.toContain('plain-token-0123456789')
+  })
+
+  fixtureTest('nor one in an address that is escaped, or not complete', async ({ fixture }) => {
+    // The message holds the address as it was written, and only the decoded
+    // value was looked for. A relative one was not looked at.
+    const failing = `fetch: async (url) => { throw new Error('could not reach ' + url) }`
+    for (const [url, printed] of [
+      ['https://example.invalid/?key=ab%2Bcd%2Fef%3D%3D&page=2', '/?key=[redacted]&page=2'],
+      ['https://me:pa%40ss%21word@example.invalid/', '//me:[redacted]@example.invalid/'],
+      ['/releases?token=plain-token-0123456789#top', '/releases?token=[redacted]#top']
+    ]) {
+      await fixture.write(
+        'contentmap.config.ts',
+        config(`http({ url: '${url}', id: (r) => r.slug, onError: 'fail', ${failing} })`)
+      )
+      const result = await createBuilder({ root: fixture.dir }).build()
+      const message = result.diagnostics.find(d => d.code === 'CM_LOADER')?.message ?? ''
+      expect(message).toContain(printed)
+    }
   })
 
   fixtureTest('a changed payload replaces the previous records', async ({ fixture }) => {
@@ -689,6 +790,28 @@ export default defineConfig({ collections: { items } })
     const second = await createBuilder({ root: fixture.dir, frozen: true }).build()
     expect(second.diagnostics).toEqual([])
     expect(second.documents).toBe(2)
+  })
+
+  fixtureTest('sees an edit inside a Set that `data` returns', async ({ fixture }) => {
+    await fixture.write(
+      'contentmap.config.ts',
+      `import { http } from ${JSON.stringify(SRC)}
+const schema = { '~standard': { version: 1, vendor: 'test', validate: value => ({ value }) } }
+export default { collections: { tagged: { schema, loader: http({
+  url: 'https://example.invalid/tagged',
+  id: r => r.id,
+  data: r => ({ tags: new Set(r.tags), size: BigInt(r.tags.length) }),
+  fetch: async () => new Response(JSON.stringify([{ id: 'a', tags: [globalThis.__cmTag] }]))
+}) } } }`
+    )
+    const builder = createBuilder({ root: fixture.dir })
+    const tagged = async (tag: string) => {
+      ;(globalThis as { __cmTag?: string }).__cmTag = tag
+      expect((await builder.build()).diagnostics).toEqual([])
+      return builder.documentsOf('tagged')[0]?.['tags']
+    }
+    expect(await tagged('one')).toEqual(new Set(['one']))
+    expect(await tagged('two')).toEqual(new Set(['two']))
   })
 
   fixtureTest('a changed mapper re-maps an unchanged payload', async ({ fixture }) => {

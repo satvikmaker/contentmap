@@ -171,7 +171,7 @@ The default type name is the name made singular: `posts` gives `Post`, `categori
 | `format` | `'modules' \| 'bundle'` | `'modules'` | How each collection is written. |
 | `types` | `'trampoline' \| false` | `'trampoline'` | Emit `index.d.ts`, which imports your config's types rather than restating them. `false` emits none. `'explicit'` is reserved and raises a config error. |
 | `jsonSchema` | `boolean` | `true` | Write `<dir>/json-schema/<collection>.json` for every collection read from files, and a `schema-map.json` that says which files each is for, for [completion in your editor](/contentmap/docs/guides/collections/#completion-in-your-editor). Needs zod 4.2 or arktype 2.1.28, or later. |
-| `clean` | `boolean` | `false` | Remove the output, keeping the cache, at the start of every build. |
+| `clean` | `boolean` | `false` | Remove the output, keeping the cache, before the first build. |
 
 | `format` | Index | Per-document modules | `load(id)` |
 | --- | --- | --- | --- |
@@ -206,7 +206,7 @@ Options passed to the CLI as flags, to every framework integration, and to `crea
 | `cacheDir` | `string` | `output.cacheDir` | Cache directory. |
 | `concurrency` | `number` | `concurrency` | Maximum parallel transforms. |
 | `format` | `EmitFormat` | `output.format` | Output format. |
-| `clean` | `boolean` | `output.clean` | Remove the output at the start of every build. |
+| `clean` | `boolean` | `output.clean` | Remove the output before the first build. |
 | `onValidationError` | `Severity` | `onValidationError` | Validation policy. |
 | `drafts` | `boolean` | on in dev servers, off in builds | Include [drafts](/contentmap/docs/guides/drafts/). `undefined` keeps the default. Since 1.5.0. |
 | `frozen` | `boolean` | `false` | Never fetch remote content. A remote collection with no cached data fails the build. |
@@ -233,7 +233,7 @@ const result = await builder.build()
 | `build(options?)` | `Promise<BuildResult>` | Build once. Throws only when the config cannot be loaded or is invalid, or on a reference cycle; problems with content come back as diagnostics in the result. |
 | `watch(options?)` | `Promise<WatchHandle>` | Watch and rebuild. Resolves once the watcher is ready. Calling it again returns the same handle. |
 | `refreshContent(options?)` | `Promise<BuildResult>` | Rebuild, refetching remote collections regardless of their revalidate window. `loaders` limits it to some collections; `context` reaches each loader as `refreshContext`. For CMS webhooks. |
-| `on(listener)` | `() => void` | Subscribe to events. A late subscriber first receives every event emitted so far, in order. Returns an unsubscribe function. |
+| `on(listener)` | `() => void` | Subscribe to events. A late subscriber first receives, in order, what was emitted so far; once a build has finished, only since the latest one began. Returns an unsubscribe function. |
 | `documentsOf(name)` | `AnyDocument[]` | The documents the last build produced for a collection, in output order. |
 | `collectionNames()` | `string[]` | Collections the last build produced, sorted. |
 | `resolve()` | `Promise<ResolvedConfig>` | Load and validate the config without building. |

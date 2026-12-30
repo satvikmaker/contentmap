@@ -95,6 +95,42 @@ export default defineConfig({ collections: { posts } })
     expect(after.collections['posts']?.typeName).toBe('second')
   })
 
+  fixtureTest('and the edited code of one written in plain JavaScript', async ({ fixture }) => {
+    // Only TypeScript was compiled again. Plain JavaScript and JSON were left
+    // to Node, which still had the first version of each: after an edit to a
+    // `plugin.js`, dev logged "config changed, reloading" and ran the old one.
+    const load = async (): Promise<string> => {
+      const { collections } = await resolveConfig({ root: fixture.dir })
+      return String(collections['posts']?.typeName)
+    }
+    const labels = async (label: string): Promise<void> => {
+      await fixture.write('esm.js', `export const esm = '${label}'\n`)
+      await fixture.write('common.cjs', `module.exports = { common: '${label}' }\n`)
+      await fixture.write('data.json', `{ "json": "${label}" }\n`)
+    }
+    await fixture.write('package.json', '{ "type": "module" }')
+    await fixture.write('through.mjs', "export { esm } from './esm.js'\n")
+    await fixture.write(
+      'contentmap.config.ts',
+      `import { esm } from './through.mjs'
+import common from './common.cjs'
+import data from './data.json' with { type: 'json' }
+const posts = { typeName: [esm, common.common, data.json].join('_'), directory: 'c', include: '*.md', schema: ${SCHEMA} }
+export default { collections: { posts } }
+`
+    )
+    await labels('one')
+    expect(await load()).toBe('one_one_one')
+    await labels('two')
+    expect(await load()).toBe('two_two_two')
+    await labels('three')
+    expect(await load()).toBe('three_three_three')
+
+    // Nor is a mistake in one passed over for the version that worked.
+    await fixture.write('esm.js', 'export const = 1\n')
+    await expect(load()).rejects.toThrow()
+  })
+
   fixtureTest('follows an alias, a subpath import and a workspace package', async ({ fixture }) => {
     // None starts with a dot, so none was followed: a schema imported as
     // `@/lib/schema` was never watched, and editing it kept `ctx.cache()`.

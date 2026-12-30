@@ -32,7 +32,7 @@ Running `contentmap` with no command prints the help and exits 1. `contentmap he
 | `-c`, `--config <path>` | all but `init` | Config file, relative to the current directory. Without it, contentmap looks in the current directory for `contentmap.config.ts`, `.mts`, `.js` or `.mjs`, in that order, and never in a parent. |
 | `-o`, `--outdir <path>` | all but `init` | Output directory. Overrides `output.dir`. Relative to the current directory, as `--config` is. |
 | `--cache-dir <path>` | `build`, `dev`, `check`, `clean` | Incremental cache location. Overrides `output.cacheDir`. Relative to the current directory. Default `<outdir>/.cache`. |
-| `--clean` | `build`, `dev`, `check` | Remove the output at the start of every build, keeping the cache. |
+| `--clean` | `build`, `dev`, `check` | Remove the output before the first build, keeping the cache.      |
 | `--concurrency <n>` | `build`, `dev`, `check` | Maximum parallel transforms. Default: the number of CPUs available. |
 | `--format <modules\|bundle>` | `build`, `dev`, `check` | Overrides `output.format`. See [formats](/contentmap/docs/reference/configuration/#output-options). |
 | `--on-validation-error <fail\|warn\|skip\|ignore>` | `build`, `dev`, `check` | Overrides `onValidationError`. |
@@ -42,7 +42,7 @@ Running `contentmap` with no command prints the help and exits 1. `contentmap he
 | `--debounce <ms>` | `dev` | Coalesce file events for this long before rebuilding. Default 50. |
 | `--force` | `init` | Overwrite files that already exist. |
 | `--json` | `build`, `check` | Print a [machine-readable report](#json) to stdout instead of the human output. |
-| `-s`, `--silent` | `build`, `dev`, `check` | Print errors and diagnostics only. |
+| `-s`, `--silent` | `build`, `dev`, `check` | Print errors only.                 |
 | `-v`, `--verbose` | all | Per-phase timing after a build (`build`, `dev`), debug logs (`dev`), and the stack when a command fails (all). |
 | `-h`, `--help` | | Print the help and exit 0. |
 | `--version` | | Print the installed version and exit 0. |
@@ -72,7 +72,7 @@ Loads the config, builds every collection, writes `.contentmap/` and runs the `a
   Validation (1)
   └─ broken.md
      title        Invalid input: expected string, received undefined
-                  Did you mean "titel"?
+                  The file has "titel". Did you mean "title"?
 
 ✖ Build failed — 1 error. Run with --on-validation-error=skip to build without the invalid documents.
 ```
@@ -134,9 +134,7 @@ npx contentmap check
 
 Runs the whole build, transforms included, and writes nothing: no output, no cache, no copied assets. `afterBuild` hooks do not run. It prints the same diagnostics as `build` and the same exit code, with `checked` in place of `built`.
 
-:::caution
-`check --clean`, or `check` with `output.clean: true` in the config, deletes the generated output even though `check` writes nothing to replace it. Do not combine them.
-:::
+It removes nothing either: `--clean`, and `output.clean: true` in the config, have no effect on it.
 
 ## clean
 
@@ -179,7 +177,7 @@ Files that exist are left alone and listed with `=`, a config under any of the n
 
 ## --json
 
-`build --json` and `check --json` print one JSON object to stdout and nothing else, then exit 1 if `errors` is above 0. This is the format to parse in CI, editors and bots:
+`build --json` and `check --json` print one JSON object to stdout and nothing else, then exit 1 if `errors` is above 0. What a config, a transform or a hook prints goes to stderr. This is the format to parse in CI, editors and bots:
 
 ```json
 {
@@ -202,7 +200,7 @@ Files that exist are left alone and listed with `=`, a config under any of the n
       "message": "Invalid input: expected string, received undefined",
       "file": "broken.md",
       "field": "title",
-      "hint": "Did you mean \"titel\"?",
+      "hint": "The file has \"titel\". Did you mean \"title\"?",
       "collection": "posts",
       "documentId": "broken"
     }

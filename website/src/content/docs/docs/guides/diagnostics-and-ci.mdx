@@ -60,7 +60,7 @@ A document that violates its schema stops the build by default, and every proble
 
 Unknown fields deserve a word. Many validators strip keys they do not know without saying anything, so `catgeory: news` vanishes and the author never learns their typo did nothing. contentmap compares what was parsed with what the schema returned and reports the difference, without asking you to make the schema strict.
 
-The report goes to stderr; the final `✔ built …` line goes to stdout. `--silent` drops the success line, but diagnostics, warnings included, are still printed.
+The report goes to stderr; the final `✔ built …` line goes to stdout. `--silent` drops the success line and the warnings; errors are still printed.
 
 ## Diagnostic codes
 
@@ -224,7 +224,7 @@ The exit code is the same with or without `--json`.
 npx contentmap check
 ```
 
-`check` runs the whole pipeline (reading, parsing, validating, transforms, references) and writes nothing: no modules, no assets, no cache, and no `afterBuild` hooks. An existing build is left exactly as it was, as long as you do not also pass `--clean`, which still empties the output directory first. It exits 1 on the same errors `build` does, which makes it a fast gate for a pull request, or a pre-commit hook.
+`check` runs the whole pipeline (reading, parsing, validating, transforms, references) and writes nothing: no modules, no assets, no cache, and no `afterBuild` hooks. An existing build is left exactly as it was, with `--clean` as well. It exits 1 on the same errors `build` does, which makes it a fast gate for a pull request, or a pre-commit hook.
 
 Two things it still does, because the pipeline needs them: transforms run, so a slow transform makes `check` slow; and remote collections are fetched unless you pass `--frozen`.
 

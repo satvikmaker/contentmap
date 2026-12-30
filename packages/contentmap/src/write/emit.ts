@@ -1,5 +1,15 @@
 import { constants } from 'node:fs'
-import { access, mkdir, readdir, readFile, rename, rm, rmdir, writeFile } from 'node:fs/promises'
+import {
+  access,
+  mkdir,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  rmdir,
+  stat,
+  writeFile
+} from 'node:fs/promises'
 import { basename, dirname, join, relative, sep } from 'node:path'
 import type { Diagnostic, ResolvedConfig, StoreEntry, ResolvedCollection } from '../types.ts'
 import { digest } from '../utils/digest.ts'
@@ -26,13 +36,23 @@ export interface EmitStats {
   /** `check` validates without producing artifacts. */
   dryRun: boolean
   emitted: Map<string, string>
+  /** What `stat` said of a file once we had written it, to tell it from another's. */
+  stamps: Map<string, string>
   sources: Map<string, string>
   /** Serialized index-row fragments, keyed by output path. */
   rows: Map<string, string>
 }
 
 export function createEmitStats(dryRun = false): EmitStats {
-  return { dryRun, written: 0, skipped: 0, emitted: new Map(), sources: new Map(), rows: new Map() }
+  return {
+    dryRun,
+    written: 0,
+    skipped: 0,
+    emitted: new Map(),
+    stamps: new Map(),
+    sources: new Map(),
+    rows: new Map()
+  }
 }
 
 /**
@@ -59,21 +79,27 @@ export async function emit(
     // We wrote exactly these bytes this session. Confirm the file is still
     // there — velite trusts an in-memory map alone, so a file deleted outside
     // the process is never restored — but skip the far costlier read+compare.
-    const there = present ? present.has(basename(path)) : await exists(path)
-    if (there) {
+    //
+    // An index is also checked for being the one we wrote. `contentmap build`
+    // in another terminal leaves the drafts out of it, and they were then
+    // missing from the running dev server until the index changed again.
+    const ours = present
+      ? present.has(basename(path))
+      : (await stampOf(path)) === stats.stamps.get(path)
+    if (ours) {
       stats.skipped++
       return
     }
-  } else {
-    try {
-      if ((await withFdRetry(() => readFile(path, 'utf8'))) === content) {
-        stats.emitted.set(path, hash)
-        stats.skipped++
-        return
-      }
-    } catch {
-      // missing or unreadable — fall through and write
+  }
+  try {
+    if ((await withFdRetry(() => readFile(path, 'utf8'))) === content) {
+      stats.emitted.set(path, hash)
+      if (!present) stats.stamps.set(path, await stampOf(path))
+      stats.skipped++
+      return
     }
+  } catch {
+    // missing or unreadable — fall through and write
   }
   await mkdir(dirname(path), { recursive: true })
   // A counter as well as the pid: two writes racing for the same path shared a
@@ -82,7 +108,14 @@ export async function emit(
   await withFdRetry(() => writeFile(tmp, content, 'utf8'))
   await withFdRetry(() => rename(tmp, path))
   stats.emitted.set(path, hash)
+  if (!present) stats.stamps.set(path, await stampOf(path))
   stats.written++
+}
+
+/** Which file is at a path, and as of when. Empty when there is none. */
+async function stampOf(path: string): Promise<string> {
+  const info = await stat(path).catch(() => undefined)
+  return info ? `${info.ino}:${info.mtimeMs}:${info.size}` : ''
 }
 
 export async function exists(path: string): Promise<boolean> {
@@ -153,6 +186,17 @@ export async function emitCollection({
   const present = stats.dryRun
     ? new Set<string>()
     : new Set<string>(await withFdRetry(() => readdir(dir)).catch(() => []))
+
+  // An index that is no longer ours means another process has built here, and
+  // the modules beside it may be its own as well: a link to the next post is
+  // another one without the drafts. Forgotten, they are compared again.
+  const index = join(dir, 'index.js')
+  if (stats.emitted.has(index) && (await stampOf(index)) !== stats.stamps.get(index)) {
+    for (const name of present) {
+      stats.emitted.delete(join(dir, name))
+      stats.sources.delete(join(dir, name))
+    }
+  }
 
   const format = collection.format ?? config.output.format
   const emitModules = format === 'modules'
@@ -237,6 +281,15 @@ export async function emitCollection({
   })
 
   if (emitModules) {
+    // Before anything is written: on macOS and Windows `about.js` and
+    // `About.js` are one file. After `about.md` became `About.md`, the new
+    // module was written over the old one, which was then removed as an orphan.
+    await removeOldCase(
+      dir,
+      present,
+      work.flatMap(item => (item ? [item.file] : [])),
+      stats
+    )
     // Bounded-parallel, not serial. Ten thousand sequential awaits was 88% of a
     // cold build; the filesystem is happy to take these concurrently.
     await mapLimit(work, WRITE_CONCURRENCY, async item => {
@@ -367,6 +420,30 @@ function caseSafeModuleNames(ids: readonly string[]): Map<string, string> {
   return out
 }
 
+/** Remove modules whose name differs from one about to be written by case alone. */
+async function removeOldCase(
+  dir: string,
+  present: Set<string>,
+  next: readonly string[],
+  stats: EmitStats
+): Promise<void> {
+  const names = new Set(next)
+  const folded = new Set(next.map(name => name.toLowerCase()))
+  for (const name of present) {
+    if (names.has(name) || name === 'index.js' || !folded.has(name.toLowerCase())) continue
+    await forget(join(dir, name), stats)
+    present.delete(name)
+  }
+}
+
+/** Delete a generated file, and what is remembered about it. */
+async function forget(path: string, stats: EmitStats): Promise<void> {
+  await rm(path, { force: true })
+  stats.emitted.delete(path)
+  stats.sources.delete(path)
+  stats.rows.delete(path)
+}
+
 /**
  * Delete generated modules whose document no longer exists.
  *
@@ -385,13 +462,7 @@ async function removeOrphans(
     name => name.endsWith('.js') && !expected.has(name) && name !== 'index.js'
   )
   if (stale.length === 0) return
-  await mapLimit(stale, WRITE_CONCURRENCY, async name => {
-    const path = join(dir, name)
-    await rm(path, { force: true })
-    stats.emitted.delete(path)
-    stats.sources.delete(path)
-    stats.rows.delete(path)
-  })
+  await mapLimit(stale, WRITE_CONCURRENCY, name => forget(join(dir, name), stats))
 }
 
 export async function emitBarrel(config: ResolvedConfig, stats: EmitStats): Promise<void> {

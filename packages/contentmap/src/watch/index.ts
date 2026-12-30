@@ -1,4 +1,5 @@
 import { watch as chokidarWatch, type FSWatcher } from 'chokidar'
+import { stat } from 'node:fs/promises'
 import { dirname, relative, resolve, sep } from 'node:path'
 import type { BuildResult, Logger, ResolvedCollection, ResolvedConfig } from '../types.ts'
 // Shared, not a local copy: the copy tested for a leading separator, so on
@@ -60,6 +61,16 @@ export interface WatchHandle {
   classify(path: string): 'config' | 'content' | undefined
 }
 
+/** What `startWatch()` gives the builder, and its public type leaves out. */
+export interface StartedWatch extends WatchHandle {
+  readonly closed: boolean
+  /** Handle a change the watcher was not there to report. */
+  notice(path: string): void
+}
+
+/** How often the paths watched by name are looked for. */
+const REVISIT_MS = 1_000
+
 /**
  * Watch content and rebuild.
  *
@@ -91,35 +102,47 @@ export async function startWatch(
   // directories, and the files a build asked for. Declared before the watcher,
   // whose `ignored` reads it.
   let current = new Set(watchPaths)
-  const watcher =
-    options.watcher ??
-    chokidarWatch(watchPaths, {
+  // Those of them that are not there.
+  const gone = new Set<string>()
+  const look = async (path: string): Promise<boolean> => {
+    const there = await stat(path).then(
+      () => true,
+      () => false
+    )
+    if (!there) gone.add(path)
+    return there
+  }
+
+  const launch = async (): Promise<FSWatcher> => {
+    const created = chokidarWatch([...current], {
       ignoreInitial: true,
       ignored: (path: string) => isIgnored(path, active, current)
     })
-  if (options.watcher) watcher.add(watchPaths)
-
-  // Wait for the initial scan before returning.
-  //
-  // chokidar reports nothing until it has walked the tree, so resolving early
-  // means an edit made right after `watch()` is silently dropped — the caller
-  // believes it is watching when it is not yet. Only meaningful for a watcher
-  // we created; a host's is already running.
-  if (owned) {
+    // Wait for the initial scan before returning.
+    //
+    // chokidar reports nothing until it has walked the tree, so resolving early
+    // means an edit made right after `watch()` is silently dropped — the caller
+    // believes it is watching when it is not yet. Only meaningful for a watcher
+    // we created; a host's is already running.
     await new Promise<void>((resolveReady, rejectReady) => {
       const onReady = (): void => {
-        watcher.off('error', onError)
+        created.off('error', onError)
         resolveReady()
       }
       const onError = (error: unknown): void => {
-        watcher.off('ready', onReady)
+        created.off('ready', onReady)
         rejectReady(error instanceof Error ? error : new Error(String(error)))
       }
-      watcher.once('ready', onReady)
-      watcher.once('error', onError)
+      created.once('ready', onReady)
+      created.once('error', onError)
     })
-    reportErrors(watcher, hooks.logger)
+    reportErrors(created, hooks.logger)
+    return created
   }
+
+  if (owned) for (const path of watchPaths) await look(path)
+  let watcher = options.watcher ?? (await launch())
+  if (options.watcher) watcher.add(watchPaths)
 
   let pendingPaths = new Set<string>()
   let pendingConfig: string | undefined
@@ -192,6 +215,7 @@ export async function startWatch(
 
   const onEvent = (event: string, path: string): void => {
     if (closed) return
+    if (owned && event.startsWith('unlink') && current.has(resolve(path))) gone.add(resolve(path))
     if (event === 'addDir' || event === 'unlinkDir') return
     const kind = classify(path)
     if (kind === undefined) return
@@ -202,6 +226,50 @@ export async function startWatch(
   }
 
   watcher.on('all', onEvent)
+
+  /**
+   * Begin again when something watched by name has come back.
+   *
+   * chokidar holds on to the folder it found. Once that is deleted, one that
+   * takes its place is never looked at, nor is one that was not there to begin
+   * with. After `git checkout` of a branch without `content/` and back, or when
+   * the first page was written after `contentmap dev` had started, nothing was
+   * ever rebuilt. No event tells, so these few paths are looked at.
+   */
+  let visit: ReturnType<typeof setTimeout> | undefined
+  let visiting: Promise<void> | undefined
+  const revisit = async (): Promise<void> => {
+    const back: string[] = []
+    // Not the files a build asked for, unless one is gone: a session can watch
+    // thousands of images.
+    for (const path of new Set([...collectWatchPaths(active), ...gone])) {
+      if ((await look(path)) && gone.delete(path) && current.has(path)) back.push(path)
+    }
+    if (back.length === 0 || closed) return
+    watcher.off('all', onEvent)
+    await watcher.close()
+    try {
+      watcher = await launch()
+    } catch (error) {
+      for (const path of back) gone.add(path) // for the next look
+      throw error
+    }
+    watcher.on('all', onEvent)
+    for (const path of back) onEvent('change', path)
+  }
+  const keepLooking = (): void => {
+    visit = setTimeout(() => {
+      visiting = revisit()
+        .catch((error: unknown) => {
+          hooks.logger.warn(`could not watch again: ${(error as Error).message}`)
+        })
+        .then(() => {
+          if (!closed) keepLooking()
+        })
+    }, REVISIT_MS)
+    visit.unref()
+  }
+  if (owned) keepLooking()
 
   const sync = (next: ResolvedConfig, extra: Iterable<string> = []): void => {
     if (closed) return
@@ -217,12 +285,17 @@ export async function startWatch(
       // per-path ready signal to await — so what this offers is eventual, not
       // immediate. Three tests asserted the immediate version and each
       // surfaced as a platform-specific flake before that was understood.
-      if (!before.has(path)) watcher.add(path)
+      if (before.has(path)) continue
+      watcher.add(path)
+      if (owned) void look(path)
     }
     for (const path of before) {
       // Never unwatch a path the host gave us; it may be watching it for its
       // own reasons.
-      if (!wanted.has(path) && owned) watcher.unwatch(path)
+      if (!wanted.has(path) && owned) {
+        watcher.unwatch(path)
+        gone.delete(path)
+      }
     }
   }
 
@@ -230,6 +303,8 @@ export async function startWatch(
     if (closed) return
     closed = true
     if (timer) clearTimeout(timer)
+    clearTimeout(visit)
+    await visiting
     watcher.off('all', onEvent)
     // Wait for work already in flight.
     //
@@ -243,15 +318,22 @@ export async function startWatch(
   }
 
   options.signal?.addEventListener('abort', () => void close(), { once: true })
+  // Aborted while the watcher started, it says so no more.
+  if (options.signal?.aborted) await close()
 
-  return {
+  const handle: StartedWatch = {
     close,
     sync,
     classify,
+    notice: path => onEvent('change', path),
+    get closed() {
+      return closed
+    },
     get paths() {
       return [...current].sort()
     }
   }
+  return handle
 }
 
 /**
