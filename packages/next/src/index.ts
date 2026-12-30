@@ -1,5 +1,5 @@
 import { createRequire } from 'node:module'
-import { basename, dirname } from 'node:path'
+import { basename, dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isMainThread } from 'node:worker_threads'
 import {
@@ -84,11 +84,11 @@ export function withContentmap(nextConfig: object = {}, options: NextPluginOptio
   const { watch = true, logging = true, ...given } = options
   // Next does not change directory: `next build apps/web` from the repository
   // root runs here with the root as cwd, where there is no contentmap config.
-  const builderOptions: BuilderOptions =
-    given.root === undefined && given.config === undefined
-      ? { ...given, root: projectDirectory() }
-      : given
-  const key = builderOptions.config ?? builderOptions.root ?? process.cwd()
+  // A `root` or `config` given as a relative path starts from the project
+  // too, or it means one thing in apps/web and another in the root.
+  const root = resolve(projectDirectory(), given.root ?? '')
+  const builderOptions: BuilderOptions = { ...given, root }
+  const key = given.config === undefined ? root : resolve(root, given.config)
 
   const ready = shouldRun(key)
     ? (started.get(key) ??

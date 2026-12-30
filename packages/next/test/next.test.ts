@@ -231,6 +231,51 @@ describe('the project directory', () => {
     expect(await built(join(fixture.dir, 'elsewhere'))).toBe(false)
   })
 
+  // `root` and `config` were resolved from the shell's directory while the
+  // default was not, so an option that worked in apps/web failed from the
+  // repository root, or found another project's content.
+  for (const [what, options, output] of [
+    ['`root`', "{ root: '../content-package', watch: false, logging: false }", 'content-package'],
+    [
+      '`config`',
+      "{ config: 'settings/contentmap.config.ts', watch: false, logging: false }",
+      'web/settings'
+    ]
+  ] as const) {
+    fixtureTest(`is what a relative ${what} starts from`, async ({ fixture }) => {
+      await seed(fixture)
+      const config = await fixture.read('contentmap.config.ts')
+      await fixture.write(`${output}/contentmap.config.ts`, config)
+      await fixture.write(`${output}/content/a.md`, '---\ntitle: A\n---\nbody')
+      const file = await fixture.write(
+        'web/next.config.mjs',
+        `export default globalThis.__withContentmap({}, ${options})\n`
+      )
+      process.chdir(fixture.dir)
+      const loaded = (await import(/* @vite-ignore */ pathToFileURL(file).href)) as {
+        default: unknown
+      }
+      await loaded.default
+      expect(await built(join(fixture.dir, output))).toBe(true)
+    })
+  }
+
+  fixtureTest('tells apart projects that name their config alike', async ({ fixture }) => {
+    // Two apps in one custom server, each with `config: 'cms.config.ts'`. The
+    // name alone said they were one project, and the second was never built.
+    await seed(fixture)
+    const config = await fixture.read('contentmap.config.ts')
+    for (const app of ['one', 'two']) {
+      await fixture.write(`${app}/cms.config.ts`, config)
+      await fixture.write(`${app}/content/a.md`, '---\ntitle: A\n---\nbody')
+      await withContentmap(
+        {},
+        { root: join(fixture.dir, app), config: 'cms.config.ts', watch: false, logging: false }
+      )
+      expect(await built(join(fixture.dir, app))).toBe(true)
+    }
+  })
+
   fixtureTest('is still the root you give it', async ({ fixture }) => {
     await seed(fixture)
     await withContentmap({}, { root: fixture.dir, watch: false, logging: false })
