@@ -252,9 +252,7 @@ export default { collections: { posts } }
       }
     }
 
-    // And does not build again when there was nothing. A second later, as Deno
-    // tells the time of a change no better than that.
-    await new Promise(resolve => setTimeout(resolve, 1_000))
+    // And does not build again when there was nothing.
     const builder = createBuilder({ root: fixture.dir })
     try {
       await builder.build()
