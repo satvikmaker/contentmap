@@ -222,6 +222,15 @@ describe('checks', () => {
     expect(new Set(found.map(d => `${d.severity} ${d.source}`))).toEqual(new Set(['1 contentmap']))
   })
 
+  fixtureTest('misses the required fields of an empty block', async ({ fixture }) => {
+    const { check } = await edit(fixture.dir)
+    const { lines } = await check('---\n---\n')
+    expect(lines).toHaveLength(3)
+    for (const text of ['\n', '# title:\n', '\n  # title:\n\n']) {
+      expect((await check(`---\n${text}---\n`)).lines).toEqual(lines)
+    }
+  })
+
   fixtureTest('reports only the syntax while YAML does not parse', async ({ fixture }) => {
     const { check } = await edit(fixture.dir)
     const { found } = await check('---\ntitle: [\n---\n')

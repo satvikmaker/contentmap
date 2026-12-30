@@ -212,7 +212,9 @@ export class Frontmatter {
 
     // The strictest of them, since the build applies each.
     const invalid = strictest(matches.map(({ match }) => SEVERITY[match.onValidationError]))
-    const text = region.yaml.getText()
+    // With only comments in it, the service finds no fields and misses none.
+    const own = region.yaml.getText()
+    const text = /^[ \t]*[^\s#]/m.test(own) ? own : ''
     const problems = await this.#yaml.doValidation(this.#fresh(region.yaml, text), false)
     const report = (list: readonly Diagnostic[], severity: DiagnosticSeverity): Diagnostic[] =>
       list.map(({ range, message }) => ({
