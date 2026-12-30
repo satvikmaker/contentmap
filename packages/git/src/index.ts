@@ -94,6 +94,14 @@ const HIDDEN: Record<NonNullable<FileHistory['hidden']>, readonly [why: string, 
   shallow: [
     'this is a shallow clone, without the older commits',
     'Fetch them before the build: `fetch-depth: 0` for actions/checkout, `VERCEL_DEEP_CLONE=true` in the environment on Vercel, `git fetch --unshallow` elsewhere.'
+  ],
+  partial: [
+    'this is a partial clone, where a file that was renamed and edited in one commit looks new',
+    'Clone without a `filter` to have its first date.'
+  ],
+  large: [
+    'one commit moved more files than git can tell from new ones',
+    'Move files in one commit and edit them in the next, and each keeps its history.'
   ]
 }
 

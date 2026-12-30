@@ -12,7 +12,7 @@ export interface FileHistory {
    */
   sure: number
   /** Why the first commit of the file is not known. Undefined when it is. */
-  hidden: 'shallow' | undefined
+  hidden: 'shallow' | 'partial' | 'large' | undefined
 }
 
 interface State {
@@ -58,7 +58,8 @@ export class Repository {
     }
     const log = await reading
 
-    const all = historyOf(log, committedName(log, path)).map(at => log.commits[at]!)
+    const { found, made } = historyOf(log, committedName(log, path))
+    const all = found.map(at => log.commits[at]!)
     // Git shows the oldest commits of a shallow clone as if they had created
     // every file. Whether they touched this one at all, nobody can tell.
     const edge = all.findIndex(commit => state.shallow.has(commit.hash))
@@ -66,7 +67,9 @@ export class Repository {
       const commits = all.filter(commit => !state.shallow.has(commit.hash))
       return { commits, sure: edge, hidden: 'shallow' }
     }
-    return { commits: all, sure: all.length, hidden: undefined }
+    const moved = made.some(at => log.unsure.has(at))
+    const hidden = moved ? (state.partial ? 'partial' : 'large') : undefined
+    return { commits: all, sure: all.length, hidden }
   }
 
   async #current(): Promise<State> {
@@ -79,7 +82,7 @@ export class Repository {
 
   /** The state now, keeping what was read before when no commit was made. */
   async #read(before: Promise<State> | undefined): Promise<State> {
-    const [head, about, partial] = await Promise.all([
+    const [head, about, config = ''] = await Promise.all([
       optional(run(this.root, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'])),
       run(this.root, ['rev-parse', '--is-shallow-repository', '--git-path', 'shallow']),
       optional(
@@ -100,7 +103,7 @@ export class Repository {
     return {
       head,
       shallow: new Set(shallow),
-      partial: partial !== undefined,
+      partial: /^(?:extensions|remote)\./m.test(config),
       logs: new Map()
     }
   }

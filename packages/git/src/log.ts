@@ -45,6 +45,8 @@ export interface Log {
   changes: Map<string, Change[]>
   /** The files of the newest commit, and their content. */
   files: Map<string, string>
+  /** Commits where a file that looks new may be an old one that was moved. */
+  unsure: Set<number>
 }
 
 /** Git could not be run, or refused. `message` is its own. */
@@ -101,6 +103,13 @@ const FIELDS = [
 ]
 
 /**
+ * How many files one commit may move and edit before git stops looking for
+ * which became which. Its own limit is 1,000: past that every file of a large
+ * move was new on the day of the move. This many take it six seconds, once.
+ */
+const RENAME_LIMIT = 5000
+
+/**
  * Every commit that touched a file with one of these extensions, newest first.
  *
  * One walk for all of them: asking git about each file, as `git log --follow`
@@ -141,6 +150,7 @@ export async function readLog(
       '-c',
       '--combined-all-paths',
       exact ? '-M100%' : '-M',
+      `-l${RENAME_LIMIT}`,
       `--format=%x01${FIELDS.join('%x00')}%x03`,
       head,
       '--',
@@ -148,7 +158,7 @@ export async function readLog(
     ]),
     run(root, ['ls-tree', '-r', '-z', '--full-tree', head])
   ])
-  const log = parseLog(output)
+  const log = parseLog(output, exact)
   for (const line of tree.split('\0')) {
     const [, blob, path] = /^\d+ blob ([0-9a-f]+)\t([\s\S]+)$/.exec(line) ?? []
     if (path !== undefined && extensions.includes(extensionOf(path))) log.files.set(path, blob!)
@@ -171,13 +181,22 @@ const COMMIT = /^\n?\x01([0-9a-f]{40,64})$/
 /** `:mode mode id id M`, with one more colon, mode, id and letter for each more parent. */
 const CHANGE = /^\n?(:+)([0-9a-f ]+) ([A-Z]+)\d*$/
 
-export function parseLog(output: string): Log {
+export function parseLog(output: string, exact = false): Log {
   const commits: LogEntry[] = []
   const changes = new Map<string, Change[]>()
+  const unsure = new Set<number>()
   const note = (path: string, change: Change): void => {
     const list = changes.get(path)
     if (list) list.push(change)
     else changes.set(path, [change])
+  }
+
+  // How many files the commit made and deleted, that git saw no move in.
+  let made = 0
+  let deleted = 0
+  const settle = (): void => {
+    if (made * deleted > (exact ? 0 : RENAME_LIMIT ** 2)) unsure.add(commits.length - 1)
+    made = deleted = 0
   }
 
   // Files a merge has under a name that not every parent knew.
@@ -189,6 +208,7 @@ export function parseLog(output: string): Log {
     const token = tokens[i++]!
     const hash = COMMIT.exec(token)?.[1]
     if (hash !== undefined) {
+      settle()
       const [committed, authored, name, email, subject, others] = tokens.slice(i, i + 6)
       i += 6
       commits.push({
@@ -222,9 +242,12 @@ export function parseLog(output: string): Log {
     if (blob !== '' && from.length < parents && parents > 1) strays.push({ path, change })
     if (moved) note(names[0]!, { at, blob: '', from: [] })
     if (parents > 1) commits[at]!.merge = true
+    else if (letters === 'A') made++
+    else if (letters === 'D') deleted++
   }
+  settle()
   findOrigins(strays, changes)
-  return { commits, changes, files: new Map() }
+  return { commits, changes, files: new Map(), unsure }
 }
 
 /**
@@ -266,18 +289,24 @@ function coauthors(trailers: string): Person[] {
     })
 }
 
+export interface Trace {
+  /** The commits that made the file what it is, newest first: numbers into `log.commits`. */
+  found: number[]
+  /** Those of them where it, or a file it was made from, was new. */
+  made: number[]
+}
+
 /**
  * The commits that made one file what it is, through renames and merges.
- *
- * Numbers into `log.commits`, newest first.
  *
  * Followed by content, from what the file holds now to what that was made
  * from. The name alone is not enough: an edit on a branch that a merge threw
  * away was taken for the last change, and so was one to a README of another
  * repository that was merged into a folder of this one.
  */
-export function historyOf({ commits, changes, files }: Log, path: string): number[] {
+export function historyOf({ commits, changes, files }: Log, path: string): Trace {
   const found = new Set<number>()
+  const made: number[] = []
   const seen = new Set<Change>()
   const next: (Version & { after: number })[] = []
   const now = files.get(path)
@@ -302,7 +331,7 @@ export function historyOf({ commits, changes, files }: Log, path: string): numbe
     const before = all.find(other => other.at > at)
     if (before?.blob === '' && before.from.length > 0) {
       next.push(...before.from.map(parent => ({ ...parent, after: before.at })))
-    }
+    } else made.push(at)
   }
-  return [...found].sort((a, b) => a - b)
+  return { found: [...found].sort((a, b) => a - b), made }
 }

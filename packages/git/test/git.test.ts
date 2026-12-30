@@ -1,10 +1,11 @@
 import { chmodSync, mkdirSync, symlinkSync } from 'node:fs'
 import { delimiter, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { afterEach, describe, expect, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createBuilder } from '../../contentmap/src/builder.ts'
 import { CONFIG, fixtureTest, importGenerated } from '../../contentmap/test/helpers.ts'
 import { gitHistory, gitInfo, type GitOptions } from '../src/index.ts'
+import { parseLog } from '../src/log.ts'
 import { commit, day, git, page, repository, write, type Step } from './repo.ts'
 
 /** Ask about files of a repository, and collect what is warned about. */
@@ -195,6 +196,34 @@ describe('renames', () => {
       expect(await ask(fixture.dir).subjects('a.md')).toEqual(['day 4', 'day 2', 'day 1'])
     }
   )
+
+  fixtureTest('are followed when one commit moves a whole site', async ({ fixture }) => {
+    // Git gives up at 1,000 moved and edited files, and then calls each new.
+    // Names that differ would help it, and `index.md` is what many sites use.
+    const paths = Array.from({ length: 1100 }, (_, i) => i)
+    repository(fixture.dir, [
+      { day: 1, write: Object.fromEntries(paths.map(i => [`old/${i}/index.md`, page(`p${i}`)])) },
+      {
+        day: 2,
+        move: [['old', 'new']],
+        write: Object.fromEntries(paths.map(i => [`new/${i}/index.md`, page(`p${i}`, 'edit')]))
+      }
+    ])
+    expect(await ask(fixture.dir).subjects('new/7/index.md')).toEqual(['day 2', 'day 1'])
+  })
+
+  it('are in doubt when one commit moves more files than git compares', () => {
+    const zero = '0'.repeat(40)
+    const blob = '1'.repeat(40)
+    const log = (files: number): Set<number> => {
+      const change = (i: number): string =>
+        `:100644 000000 ${blob} ${zero} D\0old/${i}.md\0:000000 100644 ${zero} ${blob} A\0new/${i}.md\0`
+      const header = `\x01${blob}\x001\x001\0Ada\0ada@example.com\0move\0\x03\0\n`
+      return parseLog(header + Array.from({ length: files }, (_, i) => change(i)).join('')).unsure
+    }
+    expect(log(5000)).toEqual(new Set())
+    expect(log(5001)).toEqual(new Set([0]))
+  })
 
   fixtureTest('keep an edit that another branch made under the old name', async ({ fixture }) => {
     repository(fixture.dir, [
@@ -516,6 +545,26 @@ describe('a history that is not all here', () => {
     expect(await cut.subjects('a.md')).toEqual(['day 3'])
     expect((await cut.info('a.md')).updated).toBeUndefined()
     expect((await ask(join(fixture.dir, 'to')).info('a.md')).updated).toEqual(day(6))
+  })
+
+  fixtureTest('does not call a moved file new in a partial clone', async ({ fixture }) => {
+    const from = join(fixture.dir, 'from')
+    repository(from, [
+      { day: 1, write: { 'a.md': page('a'), 'c.md': page('c') } },
+      { day: 2, move: [['a.md', 'b.md']], write: { 'b.md': page('a', 'edit') } },
+      { day: 3, move: [['c.md', 'd.md']] },
+      { day: 4, write: { 'new.md': page('new') } }
+    ])
+    git(from, 'config', 'uploadpack.allowFilter', 'true')
+    git(fixture.dir, 'clone', '-q', '--filter=blob:none', pathToFileURL(from).href, 'to')
+    // Asking the server for the contents, commit by commit, would take minutes.
+    git(join(fixture.dir, 'to'), 'remote', 'set-url', 'origin', 'file:///nowhere')
+    const { info, warnings } = ask(join(fixture.dir, 'to'))
+    expect(await info('d.md')).toMatchObject({ created: day(1), updated: day(3) })
+    expect(await info('new.md')).toMatchObject({ created: day(4), updated: day(4) })
+    expect(warnings).toEqual([])
+    expect(await info('b.md')).toMatchObject({ created: undefined, updated: day(2) })
+    expect(warnings).toEqual([expect.stringContaining('partial clone')])
   })
 
   fixtureTest('is right as soon as it is fetched', async ({ fixture }) => {
