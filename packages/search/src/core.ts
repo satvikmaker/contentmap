@@ -149,6 +149,40 @@ export function warnOnReserved(ctx: AfterBuildContext, options: IndexOptions, wh
   }
 }
 
+/**
+ * Say which fields hold an object, for an engine that takes text only.
+ *
+ * It has no text of its own, so the field is left out. That is easy to miss:
+ * an author resolved from another collection is an object, and searching for
+ * the name just finds nothing.
+ */
+export function warnOnObjects(
+  ctx: AfterBuildContext,
+  fields: readonly string[],
+  rows: readonly Row[],
+  what: string
+): void {
+  for (const field of new Set(fields)) {
+    if (RESERVED.includes(field)) continue
+    const held = rows.some(({ document }) => {
+      const value = read(document, field)
+      return Array.isArray(value) ? value.some(isObject) : isObject(value)
+    })
+    if (!held) continue
+    ctx.logger.warn(
+      `${what}: \`${field}\` holds an object, which has no text of its own, so it is left out. ` +
+        `Name the part you want, such as \`${field}.name\`, or return its text from your transform.`
+    )
+  }
+}
+
+/** Is this a value with parts, rather than text, a number or a date? */
+export function isObject(value: unknown): boolean {
+  return (
+    typeof value === 'object' && value !== null && !Array.isArray(value) && !(value instanceof Date)
+  )
+}
+
 /** Dotted, so `_meta.path` works as a field name. */
 export function read(document: AnyDocument, path: string): unknown {
   if (!path.includes('.')) return (document as Record<string, unknown>)[path]

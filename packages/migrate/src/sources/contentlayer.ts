@@ -1,10 +1,19 @@
 import { posix } from 'node:path'
 import { pluralize, singularize } from 'inflection'
-import { isBoundWithin, isNameBound, isReference, topLevelBindings } from '../carry.ts'
 import {
+  freeIdentifiers,
+  isBoundWithin,
+  isNameBound,
+  isReference,
+  topLevelBindings
+} from '../carry.ts'
+import {
+  BLANK_DATE,
   propertyKey,
   reindent,
+  spreadOptions,
   UNFILLED_DEFAULT,
+  type Code,
   type CollectionPlan,
   type ConfigProp,
   type EmitPlan,
@@ -33,6 +42,7 @@ import {
   stringOf,
   text,
   ts,
+  unfollowedSpreads,
   unwrap,
   type Entry
 } from '../ts.ts'
@@ -159,6 +169,8 @@ interface Sink {
   self?: ts.ObjectLiteralExpression
   /** What `fieldOptions.typeFieldName` calls the field naming an object's type. */
   typeField: string
+  /** Nested types whose objects lose the type name contentlayer put on them. */
+  untyped: Set<string>
 }
 
 /** Names the generated transform declares, kept clear of the user's own. */
@@ -176,6 +188,8 @@ interface Shape {
   bodyField: string
   typeField: string
   locals: Locals
+  /** Its date fields, each with how to read it from the document as an ISO string. */
+  dates: ReadonlyMap<string, (doc: string) => string>
   /** Whether the transform adds contentlayer's `type` field to each document. */
   carriesType?: boolean
 }
@@ -193,9 +207,11 @@ export function migrateContentlayer(file: ts.SourceFile): EmitPlan {
     ? (resolveObject(file, source.arguments[0]) ?? resolveObject(file, source))
     : undefined
 
+  notes.push(...spreadOptions(file, options))
   const dirExpr = options && prop(options, 'contentDirPath')
-  const contentDir = stringOf(dirExpr) ?? 'content'
-  if (dirExpr && stringOf(dirExpr) === undefined) {
+  const contentDir = workedOut(dirExpr) ?? 'content'
+  if (dirExpr) carry.push(dirExpr)
+  if (dirExpr && workedOut(dirExpr) === undefined) {
     notes.push({
       kind: 'manual',
       subject: 'contentDirPath',
@@ -230,12 +246,14 @@ export function migrateContentlayer(file: ts.SourceFile): EmitPlan {
     const plan: CollectionPlan = { key, name: key, typeName, directory: contentDir, fields: [] }
     const single = booleanOf(prop(object, 'isSingleton')) === true
     exported.push({ name: exportName(typeName, single), key, single })
-    const sink: Sink = { key, notes, carry, install, self: object, typeField }
+    const sink: Sink = { key, notes, carry, install, self: object, typeField, untyped: new Set() }
 
+    notes.push(...spreadOptions(file, object, key))
     const pattern = prop(object, 'filePathPattern')
-    const include = stringOf(pattern)
-    if (include !== undefined) {
+    const include = workedOut(pattern)
+    if (pattern && include !== undefined) {
       plan.include = include
+      carry.push(pattern)
     } else {
       notes.push({
         kind: 'manual',
@@ -278,7 +296,14 @@ export function migrateContentlayer(file: ts.SourceFile): EmitPlan {
       notes.push(unfollowed(key, 'computedFields', computedExpr, 'transform'))
     }
 
-    const shape: Shape = { typeName, contentType, bodyField, typeField, locals }
+    const shape: Shape = {
+      typeName,
+      contentType,
+      bodyField,
+      typeField,
+      locals,
+      dates: datesOf(plan.fields)
+    }
     // contentlayer put the type name on every document, and code reads it —
     // a migrated starter's search index was identical but for this field.
     // Not when the config claims the name for itself, in either half: a
@@ -295,6 +320,16 @@ export function migrateContentlayer(file: ts.SourceFile): EmitPlan {
         collection: key,
         subject: typeField,
         message: `each document carries \`${typeField}: '${typeName}'\`, as contentlayer's did`
+      })
+    }
+    if (sink.untyped.size > 0) {
+      const names = [...sink.untyped].map(name => `\`${name}\``).join(', ')
+      notes.push({
+        kind: 'review',
+        collection: key,
+        subject: 'nested types',
+        message: `contentlayer put \`${typeField}\` on every object of ${names}, and nothing does now`,
+        hint: `If your code reads it, add \`${typeField}: z.literal('…').default('…')\` to that object, with the type's name.`
       })
     }
     if (contentType !== 'data') notes.push(bodyNote(key, shape))
@@ -384,6 +419,19 @@ export function migrateContentlayer(file: ts.SourceFile): EmitPlan {
 }
 
 /**
+ * A path as it was written: its value, or the code that works it out. Undefined
+ * when that code reads a name from inside a function, which stays behind.
+ */
+function workedOut(node: ts.Expression | undefined): string | Code | undefined {
+  const value = stringOf(node)
+  if (!node || value !== undefined) return value
+  let statement: ts.Node = node
+  while (!ts.isSourceFile(statement.parent)) statement = statement.parent
+  const isLocal = [...freeIdentifiers(node)].some(name => isNameBound(name, node, statement))
+  return isLocal ? undefined : { code: text(node) }
+}
+
+/**
  * The collection key for a type name.
  *
  * contentlayer exports `all` + the plural of each type name, computed by the
@@ -461,7 +509,7 @@ function translateFields(
   for (const entry of entries) {
     const name = `${path}${entry.name}`
     const def = resolveObject(file, entry.value)
-    if (!def) {
+    if (!def || (!prop(def, 'type') && unfollowedSpreads(file, def).length > 0)) {
       // Kept, accepting anything, rather than dropped: a dropped field turns
       // every document's value into an unknown-field warning.
       sink.notes.push({
@@ -471,7 +519,7 @@ function translateFields(
         message: `\`${short(entry.value)}\` could not be followed to a field definition, so it accepts anything`,
         hint: 'Give it a real schema.'
       })
-      out.push({ name: entry.name, expression: 'z.unknown()' })
+      out.push({ name: entry.name, expression: 'z.unknown().optional()' })
       continue
     }
 
@@ -487,7 +535,9 @@ function translateFields(
       expression = `${expression}.default(${before}${text(defaultValue)}${after})`
       sink.carry.push(defaultValue)
     } else if (booleanOf(prop(def, 'required')) !== true) {
-      expression = `${expression}.optional()`
+      // `lastmod:` left blank is null, and a coerced null is 1 January 1970.
+      const isDate = stringOf(prop(def, 'type')) === 'date'
+      expression = `${expression}.${isDate ? 'nullish' : 'optional'}()`
     }
     out.push({ name: entry.name, expression })
   }
@@ -532,31 +582,8 @@ function fieldType(
       })
       return 'z.unknown()'
     }
-    case 'reference': {
-      // `of: Post` inside Post. `ctx.documents()` on a transform's own
-      // collection is a cycle the build aborts on, so the general hint sent
-      // a self-reference straight into a failed build.
-      const target = resolveObject(file, prop(def, 'of'))
-      const own = target !== undefined && target === sink.self
-      const field = name.replace(/\[\]$/, '')
-      // contentlayer stored a reference as the target's `_id`, its path
-      // under the content directory, which is `_meta.filePath` here.
-      const lookup = name.endsWith('[]')
-        ? `(await ctx.siblings()).filter(other => doc.${field}?.includes(other._meta.filePath))`
-        : `(await ctx.siblings()).find(other => other._meta.filePath === doc.${field})`
-      sink.notes.push({
-        kind: 'review',
-        collection: sink.key,
-        subject: name,
-        message: 'became z.string() holding the referenced id',
-        hint: own
-          ? `It refers to this same type. Look it up among the other documents in transform: \`${lookup}\`. ` +
-            'Reading the collection itself through `ctx.documents()` is a cycle.'
-          : 'Resolve it in a transform with `ctx.documents("<collection>")`, which is how ' +
-            'contentmap does cross-collection references.'
-      })
-      return 'z.string()'
-    }
+    case 'reference':
+      return reference(file, prop(def, 'of'), sink, name)
     case 'image':
       sink.install.add('@contentmap/image')
       sink.notes.push({
@@ -575,7 +602,10 @@ function fieldType(
         message: 'was an ISO string in contentlayer; it is a `Date` here',
         hint:
           'Code that expects a string — `formatDate(date: string)`, comparing dates as strings — ' +
-          'needs updating. To keep the string, use `z.coerce.date().transform(d => d.toISOString())`.'
+          'needs updating. To keep the string, use `z.coerce.date().transform(d => d.toISOString())`.' +
+          (booleanOf(prop(def, 'required')) === true || prop(def, 'default')
+            ? ` ${BLANK_DATE}`
+            : '')
       })
       return 'z.coerce.date()'
     case 'markdown':
@@ -600,6 +630,48 @@ function fieldType(
       return 'z.unknown()'
     }
   }
+}
+
+/** A reference to a document type, which contentlayer stored as the target's `_id`. */
+function reference(
+  file: ts.SourceFile,
+  of: ts.Expression | undefined,
+  sink: Sink,
+  name: string
+): string {
+  // `of: Post` inside Post. `ctx.documents()` on a transform's own
+  // collection is a cycle the build aborts on, so the general hint sent
+  // a self-reference straight into a failed build.
+  const target = resolveObject(file, of)
+  const own = target !== undefined && target === sink.self
+  const field = name.replace(/\[\]$/, '')
+  // The `_id` is the target's path under the content directory, which is
+  // `_meta.filePath` here.
+  const lookup = name.endsWith('[]')
+    ? `(await ctx.siblings()).filter(other => doc.${field}?.includes(other._meta.filePath))`
+    : `(await ctx.siblings()).find(other => other._meta.filePath === doc.${field})`
+  sink.notes.push({
+    kind: 'review',
+    collection: sink.key,
+    subject: name,
+    message: 'became z.string() holding the referenced id',
+    hint: own
+      ? `It refers to this same type. Look it up among the other documents in transform: \`${lookup}\`. ` +
+        'Reading the collection itself through `ctx.documents()` is a cycle.'
+      : 'Resolve it in a transform with `ctx.documents("<collection>")`, which is how ' +
+        'contentmap does cross-collection references.'
+  })
+  return 'z.string()'
+}
+
+/** Whether an expression is a `defineDocumentType()`, there or in the const it names. */
+function isDocumentType(file: ts.SourceFile, node: ts.Expression | undefined, depth = 0): boolean {
+  const inner = unwrap(node)
+  if (!inner || depth > 8) return false
+  if (ts.isIdentifier(inner)) {
+    return isDocumentType(file, declarationOf(file, inner.text)?.initializer, depth + 1)
+  }
+  return ts.isCallExpression(inner) && /^defineDocumentType\b/.test(text(inner.expression))
 }
 
 /** The element type of a `list`, which may be a field, a nested type, or several. */
@@ -649,7 +721,9 @@ function elementType(
   const object = resolveObject(file, of)
   if (!object)
     return report('list element type was not a plain object, so it became z.array(z.unknown())')
-  // A nested type named directly — `of: Tag` — rather than a field definition.
+  // A type named directly — `of: Tag` — rather than a field definition. When
+  // it is a document type, the list holds the ids of documents.
+  if (isDocumentType(file, of)) return reference(file, of, sink, `${name}[]`)
   if (prop(object, 'fields') !== undefined) return nestedObject(file, object, sink, name)
   return fieldType(file, object, sink, `${name}[]`)
 }
@@ -682,6 +756,8 @@ function nestedObject(
   // frontmatter already carries it and the schema has to accept it.
   if (typeField !== undefined && typeName !== undefined) {
     fields.unshift({ name: typeField, expression: `z.literal(${literal(typeName)})` })
+  } else if (typeName !== undefined && !fields.some(field => field.name === sink.typeField)) {
+    sink.untyped.add(typeName)
   }
   if (fields.length === 0) return 'z.object({})'
   const inline = `z.object({ ${fields.map(f => `${propertyKey(f.name)}: ${f.expression}`).join(', ')} })`
@@ -914,6 +990,8 @@ function rewriteDocument(
         replace(1, literal(shape.typeName), `${shape.typeField} -> '${shape.typeName}'`)
       } else if (first === shape.bodyField && shape.contentType !== 'data') {
         replace(1, body)
+      } else if (shape.dates.has(first) && !isMadeDate(node.parent)) {
+        replace(1, shape.dates.get(first)!(doc), `${first} -> its ISO string`)
       } else if (param !== doc) {
         replace(0, doc)
       }
@@ -964,6 +1042,16 @@ function withoutListInternals(code: string): string {
     out = out.slice(0, edit.start) + edit.text + out.slice(edit.end)
   }
   return out
+}
+
+/** Whether a value is only wrapped, `new Date(doc.date)`, which takes a `Date` as well. */
+function isMadeDate(value: ts.Node): boolean {
+  const { parent } = value
+  return (
+    ts.isNewExpression(parent) &&
+    text(parent.expression) === 'Date' &&
+    parent.arguments?.length === 1
+  )
 }
 
 /** Whether an expression can evaluate to a call's result, and so to a promise. */
@@ -1031,6 +1119,7 @@ function legacyShape(shape: Shape): string[] {
     '    // What contentlayer passed to `resolve`, for resolvers kept exactly as written',
     `    const ${legacy} = {`,
     `      ...${doc},`,
+    ...[...shape.dates].map(([name, iso]) => `      ${propertyKey(name)}: ${iso(doc)},`),
     `      _id: ${ctx}.meta.filePath,`,
     '      _raw: {',
     `        sourceFilePath: ${ctx}.meta.filePath,`,
@@ -1165,7 +1254,10 @@ function policies(options: ts.ObjectLiteralExpression | undefined, notes: Note[]
       subject: 'onValidationError',
       message:
         'contentlayer skipped a document that failed validation and printed a warning; contentmap fails the build instead',
-      hint: "Keep the default and fix what it reports, or set `onValidationError: 'skip'` for contentlayer's behaviour."
+      hint:
+        "Keep the default and fix what it reports, or set `onValidationError: 'skip'` for contentlayer's behaviour. " +
+        'A field left blank, `summary:`, was absent to contentlayer; here it is `null`, which ' +
+        '`.optional()` refuses and `.nullish()` allows.'
     })
   } else {
     // The three values contentlayer2's `Flags` type allows. `skip-ignore`
@@ -1257,7 +1349,7 @@ function otherOptions(
 function contentDirExclude(
   file: ts.SourceFile,
   options: ts.ObjectLiteralExpression | undefined,
-  contentDir: string,
+  contentDir: string | Code,
   notes: Note[]
 ): string[] | undefined {
   const expr = options && prop(options, 'contentDirExclude')
@@ -1265,7 +1357,7 @@ function contentDirExclude(
     // contentlayer's default list. The rest of it is dot directories, which
     // contentmap's globs never enter, but `contentDirPath: '.'` with `**` in a
     // pattern read the README of every installed package as a post.
-    const isRoot = posix.normalize(`${contentDir}/`) === './'
+    const isRoot = typeof contentDir === 'string' && posix.normalize(`${contentDir}/`) === './'
     return isRoot ? ['node_modules/**'] : undefined
   }
   const paths = resolveArray(file, expr)?.elements.map(element => stringOf(element))
@@ -1288,6 +1380,27 @@ function contentDirExclude(
     // contentlayer accepted a file or a directory, so the glob covers both.
     return [trimmed, `${trimmed}/**`]
   })
+}
+
+/**
+ * The date fields of a type, each with how to read it as contentlayer had it.
+ *
+ * It made an ISO string of a date before any resolver ran, so they slice it,
+ * compare it, and put it in a feed as it is.
+ */
+function datesOf(fields: readonly Field[]): Shape['dates'] {
+  const out = new Map<string, (doc: string) => string>()
+  for (const { name, expression } of fields) {
+    const kind = /^z\.(?:(array)\(z\.)?coerce\.date\(\)/.exec(expression)
+    if (!kind) continue
+    const key = propertyKey(name)
+    const access = key === name ? `.${name}` : `[${key}]`
+    const read = `${access}${expression.endsWith('.nullish()') || expression.endsWith('.optional()') ? '?' : ''}`
+    out.set(name, doc =>
+      kind[1] ? `${doc}${read}.map(date => date.toISOString())` : `${doc}${read}.toISOString()`
+    )
+  }
+  return out
 }
 
 /** Local names for the transform, never shadowing a top-level name it may read. */

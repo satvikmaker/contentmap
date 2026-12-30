@@ -89,6 +89,63 @@ Last <span id="x" aria-hidden="true">icon</span>words.
     expect(version).toMatchObject({ text: 'Version', id: 'own-h2', children: [{ id: 'deep' }] })
   })
 
+  it('reads an attribute however it is written', async () => {
+    // Only `id="…"` was read. The page had `id="setup"` for each of these,
+    // and the contents list linked to one made from the text.
+    const ctx = context(
+      [
+        "<h2 id={'setup'}>Getting set up</h2>",
+        '<h2 id={`next`}>What next</h2>',
+        '## Usage <span aria-hidden>#</span><i aria-hidden={true}>#</i>'
+      ].join('\n\n'),
+      { rehypePlugins: [slug] }
+    )
+    const toc = await ctx.toc()
+    expect(toc.map(({ id, text }) => [id, text])).toEqual([
+      ['setup', 'Getting set up'],
+      ['next', 'What next'],
+      ['own-h2', 'Usage']
+    ])
+  })
+
+  it('gives a heading written as JSX the id the contents list has for it', async () => {
+    // rehype-slug names the headings written as Markdown, and `components`
+    // are not used for a literal `<h2>`, so nothing gave these an id. The
+    // contents list linked to one all the same.
+    const body = [
+      '<h2 className="lede">Fish &amp; <em>chips</em></h2>',
+      '<Tabs><h3>Usage</h3></Tabs>',
+      '<h2 {...props}>Spread</h2>',
+      '<h2></h2>',
+      '<h2>Usage</h2>',
+      '## Usage'
+    ].join('\n\n')
+    const ids = (code: string) => [...code.matchAll(/id: "([^"]*)"/g)].map(match => match[1])
+
+    // As one that names Markdown headings does, here only by their text.
+    const byText = () => (tree: any) => {
+      for (const node of tree.children) {
+        if (/^h\d$/.test(node.tagName ?? '')) node.properties = { id: 'usage' }
+      }
+    }
+    const named = context(body, { rehypePlugins: [byText] })
+    expect(ids(await named.mdx())).toEqual(['fish-chips', 'usage-1', 'usage-2', 'usage'])
+    const toc = (await named.toc({ maxDepth: 6 })).flatMap(entry => [entry, ...entry.children])
+    expect(toc.map(entry => entry.id)).toEqual([
+      'fish-chips',
+      'usage-1',
+      'spread',
+      'usage-2',
+      'usage'
+    ])
+
+    // With no such plugin the page's own component names the Markdown one,
+    // by the slug the contents list has.
+    const bare = context(body)
+    expect(ids(await bare.mdx())).toEqual(['fish-chips', 'usage-1', 'usage-2'])
+    expect((await bare.toc()).at(-1)?.id).toBe('usage')
+  })
+
   it('compiles once for the code and everything derived', async () => {
     let runs = 0
     const count = () => () => void runs++
@@ -165,6 +222,26 @@ describe('assets', () => {
     expect(code).toContain('href: "/_content/e.pdf"')
     expect(code).toContain('src: "./f.png"')
     expect(code).toContain("src: './g.png'")
+  })
+
+  it('points every candidate of a srcset at its copy', async () => {
+    // Only `src` and its like were read, so a `<picture>` kept asking for
+    // `./wide.webp` next to the page, and showed nothing where the browser
+    // picked it. ctx.markdown() has always copied these.
+    host.asked = []
+    const code = await mdx({ assets: true }).compile(
+      input(`<picture>
+  <source srcSet="./wide.webp 2x, ./slim.webp" media="(min-width: 40em)" />
+  <img src="./a.png" srcset="/logo.png 1x,./b.png 2x, https://cdn.test/w_400,h_300/c.png 3x" />
+</picture>
+`),
+      undefined,
+      host
+    )
+    expect(code).toContain('srcSet: "/_content/wide.webp 2x, /_content/slim.webp"')
+    expect(code).toContain(
+      '"/logo.png 1x, /_content/b.png 2x, https://cdn.test/w_400,h_300/c.png 3x"'
+    )
   })
 
   it('copies nothing unless asked to, or for the text alone', async () => {

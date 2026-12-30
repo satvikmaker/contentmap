@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { markdown } from '../src/index.ts'
 import { createTransformContext } from '../../contentmap/src/render/context.ts'
+import { slugify } from '../../contentmap/src/render/derive.ts'
 import type { DocumentMeta, TocEntry } from '../../contentmap/src/types.ts'
 
 const meta: DocumentMeta = {
@@ -104,6 +105,53 @@ describe('table of contents', () => {
   })
 })
 
+describe('the id of a heading', () => {
+  // It was made from the heading's source with some of the markdown taken
+  // out. What was left in went into the id: `## Q&amp;A` was `qampa`, and an
+  // `<a id="old"></a>` kept for old links put its own markup in there.
+  it('is the slug of the text a reader sees', async () => {
+    const headings = [
+      'Q&amp;A',
+      '&copy; 2020 Caf&eacute;',
+      'Install <a id="old"></a>',
+      'New <em class="x">and</em> shiny',
+      'The [guide][ref]',
+      'The [guide](https://example.com/a_(b))',
+      'A `<div>` and `&amp;`',
+      'A snake_case name',
+      '2 \\* 3',
+      'Later <!-- soon --> on',
+      '**Bold**, _it_ and ~~gone~~'
+    ]
+    for (const heading of headings) {
+      const c = ctx(`## ${heading}\n\n[ref]: https://example.com`)
+      const [entry] = await c.toc()
+      expect(entry?.id, heading).toBe(slugify(entry!.text))
+      expect(await c.markdown()).toContain(`<h2 id="${entry?.id}">`)
+    }
+  })
+
+  it('has the words of an image, and the source of what an extension adds', async () => {
+    const emoji = {
+      name: 'emoji',
+      level: 'inline' as const,
+      start: (source: string) => source.indexOf(':'),
+      tokenizer(source: string) {
+        const match = /^:([a-z]+):/.exec(source)
+        return match ? { type: 'emoji', raw: match[0], name: match[1] } : undefined
+      },
+      renderer: () => '<i class="e"></i>'
+    }
+    const html = await markdown({ extensions: [{ extensions: [emoji] }] }).toHtml({
+      body: '## ![Our logo](./a.png) here\n\n## Ship it :rocket:',
+      path: 'a',
+      meta
+    })
+    expect(html).toContain('<h2 id="our-logo-here">')
+    expect(html).toContain('<h2 id="ship-it-rocket">')
+  })
+})
+
 describe('headings written as HTML', () => {
   // marked passes raw HTML through untouched, so `<h2>Raw</h2>` had no id.
   // The TOC is read from the HTML, so it listed the heading with an id it
@@ -126,6 +174,38 @@ describe('headings written as HTML', () => {
     for (const { id } of toc) expect(html).toContain(`id="${id}"`)
     // Attributes the author wrote are kept.
     expect(html).toContain('<h3 id="fish-chips" class="lede">')
+  })
+
+  it('are only looked for where there are tags', async () => {
+    // Everything that looked like `<h2>` was given an id, inside a script,
+    // an attribute or a comment too. The quotes ended the string or the
+    // attribute they landed in, so the page's script no longer parsed, and
+    // the commented-out heading took the id of the one below it.
+    const body = [
+      '<!-- <h2>Part</h2> -->',
+      '<h2>Part</h2>',
+      '<script>\nroot.innerHTML = "<style></style><h2>Part</h2>"\n</script>',
+      '<iframe srcdoc="<h2>Part</h2>"></iframe>',
+      '<textarea>\n<h2>Part</h2>\n</textarea>',
+      ''
+    ].join('\n\n')
+    const c = ctx(body)
+    const html = await c.markdown()
+
+    expect(html).toContain('<!-- <h2>Part</h2> -->')
+    expect(html).toContain('root.innerHTML = "<style></style><h2>Part</h2>"')
+    expect(html).toContain('srcdoc="<h2>Part</h2>"')
+    expect(html).toContain('<textarea>\n<h2>Part</h2>\n</textarea>')
+    expect(html).toContain('<h2 id="part">Part</h2>')
+    expect(flat(await c.toc()).map(entry => entry.id)).toEqual(['part'])
+  })
+
+  it('are read past a > in an attribute', async () => {
+    const c = ctx('<h2 title="a > b" id="own">One</h2>\n\n<h2 title="my id = 3">Two</h2>')
+    expect(await c.markdown()).toBe(
+      '<h2 title="a > b" id="own">One</h2><h2 id="two" title="my id = 3">Two</h2>'
+    )
+    expect(flat(await c.toc()).map(entry => entry.id)).toEqual(['own', 'two'])
   })
 
   it('are left alone when headingIds is off', async () => {

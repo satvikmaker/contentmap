@@ -209,6 +209,40 @@ export default defineConfig({
     }
   )
 
+  fixtureTest('fills `s.path()` in, as velite did', async ({ fixture }) => {
+    // Nothing in the frontmatter holds the path: velite made it from the file.
+    // As an optional string it was missing from every document, and each link
+    // built from it went to `/undefined`.
+    const built = await migrateAndBuild(
+      fixture,
+      'velite',
+      `import { defineConfig, defineCollection, s } from 'velite'
+const common = { slug: s.path(), body: s.raw() }
+const posts = defineCollection({
+  name: 'Post',
+  pattern: 'posts/**/*.md',
+  schema: s.object({
+    ...common,
+    title: s.string(),
+    file: s.path({ removeIndex: false }),
+    parent: s.path({ removeIndex: false }).transform(p => p.split('/').slice(0, -1).join('/'))
+  })
+})
+export default defineConfig({ collections: { posts } })
+`,
+      {
+        'content/posts/a.md': '---\ntitle: A\n---\nText',
+        'content/posts/guide/index.md': '---\ntitle: G\n---\nText'
+      }
+    )
+    expect(built.errors, built.report).toBe(0)
+    expect(built.documents('posts')).toMatchObject([
+      { title: 'A', slug: 'posts/a', file: 'posts/a', parent: 'posts', body: 'Text' },
+      { title: 'G', slug: 'posts/guide', file: 'posts/guide/index', parent: 'posts/guide' }
+    ])
+    expect(note(built.result, 'posts.slug (s.path)')?.message).toContain('filled in transform')
+  })
+
   fixtureTest('runs a chain on `s.path()` with the path', async ({ fixture }) => {
     // Nothing in the frontmatter fills the field, so its function was called
     // with undefined, and a schema that throws stops the build.
@@ -427,6 +461,122 @@ export default defineConfig({
  * velite bundles zod 3 and contentlayer has none, while the zod a migrated
  * project installs is 4, where a few of the same calls mean something else.
  */
+describe('a date left blank', () => {
+  // `updated:` with nothing after it is `null` in YAML, and `z.coerce.date()`
+  // makes 1 January 1970 of that. The page said it was last changed then, and
+  // neither the build nor the report said a word.
+  const files = {
+    'content/a.yaml': 'title: A\nupdated:\nseo: { on: }\n',
+    'content/b.yaml': 'title: B\nupdated: 2024-01-02\n'
+  }
+  const pages = [
+    { title: 'A', updated: null, seo: { on: null } },
+    { title: 'B', updated: new Date('2024-01-02') }
+  ]
+
+  fixtureTest('is no date in a contentlayer project', async ({ fixture }) => {
+    const built = await migrateAndBuild(
+      fixture,
+      'contentlayer2',
+      `import { defineDocumentType, defineNestedType, makeSource } from 'contentlayer2/source-files'
+const Seo = defineNestedType(() => ({ name: 'Seo', fields: { on: { type: 'date' } } }))
+const Page = defineDocumentType(() => ({
+  name: 'Page', filePathPattern: '*.yaml', contentType: 'data',
+  fields: {
+    title: { type: 'string', required: true },
+    updated: { type: 'date' },
+    seo: { type: 'nested', of: Seo },
+    date: { type: 'date', required: true, default: '2020-01-01' }
+  },
+  computedFields: { day: { type: 'string', resolve: doc => doc.updated?.slice(0, 10) } }
+}))
+export default makeSource({ contentDirPath: 'content', documentTypes: [Page] })
+`,
+      files
+    )
+    expect(built.errors, built.report).toBe(0)
+    expect(built.documents('pages')).toMatchObject(pages)
+    expect(built.documents('pages').map(page => page['day'])).toEqual([undefined, '2024-01-02'])
+    expect(note(built.result, 'pages.date')?.hint).toContain('1970')
+    expect(note(built.result, 'pages.updated')?.hint).not.toContain('1970')
+    // Any other blank field stops the build, which contentlayer let pass.
+    expect(note(built.result, 'onValidationError')?.hint).toContain('left blank')
+  })
+
+  fixtureTest('is no date in a velite project', async ({ fixture }) => {
+    const built = await migrateAndBuild(
+      fixture,
+      'velite',
+      `import { defineConfig, s } from 'velite'
+const on = s.isodate().optional()
+export default defineConfig({
+  collections: {
+    pages: {
+      name: 'Page',
+      pattern: '*.yaml',
+      schema: s.object({
+        title: s.string(),
+        updated: s
+          .isodate()
+          .optional(),
+        seo: s.object({ on }).optional()
+      })
+    }
+  }
+})
+`,
+      files
+    )
+    expect(built.errors, built.report).toBe(0)
+    expect(built.documents('pages')).toMatchObject(pages)
+  })
+})
+
+describe('an unquoted date in a text field', () => {
+  // velite and content-collections read YAML 1.2, where `date: 2024-01-02` is
+  // text, and content-collections' own examples declare it `z.string()`. Here
+  // it is a `Date`: the build failed on every document, and the report had
+  // nothing about dates.
+  const files = { 'content/a.yaml': 'date: 2024-01-02\n' }
+  const sources = {
+    velite: `import { defineConfig, s } from 'velite'
+export default defineConfig({
+  collections: { posts: { name: 'Post', pattern: '*.yaml', schema: s.object({ date: s.string() }) } }
+})
+`,
+    'content-collections': `import { defineCollection, defineConfig } from '@content-collections/core'
+import { z } from 'zod'
+const posts = defineCollection({
+  name: 'posts', directory: 'content', include: '*.yaml', parser: 'yaml', schema: z.object({ date: z.string() })
+})
+export default defineConfig({ content: [posts] })
+`
+  } as const
+
+  for (const tool of ['velite', 'content-collections'] as const) {
+    fixtureTest(`is in the report for ${tool}`, async ({ fixture }) => {
+      const built = await migrateAndBuild(fixture, tool, sources[tool], files)
+      expect(built.report).toContain('expected string, received Date')
+      const found = note(built.result, 'dates')
+      expect(found?.message).toContain('`date: 2024-01-02`')
+
+      // What it suggests has to work.
+      const schema = /`(z\.preprocess\(.+\))`/.exec(found?.hint ?? '')?.[1]
+      await fixture.write('contentmap.config.ts', built.config.replace('z.string()', schema!))
+      const builder = createBuilder({ root: fixture.dir })
+      const result = await builder.build()
+      expect(result.errors, formatDiagnostics(result)).toBe(0)
+      expect(builder.documentsOf('posts')).toMatchObject([{ date: '2024-01-02' }])
+      await builder.close()
+    })
+  }
+
+  it('is left out when the schema has no text field', () => {
+    const { notes } = migrate(sources.velite.replace('s.string()', 's.isodate()'), 'velite')
+    expect(notes.some(each => each.subject === 'dates')).toBe(false)
+  })
+})
+
 describe('under the zod a new project installs', () => {
   fixtureTest('a date default is a date', async ({ fixture }) => {
     const velite = await migrateAndBuild(
@@ -762,6 +912,50 @@ export default defineConfig({ content: [posts, notes] })
     }
   })
 
+  fixtureTest('hands a helper the document with its `_meta`', async ({ fixture }) => {
+    // The transform itself reads no `_meta`, so it was carried over as it
+    // was, and `slugOf` read `path` of undefined on every document. The report
+    // said only that the context object was not the same.
+    await fixture.write('lib.ts', 'export const fileOf = (doc: any) => doc._meta.fileName\n')
+    const built = await migrateAndBuild(
+      fixture,
+      'content-collections',
+      `import { defineCollection, defineConfig } from '@content-collections/core'
+import { z } from 'zod'
+import { fileOf } from './lib.ts'
+const slugOf = (doc: { _meta: { path: string } }) => '/' + doc._meta.path
+function withSlug(doc: any) {
+  return { ...doc, slug: slugOf(doc) }
+}
+const sizeOf = (doc: any) => doc.title.length
+const schema = z.object({ title: z.string() })
+const posts = defineCollection({
+  name: 'posts', directory: 'posts', include: '*.yaml', parser: 'yaml', schema,
+  transform: doc => withSlug(doc)
+})
+const notes = defineCollection({
+  name: 'notes', directory: 'posts', include: '*.yaml', parser: 'yaml', schema,
+  async transform({ title, ...rest }, { skip }) {
+    if (title === '') return skip('empty')
+    return { title, slug: slugOf(rest), file: fileOf(rest), all: ['x'].map(rest => rest) }
+  }
+})
+const sizes = defineCollection({
+  name: 'sizes', directory: 'posts', include: '*.yaml', parser: 'yaml', schema,
+  transform: doc => ({ size: sizeOf(doc) })
+})
+export default defineConfig({ content: [posts, notes, sizes] })
+`,
+      { 'posts/a.yaml': 'title: Hello' }
+    )
+    expect(built.errors, built.report).toBe(0)
+    expect(built.documents('posts')).toMatchObject([{ title: 'Hello', slug: '/a' }])
+    expect(built.documents('notes')).toMatchObject([{ slug: '/a', file: 'a.yaml', all: ['x'] }])
+    expect(built.documents('sizes')).toMatchObject([{ size: 5 }])
+    // Only for a helper that reads it, or one in a file that is not read here.
+    expect(built.config).toContain('({ size: sizeOf(doc) })')
+  })
+
   fixtureTest('reads `_meta.extension` without the dot, as it was', async ({ fixture }) => {
     const built = await migrateAndBuild(
       fixture,
@@ -790,6 +984,138 @@ export default defineConfig({ content: [posts] })
 })
 
 describe('contentlayer', () => {
+  fixtureTest('a field it cannot follow may be missing', async ({ fixture }) => {
+    // It "accepts anything", the report says, and zod 4 refuses an object
+    // without the key: every document that left the field out failed.
+    const built = await migrateAndBuild(
+      fixture,
+      'contentlayer2',
+      `import { defineDocumentType, makeSource } from 'contentlayer2/source-files'
+import { heroField } from './fields'
+const Post = defineDocumentType(() => ({
+  name: 'Post', filePathPattern: '*.yaml', contentType: 'data',
+  fields: { title: { type: 'string', required: true }, hero: heroField }
+}))
+export default makeSource({ contentDirPath: 'content', documentTypes: [Post] })
+`,
+      { 'content/a.yaml': 'title: A\nhero: { src: x }\n', 'content/b.yaml': 'title: B\n' }
+    )
+    expect(built.errors, built.report).toBe(0)
+    expect(built.documents('posts')).toMatchObject([{ hero: { src: 'x' } }, { title: 'B' }])
+    expect(note(built.result, 'posts.hero')?.message).toContain('accepts anything')
+  })
+
+  fixtureTest('keeps a pattern and a directory that are worked out', async ({ fixture }) => {
+    // The pattern was left out, and the build stopped on a collection with no
+    // `include`. The directory became `content`, whatever it had been.
+    const built = await migrateAndBuild(
+      fixture,
+      'contentlayer2',
+      `import { defineDocumentType, makeSource } from 'contentlayer2/source-files'
+import { join } from 'node:path'
+const folder = 'posts'
+const Post = defineDocumentType(() => ({
+  name: 'Post', filePathPattern: \`\${folder}/**/*.yaml\`, contentType: 'data',
+  fields: { title: { type: 'string', required: true } }
+}))
+export default makeSource({ contentDirPath: join('src', 'data'), documentTypes: [Post] })
+`,
+      { 'src/data/posts/a.yaml': 'title: A\n', 'src/data/pages/b.yaml': 'title: B\n' }
+    )
+    expect(built.errors, built.report).toBe(0)
+    expect(built.documents('posts')).toMatchObject([{ title: 'A' }])
+    expect(built.documents('posts')).toHaveLength(1)
+    expect(built.result.notes.filter(each => each.kind === 'manual')).toEqual([])
+
+    // A name from inside the function would not be there to read.
+    const { config, notes } = migrate(
+      `import { defineDocumentType, makeSource } from 'contentlayer2/source-files'
+const Post = defineDocumentType(() => {
+  const folder = 'posts'
+  return { name: 'Post', filePathPattern: folder + '/*.md', fields: {} }
+})
+export default makeSource({ contentDirPath: 'content', documentTypes: [Post] })
+`,
+      'contentlayer2'
+    )
+    expect(config).not.toContain('folder')
+    expect(notes.find(each => each.subject === 'filePathPattern')?.kind).toBe('manual')
+  })
+
+  fixtureTest('hands a resolver its dates as strings', async ({ fixture }) => {
+    // contentlayer made an ISO string of every date before it ran a resolver.
+    // The report said a resolver got a document of the shape contentlayer
+    // gave it, and `doc.date.slice` was not a function.
+    const built = await migrateAndBuild(
+      fixture,
+      'contentlayer2',
+      `import { defineDocumentType, makeSource } from 'contentlayer2/source-files'
+const day = doc => doc.date.slice(0, 10)
+const Post = defineDocumentType(() => ({
+  name: 'Post',
+  filePathPattern: '*.yaml',
+  contentType: 'data',
+  fields: {
+    date: { type: 'date', required: true },
+    lastmod: { type: 'date' },
+    'seen-on': { type: 'list', of: { type: 'date' } }
+  },
+  computedFields: {
+    day: { type: 'string', resolve: day },
+    seen: { type: 'json', resolve: ({ 'seen-on': on }) => (on ?? []).map(date => date.slice(0, 4)) },
+    month: { type: 'string', resolve: post => post.date.slice(0, 7) },
+    year: { type: 'number', resolve: post => new Date(post.date).getUTCFullYear() },
+    modified: { type: 'string', resolve: post => post.lastmod || post.date },
+    edited: { type: 'string', resolve: post => post.lastmod?.slice(0, 10) }
+  }
+}))
+export default makeSource({ contentDirPath: 'content', documentTypes: [Post] })
+`,
+      {
+        'content/a.yaml': 'date: 2024-05-06\nseen-on: [2023-01-02]\n',
+        'content/b.yaml': 'date: 2024-05-06\nlastmod: 2024-06-07\n'
+      }
+    )
+    expect(built.errors, built.report).toBe(0)
+    const both = { day: '2024-05-06', month: '2024-05', year: 2024 }
+    expect(built.documents('posts')).toMatchObject([
+      { ...both, seen: ['2023'], modified: '2024-05-06T00:00:00.000Z', edited: undefined },
+      { ...both, seen: [], modified: '2024-06-07T00:00:00.000Z', edited: '2024-06-07' }
+    ])
+    // The field itself is a `Date`, as the report says; what already took
+    // either is left as it was written.
+    expect(built.documents('posts')[0]!['date']).toBeInstanceOf(Date)
+    expect(built.config).toContain('new Date(doc.date).getUTCFullYear()')
+  })
+
+  fixtureTest('a list of a document type holds references', async ({ fixture }) => {
+    // `of: Person` is a list of ids when Person is a document type. Taken for
+    // a nested type, it became a list of objects, and every document that
+    // named its editors failed the build.
+    const built = await migrateAndBuild(
+      fixture,
+      'contentlayer2',
+      `import { defineDocumentType, makeSource } from 'contentlayer2/source-files'
+const Person = defineDocumentType(() => ({
+  name: 'Person', filePathPattern: 'people/*.json', contentType: 'data',
+  fields: { name: { type: 'string', required: true } }
+}))
+const Post = defineDocumentType(() => ({
+  name: 'Post', filePathPattern: 'posts/*.json', contentType: 'data',
+  fields: { editors: { type: 'list', of: Person } }
+}))
+export default makeSource({ contentDirPath: 'content', documentTypes: [Post, Person] })
+`,
+      {
+        'content/people/ann.json': '{ "name": "Ann" }',
+        'content/posts/a.json': '{ "editors": ["people/ann.json"] }'
+      }
+    )
+    expect(built.errors, built.report).toBe(0)
+    expect(built.documents('posts')).toMatchObject([{ editors: ['people/ann.json'] }])
+    expect(note(built.result, 'posts.editors[]')?.message).toContain('referenced id')
+  })
+
   fixtureTest(
     'a resolver with its own `doc` inside still reads the document',
     async ({ fixture }) => {
@@ -949,6 +1275,181 @@ export default makeSource({ contentDirPath: './', documentTypes: [Post] })
     )
     expect(built.errors, built.report).toBe(0)
     expect(built.documents('posts').map(doc => doc['title'])).toEqual(['A'])
+  })
+})
+
+describe('options that arrive through a spread', () => {
+  // Fields were read through a spread and nothing else was. `...base` on the
+  // config lost `strict: true`, so a build that failed on bad content began to
+  // publish it; a shared `include` or `required: true` went the same way, and
+  // the report had not a word on any of it.
+  const files = {
+    'data/posts/a.yaml': 'title: A\nsub: x\n',
+    'data/posts/_draft.yaml': 'title: D\nsub: x\n',
+    'data/pages/a.yaml': 'title: P\n'
+  }
+
+  fixtureTest('are kept from a velite config', async ({ fixture }) => {
+    const built = await migrateAndBuild(
+      fixture,
+      'velite',
+      `import { defineConfig, defineCollection, s } from 'velite'
+import { shared } from './shared'
+const paths = { data: '.generated' }
+const base = { root: 'data', strict: true, output: { ...paths, clean: true } }
+const yaml = { pattern: 'none', schema: s.object({ title: s.string() }) }
+const posts = defineCollection({ ...yaml, ...shared, name: 'Post', pattern: 'posts/*.yaml' })
+export default defineConfig({ ...base, collections: { posts } })
+`,
+      files
+    )
+    expect(built.errors, built.report).toBe(0)
+    expect(built.documents('posts')).toMatchObject([{ title: 'A' }])
+    expect(built.config).not.toContain('onValidationError')
+    expect(built.config).toContain("output: { dir: '.generated', clean: true }")
+    expect(note(built.result, 'output')).toBeUndefined()
+    // What cannot be followed is named.
+    expect(note(built.result, 'posts.options')?.message).toContain('`...shared`')
+  })
+
+  fixtureTest('are kept from a contentlayer config', async ({ fixture }) => {
+    const built = await migrateAndBuild(
+      fixture,
+      'contentlayer2',
+      `import { defineDocumentType, makeSource } from 'contentlayer2/source-files'
+import { shared } from './shared'
+const text = { type: 'string', required: true } as const
+const data = { contentType: 'data', fields: { title: { ...text } } } as const
+const Post = defineDocumentType(() => ({
+  ...data, name: 'Post', filePathPattern: 'posts/*.yaml',
+  fields: { ...data.fields, sub: { ...text }, other: { ...shared.text } }
+}))
+const Page = defineDocumentType(() => ({ ...data, ...shared, name: 'Page', filePathPattern: 'pages/*.yaml' }))
+const base = { contentDirPath: 'data', onExtraFieldData: 'fail' } as const
+export default makeSource({ ...base, ...shared, documentTypes: [Post, Page] })
+`,
+      files
+    )
+    expect(built.errors, built.report).toBe(0)
+    expect(built.documents('pages')).toMatchObject([{ title: 'P', type: 'Page' }])
+    expect(built.config).toContain('sub: z.string(),')
+    expect(built.config).toContain("onUnknownField: 'fail'")
+    expect(note(built.result, 'options')?.message).toContain('`...shared`')
+    expect(note(built.result, 'pages.options')?.message).toContain('`...shared`')
+    // Without its type, it was taken for optional text.
+    expect(note(built.result, 'posts.other')?.message).toContain('accepts anything')
+  })
+
+  fixtureTest('are kept from a content-collections config', async ({ fixture }) => {
+    const built = await migrateAndBuild(
+      fixture,
+      'content-collections',
+      `import { defineConfig, defineCollection } from '@content-collections/core'
+import { z } from 'zod'
+import { shared } from './shared'
+const yaml = {
+  include: '*.yaml', exclude: '_*.yaml', parser: 'yaml',
+  transform: (doc: any) => ({ ...doc, slug: doc._meta.path })
+} as const
+const schema = z.object({ title: z.string() })
+const posts = defineCollection({ ...yaml, ...shared, name: 'posts', directory: 'data/posts', schema })
+const base = { content: [posts] }
+export default defineConfig({ ...base, ...shared })
+`,
+      files
+    )
+    expect(built.errors, built.report).toBe(0)
+    expect(built.documents('posts')).toMatchObject([{ title: 'A', slug: 'a' }])
+    expect(built.documents('posts')).toHaveLength(1)
+    expect(note(built.result, 'options')?.message).toContain('`...shared`')
+    expect(note(built.result, 'posts.options')?.message).toContain('`...shared`')
+  })
+})
+
+describe('what the report says was there', () => {
+  it('says that a nested contentlayer object loses its `type`', () => {
+    // contentlayer put `type: 'Seo'` on the object itself, so a component
+    // choosing by `block.type` found nothing, and the report was silent.
+    const from = (fields: string) =>
+      migrate(
+        `import { defineDocumentType, defineNestedType, makeSource } from 'contentlayer2/source-files'
+const Seo = defineNestedType(() => ({ name: 'Seo', fields: { title: { type: 'string' } } }))
+const Link = defineNestedType(() => ({ name: 'Link', fields: { href: { type: 'string' } } }))
+const Post = defineDocumentType(() => ({ name: 'Post', filePathPattern: '*.md', fields: { ${fields} } }))
+export default makeSource({ contentDirPath: 'content', documentTypes: [Post] })
+`,
+        'contentlayer2'
+      ).notes.filter(each => each.subject === 'nested types')
+
+    const told = from(`seo: { type: 'nested', of: Seo }, links: { type: 'list', of: Link }`)
+    expect(told).toHaveLength(1)
+    expect(told[0]?.collection).toBe('posts')
+    expect(told[0]?.message).toContain('`Seo`, `Link`')
+    // A mixed list keeps it: its files carry it, and the schema reads it.
+    expect(from(`blocks: { type: 'list', of: [Seo, Link] }`)).toEqual([])
+    expect(from(`title: { type: 'string' }`)).toEqual([])
+  })
+
+  it('does not say a parser of one’s own added `content`', () => {
+    // Only a parser with `hasContent` does. For any other, the report asked
+    // for a field the files never had, and with the older function schema that
+    // field was added, and failed every document.
+    const from = (parser: string) =>
+      migrate(
+        `import { defineCollection, defineConfig, defineParser } from '@content-collections/core'
+import { z } from 'zod'
+const ini = defineParser(text => Object.fromEntries(text.split('\\n').map(line => line.split('='))))
+const book = defineParser({ hasContent: true, parse: text => ({ content: text }) })
+const a = defineCollection({ name: 'a', directory: 'a', include: '*', parser: ${parser}, schema: z.object({ n: z.string() }) })
+const b = defineCollection({ name: 'b', directory: 'b', include: '*', parser: ${parser}, schema: z => ({ n: z.string() }) })
+export default defineConfig({ content: [a, b] })
+`,
+        'content-collections'
+      )
+    expect(from('ini').notes.some(each => each.message.includes('`content`'))).toBe(false)
+    expect(from('ini').config).not.toContain('content: z.string()')
+    expect(from('book').notes.some(each => each.message.includes('`content`'))).toBe(true)
+    expect(from('book').config).toContain('content: z.string()')
+  })
+
+  it('names the checks `s.slug()` made', () => {
+    // A slug used twice, or one of the reserved ones, was refused. It is not
+    // now, and "contentmap derives a slug for you" did not say so.
+    const { notes } = migrate(
+      `import { defineConfig, s } from 'velite'
+export default defineConfig({
+  collections: { posts: { name: 'P', pattern: '*.md', schema: s.object({ slug: s.slug('post', ['admin']) }) } }
+})
+`,
+      'velite'
+    )
+    const hint = notes.find(each => each.subject === 'slug (s.slug)')?.hint
+    expect(hint).toContain('unique')
+    expect(hint).toContain('reserved')
+  })
+})
+
+describe('a collection named with a reserved word', () => {
+  fixtureTest('is renamed, whichever word it is', async ({ fixture }) => {
+    // The list had 17 of the words contentmap refuses. `const static = …`
+    // does not parse, and nothing in the report said to rename it.
+    const words = ['static', 'package', 'public', 'case', 'enum', 'arguments', 'undefined']
+    const built = await migrateAndBuild(
+      fixture,
+      'velite',
+      `import { defineConfig, s } from 'velite'
+const schema = s.object({ title: s.string() })
+export default defineConfig({
+  collections: { ${words.map(word => `${word}: { name: 'T${word}', pattern: '${word}/*.yaml', schema }`).join(', ')} }
+})
+`,
+      Object.fromEntries(words.map(word => [`content/${word}/a.yaml`, `title: ${word}\n`]))
+    )
+    expect(built.errors, built.report).toBe(0)
+    for (const word of words) {
+      expect(built.documents(`${word}_`)).toMatchObject([{ title: word }])
+      expect(note(built.result, `${word}.name`)?.message).toContain(`\`${word}_\``)
+    }
   })
 })
 

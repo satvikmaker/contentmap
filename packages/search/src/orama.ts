@@ -16,7 +16,8 @@ export interface OramaOptions extends IndexOptions {
    * Orama needs a declared type per field and refuses a document whose value
    * does not match it. Without an entry here, a field's type is read from
    * its values: `'string'`, `'number'`, `'boolean'`, or an array of one of
-   * them. A date is indexed as its ISO string.
+   * them. A date is indexed as its ISO string, and values of more than one
+   * type as text.
    */
   schema?: Record<string, string>
   /**
@@ -100,6 +101,7 @@ export function orama(options: OramaOptions): AfterBuildHook {
 
     // What a hit carries. Everything else is searchable and nothing more.
     const kept = new Set(['id', 'collection', ...(options.store ?? [])])
+    const asWritten = new Map(records.map(document => [String(document['id']), document]))
     const base = components.documentsStore.createDocumentsStore()
     const documentsStore: DocumentsStore = {
       ...base,
@@ -108,22 +110,25 @@ export function orama(options: OramaOptions): AfterBuildHook {
       store: (...args) => {
         const document = args[args.length - 1] as Record<string, unknown>
         args[args.length - 1] = Object.fromEntries(
-          Object.entries(document).filter(([key]) => kept.has(key))
+          Object.entries(asWritten.get(String(document['id'])) ?? document).filter(([key]) =>
+            kept.has(key)
+          )
         )
         return base.store(...args)
       }
     }
 
     // A search with no `properties` reads this list, and the client gets it
-    // from the file. `id` and `collection` are declared to be filtered on;
-    // searched, they matched the collection's name in every document.
+    // from the file. `id`, `collection` and what is only stored are declared
+    // to be filtered and sorted by; searched, they matched the collection's
+    // name in every document, or the folder in its path.
     const index = components.index.createIndex()
     const searched: SearchIndex = {
       ...index,
       save: data => {
         const saved = index.save(data)
         const searchableProperties = saved.searchableProperties.filter(
-          field => !RESERVED.includes(field)
+          field => options.fields.includes(field) && !RESERVED.includes(field)
         )
         return { ...saved, searchableProperties }
       }
@@ -147,7 +152,10 @@ export function orama(options: OramaOptions): AfterBuildHook {
           )
       }
     })
-    await insertMultiple(db, records)
+    await insertMultiple(
+      db,
+      records.map(document => typed(document, declared))
+    )
 
     await ctx.writeFile(options.out, await persist(db, 'json'))
     ctx.logger.info(`orama: indexed ${rows.length} document(s) to ${options.out}`)
@@ -155,26 +163,45 @@ export function orama(options: OramaOptions): AfterBuildHook {
 }
 
 /**
- * The Orama type of a field, read from the first document that has a value.
+ * The Orama type of a field, read from every value it has.
  *
- * Every field used to be declared `'string'`, so a date, a number or a tag
- * list failed the build with a schema validation error. Undefined for a value
- * Orama has no scalar type for, which is then stored but not indexed.
+ * Text when they differ: YAML reads `version: 2` as a number and
+ * `version: 2.1.0` as a string, and two collections may well disagree.
+ * Undefined when one is a value Orama has no scalar type for; the field is
+ * then stored but not indexed.
  */
 function typeOf(records: readonly Record<string, unknown>[], field: string): string | undefined {
+  const types = new Set<string>()
   let list = false
   for (const document of records) {
     const value = document[field]
     if (value === undefined || value === null) continue
-    if (!Array.isArray(value)) return scalar(value)
-    list = true
-    const first = value.find(item => item !== undefined && item !== null)
-    if (first === undefined) continue
-    const type = scalar(first)
-    return type === undefined ? undefined : `${type}[]`
+    list ||= Array.isArray(value)
+    for (const item of Array.isArray(value) ? value : [value]) {
+      if (item === undefined || item === null) continue
+      const type = scalar(item)
+      if (type === undefined) return undefined
+      types.add(type)
+    }
   }
-  // Nothing to go on, which only empty lists or absent values leave.
-  return list ? 'string[]' : 'string'
+  const [only = 'string'] = types
+  return (types.size > 1 ? 'string' : only) + (list ? '[]' : '')
+}
+
+/** A record with each value in the type its field was declared as. */
+function typed(
+  document: Record<string, unknown>,
+  declared: Record<string, unknown>
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(document)) {
+    const text = declared[key] === 'string' || declared[key] === 'string[]'
+    const as = (item: unknown) => (text && scalar(item) !== undefined ? String(item) : item)
+    if (Array.isArray(value))
+      out[key] = value.filter(item => item !== null && item !== undefined).map(as)
+    else out[key] = String(declared[key]).endsWith('[]') ? [as(value)] : as(value)
+  }
+  return out
 }
 
 function scalar(value: unknown): string | undefined {

@@ -67,3 +67,21 @@ describe('per-call options', () => {
     )
   })
 })
+
+describe('heading ids', () => {
+  it('names a heading that has no letters to make an id from', async () => {
+    // rehype-slug gives it `id=""`, so its entry in the contents linked to
+    // `#`, the top of the page.
+    const c = ctx('## 👍\n\n## Section\n\n## Next')
+
+    const html = await c.markdown()
+    const ids = [...html.matchAll(/ id="([^"]*)"/g)].map(match => match[1])
+    expect(ids).toEqual(['section-1', 'section', 'next'])
+    expect((await c.toc({ flat: true })).map(entry => entry.id)).toEqual(ids)
+  })
+
+  it('leaves an empty id on anything else as it was written', async () => {
+    const c = ctx('<a id="">x</a>', unifiedRenderer({ allowDangerousHtml: true }))
+    expect(await c.markdown()).toContain('<a id="">x</a>')
+  })
+})

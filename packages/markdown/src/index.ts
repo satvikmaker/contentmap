@@ -1,5 +1,6 @@
-import { Marked, type MarkedExtension, type Token } from 'marked'
+import { htmlToPlain, slugify } from 'contentmap'
 import type { Renderer, RenderInput } from 'contentmap'
+import { Marked, type MarkedExtension, type Token } from 'marked'
 
 export interface MarkdownOptions {
   /** GitHub Flavored Markdown. Default true. */
@@ -114,9 +115,9 @@ function headingIdExtension(): Required<Pick<MarkedExtension, 'renderer' | 'hook
       // taken theirs, as rehype-slug does for raw HTML in @contentmap/unified.
       // Code is escaped by now, so only real tags match.
       postprocess(html: string) {
-        return html.replace(RAW_HEADING, (whole, depth: string, attrs = '', inner: string) => {
-          if (/\sid\s*=/i.test(attrs)) return whole
-          const text = decodeEntities(inner.replace(/<[^>]*>/g, '')).trim()
+        return html.replace(MARKUP, (whole, _text, depth?: string, attrs = '', inner = '') => {
+          if (depth === undefined || /\sid\s*=/i.test(attrs.replace(VALUE, '='))) return whole
+          const text = htmlToPlain(inner)
           if (text === '') return whole
           return `<h${depth} id="${escapeAttr(uniqueSlug(text, seen))}"${attrs}>${inner}</h${depth}>`
         })
@@ -124,8 +125,7 @@ function headingIdExtension(): Required<Pick<MarkedExtension, 'renderer' | 'hook
     },
     renderer: {
       heading(token) {
-        const text = textOf(token.tokens).trim()
-        const id = uniqueSlug(text, seen)
+        const id = uniqueSlug(htmlToPlain(shown(token.tokens)), seen)
         // `this.parser` renders inline markup inside the heading.
         const inner = (
           this as unknown as { parser: { parseInline(t: unknown): string } }
@@ -137,46 +137,26 @@ function headingIdExtension(): Required<Pick<MarkedExtension, 'renderer' | 'hook
 }
 
 /**
- * A heading as a reader sees it, for its id.
+ * What a heading shows, as HTML, for its id to be made from.
  *
- * Read from the tokens. Deleting every `*`, `_` and `~` from the source took
- * the underscores out of `snake_case` with the emphasis marks, and left the
- * tags of inline HTML in: `Press <kbd>Esc</kbd>` got the id
- * `press-kbdesckbd`.
+ * Read from the tokens. Taking the markdown out of the source by hand left
+ * some of it in: `## Q&amp;A` got the id `qampa`, and `## Setup <a id="old">`
+ * one with the tag in it. An image counts as its alt text, and a token of an
+ * extension as its source, since what it renders may show it twice, as KaTeX
+ * does for a formula.
  */
-function textOf(tokens: readonly Token[]): string {
-  let text = ''
-  for (const token of tokens) {
-    if (token.type === 'html') continue
-    if (token.type === 'br') text += ' '
-    else if (token.type === 'text' || token.type === 'escape' || token.type === 'codespan') {
-      text += decodeEntities((token as { text: string }).text)
-    } else if (token.type === 'image') text += (token as { text: string }).text
-    else if ('tokens' in token && token.tokens) text += textOf(token.tokens)
-    // An extension's own token. What it renders may say everything twice, as
-    // KaTeX does, so its source it is.
-    else text += token.raw.replace(/[*~`]/g, '')
-  }
-  return text
-}
-
-function slugify(text: string): string {
-  return (
-    text
-      .normalize('NFKD')
-      .toLowerCase()
-      .replace(/[\u0300-\u036f]/g, '')
-      // Put back together what NFKD took apart: it splits a Korean syllable into
-      // its letters, and a link typed by hand no longer matched the id.
-      .normalize('NFC')
-      // What picks an emoji's style is a mark too, and invisible in a link.
-      .replace(/[\ufe00-\ufe0f]/g, '')
-      // Other marks stay (Mn, Mc). In Hindi, Thai or Japanese they are vowels
-      // and consonants, and without them the id is a different word.
-      .replace(/[^\p{L}\p{Mn}\p{Mc}\p{N}\s_-]/gu, '')
-      .trim()
-      .replace(/\s+/g, '-')
-  )
+function shown(tokens: readonly Token[]): string {
+  return tokens
+    .map(token => {
+      if (token.type === 'html') return ''
+      if (token.type === 'br') return ' '
+      if (token.type === 'image') return escapeAttr(token.text)
+      if ('tokens' in token && token.tokens) return shown(token.tokens)
+      // Entities are still as written in text, and nowhere else.
+      if (token.type === 'text') return token.text.replace(/</g, '&lt;')
+      return escapeAttr('text' in token && typeof token.text === 'string' ? token.text : token.raw)
+    })
+    .join('')
 }
 
 /**
@@ -199,19 +179,28 @@ function uniqueSlug(text: string, seen: Map<string, number>): string {
   return id
 }
 
-/** An `<h1>`…`<h6>` element in rendered HTML: depth, attributes, content. */
-const RAW_HEADING = /<h([1-6])(\s[^>]*)?>([\s\S]*?)<\/h\1>/gi
+/** What stands between a tag's name and its `>`, which a quoted value may hold. */
+const ATTRIBUTES = /(?:[^<>=]|=\s*(?:"[^"]*"|'[^']*'|(?=[^\s"'])))*/.source
 
-const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" }
+/**
+ * An `<h1>`…`<h6>` element in rendered HTML: depth, attributes, content.
+ *
+ * Or, with no depth, something no heading is looked for in: a comment, an
+ * element whose content is text, or another tag. An id put into the string of
+ * `el.innerHTML = "<h2>Hi</h2>"` ended that string, and the script with it.
+ */
+const MARKUP = new RegExp(
+  [
+    '<!--[\\s\\S]*?(?:-->|$)',
+    `<(script|style|textarea|title)(?=[\\s>])${ATTRIBUTES}>[\\s\\S]*?</\\1`,
+    `<h([1-6])(\\s${ATTRIBUTES})?>([\\s\\S]*?)</h\\2>`,
+    `<[a-z]${ATTRIBUTES}>`
+  ].join('|'),
+  'gi'
+)
 
-function decodeEntities(text: string): string {
-  return text.replace(/&(#x[0-9a-f]+|#[0-9]+|[a-z]+);/gi, (whole, name: string) => {
-    if (name[0] !== '#') return ENTITIES[name.toLowerCase()] ?? whole
-    const code =
-      name[1] === 'x' || name[1] === 'X' ? parseInt(name.slice(2), 16) : parseInt(name.slice(1), 10)
-    return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : whole
-  })
-}
+/** A quoted attribute value. */
+const VALUE = /=\s*(?:"[^"]*"|'[^']*')/g
 
 function escapeAttr(value: string): string {
   return value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')

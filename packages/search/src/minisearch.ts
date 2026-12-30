@@ -1,9 +1,11 @@
 import type { AfterBuildContext, AfterBuildHook } from 'contentmap'
 import {
   collect,
+  isObject,
   optional,
   record,
   warnOnCorpus,
+  warnOnObjects,
   warnOnReserved,
   type IndexOptions
 } from './core.ts'
@@ -79,6 +81,7 @@ export function miniSearch(options: MiniSearchOptions): AfterBuildHook {
     const { default: MiniSearch } = await optional<MiniSearchModule>('minisearch', 'minisearch()')
 
     const rows = collect(ctx, options)
+    warnOnObjects(ctx, options.fields, rows, 'minisearch')
     const stored = [...new Set(['collection', ...(options.store ?? [])])]
 
     const legacy = Object.keys(options.searchOptions ?? {}).some(key =>
@@ -150,12 +153,13 @@ export function miniSearch(options: MiniSearchOptions): AfterBuildHook {
  *
  * Its own way is `toString()`, which for a Date is the build machine's local
  * time. A date with no time of day is midnight UTC, so it was indexed as the
- * day before in New York, and differently on a laptop and in CI.
+ * day before in New York, and differently on a laptop and in CI. For an
+ * object it is `[object Object]`, and "object" found every document with one.
  */
 function searchable(value: unknown): string {
   if (value instanceof Date) return value.toUTCString()
   if (Array.isArray(value)) return value.map(item => searchable(item ?? '')).join(',')
-  return String(value)
+  return isObject(value) ? '' : String(value)
 }
 
 /** Dotted paths of every function in the options, which JSON drops. */
