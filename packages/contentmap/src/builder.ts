@@ -449,10 +449,12 @@ export class Builder {
           this.#emit({ type: 'watch:change', path: reason })
           // An external file names no document, so there is no per-document
           // hint to pass; full discovery lets the dependency check find who
-          // depended on it.
-          const external = this.#touchesWatched(changed)
-          const relative = this.#toRelative(changed, this.#config ?? config)
-          return await this.build(external ? {} : { changed: relative })
+          // depended on it. Nor does a collection's own folder.
+          const current = this.#config ?? config
+          const whole =
+            this.#touchesWatched(changed) ||
+            Object.values(current.collections).some(c => changed.has(c.directory ?? ''))
+          return await this.build(whole ? {} : { changed: this.#toRelative(changed, current) })
         },
         // One turn for all of it: another build must not run between the new
         // config and the caches made for the old one being dropped.

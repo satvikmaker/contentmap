@@ -267,6 +267,47 @@ export default { collections: { posts } }
     }
   })
 
+  fixtureTest('watches what comes back, or was not there yet', async ({ fixture }) => {
+    // chokidar does not look again at a path that was not there, or that went
+    // away. A folder made after dev had started was never seen, and after a
+    // `git checkout` of a branch without the content and back, nothing was.
+    await fixture.write(
+      'contentmap.config.mjs',
+      `const schema = { '~standard': { version: 1, vendor: 'test', validate: value => ({ value }) } }
+export default { collections: { posts: { directory: 'content/posts', include: '*.md', schema } } }`
+    )
+    const builder = createBuilder({ root: fixture.dir })
+    const activity = record(builder)
+    const titles = (): unknown[] => builder.documentsOf('posts').map(d => d['title'])
+    const post = (title: string) =>
+      fixture.write('content/posts/a.md', `---\ntitle: ${title}\n---\nx`)
+    const shows = (title: string) => until(() => expect(titles()).toEqual([title]), activity)
+    const edit = async (title: string): Promise<void> => {
+      const touch = periodically(2_000)
+      await until(async () => {
+        await touch(() => post(title))
+        expect(titles()).toEqual([title])
+      }, activity)
+    }
+    try {
+      await builder.build()
+      await builder.watch({ debounce: 20 })
+
+      // One write each: a page made with its folder is written once.
+      await post('first page')
+      await shows('first page')
+      await edit('edited')
+
+      await rm(join(fixture.dir, 'content'), { recursive: true })
+      await until(() => expect(titles()).toEqual([]), activity)
+      await post('restored')
+      await shows('restored')
+      await edit('edited again')
+    } finally {
+      await builder.close()
+    }
+  })
+
   fixtureTest('coalesces a burst of writes into very few builds', async ({ fixture }) => {
     // content-collections has no debounce, queue or mutex: ten rapid writes
     // there produced ten concurrent builds all writing the same files.
