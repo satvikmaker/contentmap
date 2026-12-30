@@ -60,9 +60,9 @@ export function sitemap(options: SitemapOptions): AfterBuildHook {
     let images = false
     let alternates = false
 
-    for (const given of await options.urls(ctx)) {
+    for (const [i, given] of (await options.urls(ctx)).entries()) {
       const page = typeof given === 'string' ? { url: given } : given
-      const url = absolute(page.url, base, 'sitemap')
+      const url = absolute(page.url, base, `sitemap: number ${i + 1} of \`urls\``)
       if (seen.has(url)) {
         ctx.logger.warn(`sitemap: ${url} is listed twice, so the second is left out`)
         continue

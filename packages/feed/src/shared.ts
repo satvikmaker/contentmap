@@ -30,6 +30,9 @@ export function siteBase(url: string, what: string): URL {
 
 /** A link as the outside world needs it: absolute, and encoded. */
 export function absolute(url: string, base: URL | string, what: string): string {
+  // A document without the field, where no type was in the way: `undefined` is
+  // a URL to JavaScript, and `https://example.com/undefined` was in the file.
+  if (typeof url !== 'string') throw new Error(`${what}: ${JSON.stringify(url)} is not a URL`)
   try {
     return new URL(url, base).href
   } catch {

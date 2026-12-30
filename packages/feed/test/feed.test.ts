@@ -411,6 +411,23 @@ x
   })
 })
 
+it('a link that is missing is no link', async () => {
+  // `ctx.documents('posts')` by name has no types to say so.
+  const missing = undefined as unknown as string
+  const url = 'https://example.com'
+  await expect(run(sitemap({ url, urls: () => ['/', { url: missing }] }))).rejects.toThrow(
+    'sitemap: number 2 of `urls`: undefined is not a URL'
+  )
+  const links = [{ title: 'A', url: missing }]
+  await expect(
+    run(llms({ url, title: 'x', sections: () => [{ title: 'Docs', links }] }))
+  ).rejects.toThrow('llms: the url of "A": undefined is not a URL')
+  const image = { src: '/a.png' } as unknown as string
+  await expect(render([post({ image })])).rejects.toThrow(
+    'image of https://example.com/blog/hello: {"src":"/a.png"} is not a URL'
+  )
+})
+
 describe('in a build', () => {
   const CORE = pathToFileURL(resolve(import.meta.dirname, '../../contentmap/src/index.ts')).href
   const FEED = pathToFileURL(resolve(import.meta.dirname, '../src/index.ts')).href
