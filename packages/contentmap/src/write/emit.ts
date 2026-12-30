@@ -1,5 +1,15 @@
 import { constants } from 'node:fs'
-import { access, mkdir, readdir, readFile, rename, rm, rmdir, writeFile } from 'node:fs/promises'
+import {
+  access,
+  mkdir,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  rmdir,
+  stat,
+  writeFile
+} from 'node:fs/promises'
 import { basename, dirname, join, relative, sep } from 'node:path'
 import type { Diagnostic, ResolvedConfig, StoreEntry, ResolvedCollection } from '../types.ts'
 import { digest } from '../utils/digest.ts'
@@ -26,13 +36,23 @@ export interface EmitStats {
   /** `check` validates without producing artifacts. */
   dryRun: boolean
   emitted: Map<string, string>
+  /** What `stat` said of a file once we had written it, to tell it from another's. */
+  stamps: Map<string, string>
   sources: Map<string, string>
   /** Serialized index-row fragments, keyed by output path. */
   rows: Map<string, string>
 }
 
 export function createEmitStats(dryRun = false): EmitStats {
-  return { dryRun, written: 0, skipped: 0, emitted: new Map(), sources: new Map(), rows: new Map() }
+  return {
+    dryRun,
+    written: 0,
+    skipped: 0,
+    emitted: new Map(),
+    stamps: new Map(),
+    sources: new Map(),
+    rows: new Map()
+  }
 }
 
 /**
@@ -59,21 +79,27 @@ export async function emit(
     // We wrote exactly these bytes this session. Confirm the file is still
     // there — velite trusts an in-memory map alone, so a file deleted outside
     // the process is never restored — but skip the far costlier read+compare.
-    const there = present ? present.has(basename(path)) : await exists(path)
-    if (there) {
+    //
+    // An index is also checked for being the one we wrote. `contentmap build`
+    // in another terminal leaves the drafts out of it, and they were then
+    // missing from the running dev server until the index changed again.
+    const ours = present
+      ? present.has(basename(path))
+      : (await stampOf(path)) === stats.stamps.get(path)
+    if (ours) {
       stats.skipped++
       return
     }
-  } else {
-    try {
-      if ((await withFdRetry(() => readFile(path, 'utf8'))) === content) {
-        stats.emitted.set(path, hash)
-        stats.skipped++
-        return
-      }
-    } catch {
-      // missing or unreadable — fall through and write
+  }
+  try {
+    if ((await withFdRetry(() => readFile(path, 'utf8'))) === content) {
+      stats.emitted.set(path, hash)
+      if (!present) stats.stamps.set(path, await stampOf(path))
+      stats.skipped++
+      return
     }
+  } catch {
+    // missing or unreadable — fall through and write
   }
   await mkdir(dirname(path), { recursive: true })
   // A counter as well as the pid: two writes racing for the same path shared a
@@ -82,7 +108,14 @@ export async function emit(
   await withFdRetry(() => writeFile(tmp, content, 'utf8'))
   await withFdRetry(() => rename(tmp, path))
   stats.emitted.set(path, hash)
+  if (!present) stats.stamps.set(path, await stampOf(path))
   stats.written++
+}
+
+/** Which file is at a path, and as of when. Empty when there is none. */
+async function stampOf(path: string): Promise<string> {
+  const info = await stat(path).catch(() => undefined)
+  return info ? `${info.ino}:${info.mtimeMs}:${info.size}` : ''
 }
 
 export async function exists(path: string): Promise<boolean> {
@@ -153,6 +186,17 @@ export async function emitCollection({
   const present = stats.dryRun
     ? new Set<string>()
     : new Set<string>(await withFdRetry(() => readdir(dir)).catch(() => []))
+
+  // An index that is no longer ours means another process has built here, and
+  // the modules beside it may be its own as well: a link to the next post is
+  // another one without the drafts. Forgotten, they are compared again.
+  const index = join(dir, 'index.js')
+  if (stats.emitted.has(index) && (await stampOf(index)) !== stats.stamps.get(index)) {
+    for (const name of present) {
+      stats.emitted.delete(join(dir, name))
+      stats.sources.delete(join(dir, name))
+    }
+  }
 
   const format = collection.format ?? config.output.format
   const emitModules = format === 'modules'

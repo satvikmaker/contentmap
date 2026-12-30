@@ -1,4 +1,4 @@
-import { access, readdir, readFile, rm } from 'node:fs/promises'
+import { access, readdir, readFile, rm, stat } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { describe, expect } from 'vitest'
@@ -67,6 +67,34 @@ describe('a build', () => {
       documents: 2,
       drafts: { found: 1, included: true }
     })
+  })
+
+  fixtureTest('a build beside a dev session does not take its drafts away', async ({ fixture }) => {
+    // Both write one output directory. The session trusted that its index was
+    // the one it had written, so after a `contentmap build` the draft was
+    // missing until something changed the index.
+    const output = async (): Promise<string[]> =>
+      await Promise.all(['index', 'live'].map(name => fixture.read(`.contentmap/posts/${name}.js`)))
+    await seed(
+      fixture,
+      CONFIG(`draft: doc => doc.draft,
+  transform: async (doc, ctx) => ({ ...doc, others: (await ctx.siblings()).length })`)
+    )
+    const dev = createBuilder({ root: fixture.dir, drafts: true })
+    await dev.build()
+    const [index, live] = await output()
+
+    await build(fixture)
+    const [builtIndex, builtLive] = await output()
+    expect(builtIndex).not.toBe(index)
+    expect(builtLive).not.toBe(live)
+    await dev.build()
+    expect(await output()).toEqual([index, live])
+
+    // Left alone, it is not written again: a new mtime is a reload in Vite.
+    const { mtimeMs } = await stat(join(fixture.dir, '.contentmap/posts/index.js'))
+    await dev.build()
+    expect((await stat(join(fixture.dir, '.contentmap/posts/index.js'))).mtimeMs).toBe(mtimeMs)
   })
 
   fixtureTest('removes what an earlier build with drafts wrote', async ({ fixture }) => {
