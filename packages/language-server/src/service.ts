@@ -15,7 +15,7 @@ import { isMap, isScalar, parseDocument, visit } from 'yaml'
 import { getLanguageService, type LanguageService } from 'yaml-language-server'
 import { frontmatter, type Region } from './frontmatter.ts'
 import type { Match, Projects, Severity } from './projects.ts'
-import { documentSchema, type Json } from './schema.ts'
+import { documentSchema, type DocumentSchema } from './schema.ts'
 
 /** What to show for each policy. The build stops at the first, so it is an error. */
 const SEVERITY: Record<Severity, DiagnosticSeverity | undefined> = {
@@ -27,10 +27,8 @@ const SEVERITY: Record<Severity, DiagnosticSeverity | undefined> = {
 
 const SOURCE = 'contentmap'
 
-interface Known {
+interface Known extends DocumentSchema {
   match: Match
-  schema: Json
-  fields: string[]
 }
 
 /**
@@ -293,13 +291,19 @@ export class Frontmatter {
 }
 
 /**
- * A field no schema declares, which the build drops with a warning.
+ * A field no schema declares, which the build drops with a warning, or refuses
+ * when the schema is strict.
  *
  * JSON Schema has a way to forbid one, but a schema does not use it for what
  * the validator accepts and leaves out, so the build's own rule is applied.
  */
 function unknownFields(region: Region, matches: readonly Known[]): Diagnostic[] {
-  const severity = strictest(matches.map(({ match }) => SEVERITY[match.onUnknownField]))
+  const severity = strictest(
+    matches.map(
+      ({ match, strict }) => SEVERITY[strict ? match.onValidationError : match.onUnknownField]
+    )
+  )
+  const refused = matches.some(({ strict }) => strict)
   if (severity === undefined) return []
   const declared = new Set(matches.flatMap(({ fields }) => fields))
   const { contents } = parseDocument(region.yaml.getText(), { logLevel: 'silent' })
@@ -319,7 +323,7 @@ function unknownFields(region: Region, matches: readonly Known[]): Diagnostic[] 
         severity,
         source: SOURCE,
         message:
-          `"${name}" is not in the schema and is discarded.` +
+          `"${name}" is not in the schema${refused ? '' : ' and is discarded'}.` +
           (guess ? ` Did you mean "${guess}"?` : ''),
         ...(guess ? { data: { rename: guess } } : {})
       }

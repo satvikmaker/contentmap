@@ -344,6 +344,15 @@ describe('checks', () => {
     expect(
       await severities(CONFIG("onValidationError: 'ignore', onUnknownField: 'ignore',"))
     ).toEqual([])
+    // A strict one refuses the document, which is said once.
+    const strict = CONFIG('', '', SCHEMA.replace('z.object', 'z.strictObject'))
+    const { found, fixes } = await (
+      await edit(fixture.dir, { source: strict })
+    ).check(`---\n${VALID}tgas: [news]\n---\n`)
+    expect(found.map(d => `${d.severity} ${d.message as string}`)).toEqual([
+      '1 "tgas" is not in the schema. Did you mean "tags"?'
+    ])
+    expect(fixes).toHaveLength(1)
     // A schema that keeps the fields it does not know loses none.
     const loose = SCHEMA.replace('z.object', 'z.looseObject')
     expect(await severities(CONFIG('', '', loose))).toEqual([1])

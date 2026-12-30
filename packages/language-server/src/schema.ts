@@ -8,8 +8,16 @@ const BODY = 'content'
 /** A field without a type, spelled out. */
 const ANYTHING = ['string', 'number', 'boolean', 'object', 'array', 'null']
 
-/** The schema of one document, and the names of the fields it declares. */
-export async function documentSchema(match: Match): Promise<{ schema: Json; fields: string[] }> {
+export interface DocumentSchema {
+  schema: Json
+  /** The names of the fields it declares. */
+  fields: string[]
+  /** Another field fails the document, as with `z.strictObject()`. */
+  strict: boolean
+}
+
+/** The schema of one document. */
+export async function documentSchema(match: Match): Promise<DocumentSchema> {
   const { $comment: _, ...file } = JSON.parse(await readFile(match.schema, 'utf8')) as Json
   const own = (file['definitions'] as Record<string, Json> | undefined)?.[match.typeName]
   // A schema for data files holds one document or a list of them. Frontmatter
@@ -22,10 +30,15 @@ export async function documentSchema(match: Match): Promise<{ schema: Json; fiel
   const fields = Object.keys(properties)
   // Written below the frontmatter, so nobody wants it offered in there.
   delete properties[BODY]
+  // Left in, the YAML service would refuse the other fields too, in words of
+  // its own and beside the mark that offers to rename them.
+  const { additionalProperties, ...open } = document
+  const strict = additionalProperties === false
   return {
     // The completion that fills in every required field is named after it.
-    schema: tidy({ title: match.typeName, ...document, properties }) as Json,
-    fields
+    schema: tidy({ title: match.typeName, ...(strict ? open : document), properties }) as Json,
+    fields,
+    strict
   }
 }
 
