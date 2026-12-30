@@ -8,7 +8,13 @@ import {
 } from './diagnostics/index.ts'
 import { collectionNameOf, resolveConfig } from './config/resolve.ts'
 import { runAfterBuild } from './hooks.ts'
-import { collectFiles, metaFor, type PreviousState, type SourceFile } from './collect/read.ts'
+import {
+  collectFiles,
+  matchFiles,
+  metaFor,
+  type PreviousState,
+  type SourceFile
+} from './collect/read.ts'
 import { BODY_FIELD, resolveParser } from './parsers/index.ts'
 import { declaredFields, validate, type ValidationResult } from './validate/standard.ts'
 import { createTransformContext, isSkipSignal } from './render/index.ts'
@@ -138,6 +144,9 @@ export class Builder {
   /** Collections in progress, and the collections in progress each waits for. */
   #waits = new Map<string, Set<string>>()
   #scanned = 0
+  /** When the config and the content were last read, by the clock files are stamped with. */
+  #configReadAt = 0
+  #contentReadAt = 0
   /** How many records each file held when it was read, for one that is reused. */
   #recordsIn = new Map<string, number>()
   /** Absolute path -> collections whose documents asked to watch it. */
@@ -229,6 +238,7 @@ export class Builder {
   }
 
   async resolve(): Promise<ResolvedConfig> {
+    this.#configReadAt = Date.now()
     const config = await resolveConfig(this.#options)
     this.#config = config
     this.#emit({ type: 'config:loaded', path: config.configPath })
@@ -277,6 +287,7 @@ export class Builder {
 
   async #build(options: BuildOptions): Promise<BuildResult> {
     const started = performance.now()
+    this.#contentReadAt = Date.now()
     // Relative paths from the watcher are matched per collection, so store
     // them absolute and narrow later.
     this.#changedPaths = options.changed
@@ -471,7 +482,51 @@ export class Builder {
     // A build that already ran knows which external files transforms asked to
     // watch; the handle was created from the config alone and does not.
     handle.sync(config, this.#extraWatched.keys())
+    for (const path of await this.#changedSinceRead(config)) handle.notice(path)
     return handle
+  }
+
+  /**
+   * What was saved after the last build had begun to read.
+   *
+   * A session builds once and then starts to watch, and a watcher reports
+   * nothing from before it is ready. A page saved while the first build ran, a
+   * matter of seconds on a large site, kept its old version until it was saved
+   * again.
+   */
+  async #changedSinceRead(config: ResolvedConfig): Promise<string[]> {
+    if (this.#contentReadAt === 0) return []
+    const changed: string[] = []
+    const check = (paths: readonly string[], since: number): Promise<unknown> =>
+      mapLimit(paths, 64, async path => {
+        const info = await stat(path).catch(() => undefined)
+        // ctime, because a file moved into place keeps its mtime. A stamp is
+        // finer than the clock it is compared with, by up to a millisecond.
+        if (info && info.ctimeMs > since + 1) changed.push(path)
+      })
+
+    await check([config.configPath, ...config.configDeps], this.#configReadAt)
+    await check([...this.#failedWatch.keys()], this.#contentReadAt)
+    for (const collection of Object.values(config.collections)) {
+      const { name, directory } = collection
+      if (directory === undefined) continue
+      const files = await matchFiles(collection).catch(() => [])
+      await check(
+        files.map(file => join(directory, file)),
+        this.#contentReadAt
+      )
+      const present = new Set(files.map(toPosix))
+      for (const file of this.#previous.get(name)?.keys() ?? []) {
+        if (!present.has(file)) changed.push(join(directory, file))
+      }
+    }
+    for (const entry of [...this.#cache.values()].flat()) {
+      const deps = [...(entry.assetDeps ?? []), ...(entry.watchDeps ?? [])]
+      if (deps.length > 0 && (await this.#assets.changed(deps))) {
+        changed.push(...deps.map(dep => dep.path))
+      }
+    }
+    return changed
   }
 
   /**

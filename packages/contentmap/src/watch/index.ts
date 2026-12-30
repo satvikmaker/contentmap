@@ -79,7 +79,7 @@ export async function startWatch(
   config: ResolvedConfig,
   hooks: WatchHooks,
   options: WatchOptions = {}
-): Promise<WatchHandle> {
+): Promise<WatchHandle & { notice(path: string): void }> {
   const debounceMs = options.debounce ?? 50
   const owned = options.watcher === undefined
 
@@ -248,6 +248,8 @@ export async function startWatch(
     close,
     sync,
     classify,
+    /** Handle a change the watcher was not there to report. */
+    notice: path => onEvent('change', path),
     get paths() {
       return [...current].sort()
     }

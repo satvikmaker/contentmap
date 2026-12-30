@@ -203,6 +203,70 @@ export default defineConfig({ collections: { posts } })
     }
   })
 
+  fixtureTest('notices what was saved before it began to watch', async ({ fixture }) => {
+    // Every dev session builds first and watches then. What was saved in
+    // between, while the first build ran, sent no event anyone heard.
+    const data = JSON.stringify(join(fixture.dir, 'data.txt'))
+    await fixture.write(
+      'contentmap.config.ts',
+      `import { readFileSync } from 'node:fs'
+import { VERSION } from './version.mjs'
+const posts = {
+  directory: 'content', include: '*.md',
+  schema: { '~standard': { version: 1, vendor: 'test', validate: value => ({ value }) } },
+  transform: (doc, ctx) => {
+    ctx.addWatchFile(${data})
+    return { ...doc, data: readFileSync(${data}, 'utf8'), version: VERSION }
+  }
+}
+export default { collections: { posts } }
+`
+    )
+    await fixture.write('version.mjs', 'export const VERSION = 1\n')
+    await fixture.write('data.txt', 'one')
+    for (const id of ['a', 'b']) await fixture.write(`content/${id}.md`, `---\ntitle: ${id}\n---\n`)
+
+    const saved: Record<string, () => Promise<unknown>> = {
+      'an edit': () => fixture.write('content/a.md', '---\ntitle: edited\n---\n'),
+      'a new file': () => fixture.write('content/c.md', '---\ntitle: new\n---\n'),
+      'a deleted file': () => rm(join(fixture.dir, 'content/b.md')),
+      'a watched file': () => fixture.write('data.txt', 'two'),
+      'an import of the config': () => fixture.write('version.mjs', 'export const VERSION = 2\n')
+    }
+    const watcher = Object.assign(new EventEmitter(), { add: () => {}, unwatch: () => {} })
+    const options = { watcher: watcher as unknown as FSWatcher, debounce: 1 }
+    for (const [what, save] of Object.entries(saved)) {
+      const builder = createBuilder({ root: fixture.dir })
+      try {
+        await builder.build()
+        const before = JSON.stringify(builder.documentsOf('posts'))
+        await new Promise(resolve => setTimeout(resolve, 20))
+        await save()
+        await builder.watch(options)
+        await vi.waitFor(
+          () => expect(JSON.stringify(builder.documentsOf('posts')), what).not.toBe(before),
+          { timeout: 5_000 }
+        )
+      } finally {
+        await builder.close()
+      }
+    }
+
+    // And does not build again when there was nothing.
+    const builder = createBuilder({ root: fixture.dir })
+    try {
+      await builder.build()
+      let builds = 0
+      builder.on(event => void (event.type === 'build:start' && builds++))
+      const replayed = builds
+      await builder.watch(options)
+      await new Promise(resolve => setTimeout(resolve, 60))
+      expect(builds).toBe(replayed)
+    } finally {
+      await builder.close()
+    }
+  })
+
   fixtureTest('coalesces a burst of writes into very few builds', async ({ fixture }) => {
     // content-collections has no debounce, queue or mutex: ten rapid writes
     // there produced ten concurrent builds all writing the same files.
