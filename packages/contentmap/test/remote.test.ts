@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { createServer, type IncomingHttpHeaders, type RequestListener } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { createBuilder } from '../src/builder.ts'
@@ -517,6 +519,51 @@ export default defineConfig({ collections: { items } })
         /onSecretPattern must be one of/
       )
     })
+  })
+
+  fixtureTest('a redirect to another host does not carry the credentials', async ({ fixture }) => {
+    // `fetch` drops Authorization there and nothing else, so a key in a header
+    // of its own went to whichever host the API named.
+    const seen: Record<string, IncomingHttpHeaders> = {}
+    const listen = async (name: string, answer: RequestListener) => {
+      const server = createServer((request, response) => {
+        seen[`${name}${request.url}`] = request.headers
+        answer(request, response)
+      })
+      await new Promise<void>(done => server.listen(0, '127.0.0.1', done))
+      const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+      return { origin, close: () => new Promise(done => server.close(done)) }
+    }
+    const other = await listen('other', (_, response) => response.end(RECORDS))
+    const api = await listen('api', (request, response) => {
+      const location = request.url === '/old' ? '/new' : `${other.origin}/moved`
+      response.writeHead(302, { location }).end()
+    })
+    try {
+      await fixture.write(
+        'contentmap.config.ts',
+        config(`http({
+    url: '${api.origin}/old',
+    headers: () => ({ 'X-Api-Key': 'key-0123456789', Authorization: 'Bearer abc', Accept: 'text/x' }),
+    select: (p) => p.items,
+    id: (r) => r.slug
+  })`)
+      )
+      const result = await createBuilder({ root: fixture.dir }).build()
+      expect(result.diagnostics).toEqual([])
+      expect(result.documents).toBe(2)
+    } finally {
+      await api.close()
+      await other.close()
+    }
+    // The same host still gets them.
+    expect(seen['api/new']).toMatchObject({
+      'x-api-key': 'key-0123456789',
+      authorization: 'Bearer abc'
+    })
+    expect(seen['other/moved']).toMatchObject({ accept: 'text/x' })
+    expect(seen['other/moved']).not.toHaveProperty('x-api-key')
+    expect(seen['other/moved']).not.toHaveProperty('authorization')
   })
 
   fixtureTest('a failed request does not print the credential it sent', async ({ fixture }) => {

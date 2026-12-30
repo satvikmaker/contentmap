@@ -103,7 +103,7 @@ export function http<T = unknown>(options: HttpLoaderOptions<T>): Loader {
 
       let response: Response
       try {
-        response = await doFetch(url, { headers, signal: ctx.signal })
+        response = await request(doFetch, url, headers, ctx.signal)
       } catch (error) {
         return handleFailure(ctx, snapshot, onError, (error as Error).message)
       }
@@ -186,6 +186,45 @@ export function http<T = unknown>(options: HttpLoaderOptions<T>): Loader {
 /** Header names that carry a credential. */
 const CREDENTIAL_HEADER =
   /auth|token|secret|key|cookie|session|password|passwd|signature|credential/i
+
+const REDIRECTS = new Set([301, 302, 303, 307, 308])
+
+/** As many as `fetch` follows. */
+const MAX_REDIRECTS = 20
+
+/**
+ * `fetch`, without handing a credential to another host.
+ *
+ * Redirected to another origin, `fetch` leaves out `Authorization` and
+ * `Cookie`, and sends every other header again. A key in a header of its own,
+ * such as `X-Api-Key`, went to whichever host the answer named.
+ */
+async function request(
+  doFetch: typeof globalThis.fetch,
+  url: string,
+  headers: Record<string, string>,
+  signal: AbortSignal
+): Promise<Response> {
+  if (!Object.keys(headers).some(name => CREDENTIAL_HEADER.test(name))) {
+    return await doFetch(url, { headers, signal })
+  }
+  let target = url
+  let sent = headers
+  for (let hops = 0; ; hops += 1) {
+    const response = await doFetch(target, { headers: sent, signal, redirect: 'manual' })
+    const location = REDIRECTS.has(response.status) ? response.headers.get('location') : null
+    if (location === null) return response
+    if (hops === MAX_REDIRECTS) throw new Error('redirected too many times')
+    await response.body?.cancel()
+    const next = new URL(location, target)
+    if (next.origin !== new URL(target).origin) {
+      sent = Object.fromEntries(
+        Object.entries(sent).filter(([name]) => !CREDENTIAL_HEADER.test(name))
+      )
+    }
+    target = next.href
+  }
+}
 
 /**
  * The credentials a request sends: credential-like headers (and the token
