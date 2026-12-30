@@ -16,6 +16,8 @@ interface CompilerLike {
     resolve?: { alias?: AliasLike }
   }
   hooks: {
+    /** Once per `compiler.run()`. Not for a watching compiler, nor a child one. */
+    run?: { tapPromise(name: string, fn: () => Promise<void>): void }
     beforeCompile: { tapPromise(name: string, fn: () => Promise<void>): void }
     shutdown?: { tapPromise(name: string, fn: () => Promise<void>): void }
   }
@@ -77,6 +79,27 @@ export class ContentmapWebpackPlugin {
     ContentmapWebpackPlugin.#open.set(compiler, key)
     /** The session this compiler uses, from its first compile on. */
     let held: Session | undefined
+
+    /** Let go of the session, and close its builder when nobody else has it. */
+    const release = async (): Promise<void> => {
+      const session = held
+      held = undefined
+      if (!session) return
+      session.compilers.delete(compiler)
+      if (session.compilers.size > 0) return
+      const sessions = ContentmapWebpackPlugin.#sessions
+      if (sessions.get(session.id) === session) sessions.delete(session.id)
+      await session.builder.close()
+    }
+
+    compiler.hooks.run?.tapPromise('contentmap', async () => {
+      // Holding one already, this is another `run()` of the same compiler, for
+      // which the content may have changed. The compilers run beside it find a
+      // new session under the id, or make it, and let go of the old one here.
+      const sessions = ContentmapWebpackPlugin.#sessions
+      if (held && sessions.get(held.id) === held) sessions.delete(held.id)
+      await release()
+    })
 
     compiler.hooks.beforeCompile.tapPromise('contentmap', async () => {
       // Whether webpack is watching, not which mode it is in. `mode` stood
@@ -155,13 +178,7 @@ export class ContentmapWebpackPlugin {
 
     compiler.hooks.shutdown?.tapPromise('contentmap', async () => {
       ContentmapWebpackPlugin.#open.delete(compiler)
-      const session = held
-      held = undefined
-      if (!session) return
-      session.compilers.delete(compiler)
-      if (session.compilers.size > 0) return
-      ContentmapWebpackPlugin.#sessions.delete(session.id)
-      await session.builder.close()
+      await release()
     })
 
     function isForProduction(project: string): boolean {

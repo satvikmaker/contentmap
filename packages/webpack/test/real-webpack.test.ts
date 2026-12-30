@@ -74,6 +74,69 @@ async function edit(fixture: Fixture, title: string): Promise<boolean> {
   return false
 }
 
+describe('one compiler run more than once', { timeout: 40_000 }, () => {
+  // `compiler.run()` may be called again once it is done, as a build script
+  // that watches for itself does. The content was built for the first run
+  // only: later ones bundled what it found, or failed again on what it failed
+  // on, whatever had been fixed since.
+  fixtureTest('builds the content for each run', async ({ fixture }) => {
+    await seed(fixture)
+    const compiler = webpack(configFor(fixture))
+    try {
+      await run(compiler)
+      await fixture.write('content/a.md', '---\ntitle: Second\n---\nbody')
+      await run(compiler)
+      expect(await index(fixture)).toContain('Second')
+
+      await fixture.write('content/a.md', '---\nheading: no title\n---\nbody')
+      await expect(run(compiler)).rejects.toThrow('a.md')
+      await fixture.write('content/a.md', '---\ntitle: Fixed\n---\nbody')
+      await run(compiler)
+      expect(await index(fixture)).toContain('Fixed')
+    } finally {
+      await close(compiler)
+    }
+  })
+
+  fixtureTest('but once for all the compilers of a run', async ({ fixture }) => {
+    // And once however many child compilers a plugin starts, which fire the
+    // same hook as a compile of their own.
+    await seed(fixture)
+    const config = await fixture.read('contentmap.config.ts')
+    await fixture.write(
+      'contentmap.config.ts',
+      `import { appendFileSync } from 'node:fs'\n${config}`.replace(
+        '{ collections: { posts } }',
+        `{ collections: { posts }, afterBuild: () => appendFileSync(${JSON.stringify(join(fixture.dir, 'builds'))}, '.') }`
+      )
+    )
+    const child = {
+      apply: (compiler: Compiler) =>
+        compiler.hooks.make.tapPromise('child', async compilation => {
+          await new Promise<void>((resolve, reject) =>
+            compilation
+              .createChildCompiler('child', {}, [])
+              .runAsChild(error => (error ? reject(error) : resolve()))
+          )
+        })
+    }
+    const compiler = webpack(
+      ['one', 'two'].map(name => {
+        const one = configFor(fixture, { name })
+        return { ...one, plugins: [...one.plugins!, child] }
+      })
+    )
+    try {
+      await run(compiler)
+      expect(await fixture.read('builds')).toBe('.')
+      await run(compiler)
+      expect(await fixture.read('builds')).toBe('..')
+    } finally {
+      await close(compiler)
+    }
+  })
+})
+
 describe('several compilers of one project', { timeout: 40_000 }, () => {
   fixtureTest('keep rebuilding after one of them closes', async ({ fixture }) => {
     // They share one builder. The first to close took it along, and the other
