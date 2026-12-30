@@ -46,7 +46,8 @@ const PATTERNS: readonly Pattern[] = [
 ]
 
 /** Names that hold a credential whatever else they say. */
-const SECRET_NAME = /(TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|PRIVATE_KEY|ACCESS_KEY|API_KEY|APIKEY)/i
+const SECRET_NAME =
+  /(TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|PRIVATE_KEY|ACCESS_KEY|API_KEY|APIKEY)/i
 
 /**
  * `AUTH` as a word of its own (`BASIC_AUTH`, `GITHUB_AUTH`), not inside
@@ -84,7 +85,7 @@ function knownValues(
 }
 
 const KNOWN = 'matches an environment variable that looks like a credential'
-const SENT = "matches a credential the loader sent with its request"
+const SENT = 'matches a credential the loader sent with its request'
 
 export function findSecret(text: string, envValues: readonly string[]): string | undefined {
   for (const value of envValues) {
@@ -167,8 +168,12 @@ function walk(
   if (seen.has(value)) return
   seen.add(value)
 
-  if (Array.isArray(value)) {
-    value.forEach((item, i) => walk(item, `${path}[${i}]`, screen, seen))
+  // A Map and a Set have no entries of their own to list, and both are written
+  // to the output.
+  if (Array.isArray(value) || value instanceof Set || value instanceof Map) {
+    ;[...(value as Iterable<unknown>)].forEach((item, i) =>
+      walk(item, `${path}[${i}]`, screen, seen)
+    )
     return
   }
   for (const [key, item] of Object.entries(value as Record<string, unknown>)) {

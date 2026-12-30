@@ -108,6 +108,17 @@ describe('secret screening', () => {
     }
   })
 
+  it('looks inside a Set and a Map', () => {
+    const known = ['correct-horse-battery']
+    for (const value of [
+      new Set(['correct-horse-battery']),
+      new Map([['key', 'correct-horse-battery']]),
+      new Map([['correct-horse-battery', { deep: new Set() }]])
+    ]) {
+      expect(() => screenForSecrets({ value }, 'a test', { known })).toThrow(SecretLeakError)
+    }
+  })
+
   it('masks credentials in text meant for a log', () => {
     expect(redactSecrets('failed with Bearer abcdefghijklmnop')).toBe('failed with [redacted]')
     expect(redactSecrets('GET /a?key=s3cr3t-value-123', ['s3cr3t-value-123'])).toBe(
