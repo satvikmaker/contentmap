@@ -43,6 +43,7 @@ interface Known {
 export class Frontmatter {
   readonly #projects: Projects
   readonly #yaml: LanguageService
+  #asked = 0
 
   constructor(projects: Projects) {
     this.#projects = projects
@@ -84,6 +85,17 @@ export class Frontmatter {
     return known.flat()
   }
 
+  /**
+   * A document for the YAML service, under a version it has not seen.
+   *
+   * It keeps what it parsed by address and version, for good. An editor counts
+   * from 1 again when a file is opened again, so a file that was changed in
+   * between, as by a checkout, kept the marks of the text it had before.
+   */
+  #fresh({ uri }: TextDocument, text: string): TextDocument {
+    return TextDocument.create(uri, 'yaml', ++this.#asked, text)
+  }
+
   async complete(document: TextDocument, position: Position): Promise<CompletionItem[]> {
     const matches = await this.#matches(document.uri)
     if (matches.length === 0) return []
@@ -120,10 +132,10 @@ export class Frontmatter {
       if (insideText(text, from)) return []
       const without = text.slice(0, from) + text.slice(at)
       const range = { start: yaml.positionAt(from), end: yaml.positionAt(at) }
-      const asked = TextDocument.create(yaml.uri, 'yaml', yaml.version, without)
-      let { items } = await this.#yaml.doComplete(asked, range.start, false)
+      let { items } = await this.#yaml.doComplete(this.#fresh(yaml, without), range.start, false)
       // It has nothing for a dash with nothing after it and more fields below.
-      if (items.length === 0) ({ items } = await this.#yaml.doComplete(yaml, position, false))
+      if (items.length === 0)
+        ({ items } = await this.#yaml.doComplete(this.#fresh(yaml, text), position, false))
       return items.flatMap(item => {
         const newText = item.textEdit?.newText ?? item.insertText ?? item.label
         // A whole new entry, after a dash that is there already.
@@ -131,7 +143,7 @@ export class Frontmatter {
       })
     }
 
-    const { items } = await this.#yaml.doComplete(yaml, position, false)
+    const { items } = await this.#yaml.doComplete(this.#fresh(yaml, text), position, false)
     return items.flatMap(item => {
       if (!item.textEdit || !('range' in item.textEdit)) return [item]
       const { range, newText } = item.textEdit
@@ -187,7 +199,7 @@ export class Frontmatter {
     const region = frontmatter(document)
     if (!region || !inside(region, position)) return null
     if ((await this.#matches(document.uri)).length === 0) return null
-    return await this.#yaml.doHover(region.yaml, position)
+    return await this.#yaml.doHover(this.#fresh(region.yaml, region.yaml.getText()), position)
   }
 
   async check(document: TextDocument): Promise<Diagnostic[]> {
@@ -199,7 +211,8 @@ export class Frontmatter {
 
     // The strictest of them, since the build applies each.
     const invalid = strictest(matches.map(({ match }) => SEVERITY[match.onValidationError]))
-    const problems = await this.#yaml.doValidation(region.yaml, false)
+    const text = region.yaml.getText()
+    const problems = await this.#yaml.doValidation(this.#fresh(region.yaml, text), false)
     const report = (list: readonly Diagnostic[], severity: DiagnosticSeverity): Diagnostic[] =>
       list.map(({ range, message }) => ({ range, message, severity, source: SOURCE }))
     // YAML that does not parse fails the build under every policy. What the

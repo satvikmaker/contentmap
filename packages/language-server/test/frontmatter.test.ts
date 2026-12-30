@@ -46,6 +46,7 @@ async function edit(
     return await service.complete(document, position)
   }
   return {
+    service,
     complete,
     labels: async (text: string, file?: string) => (await complete(text, file)).map(i => i.label),
     hover: async (text: string, file = 'content/a.md') => {
@@ -229,6 +230,24 @@ describe('checks', () => {
     expect(Object.values(fixes[0]!.edit!.changes!)[0]).toEqual([
       { range: found[0]!.range, newText: 'tags' }
     ])
+  })
+
+  fixtureTest('reads the text it is given, not one it had before', async ({ fixture }) => {
+    const { service } = await edit(fixture.dir)
+    const uri = pathToFileURL(join(fixture.dir, 'content/a.md')).href
+    const messages = async (text: string, position?: { line: number; character: number }) => {
+      // An editor counts from 1 again when a file is opened again.
+      const document = TextDocument.create(uri, 'markdown', 1, text)
+      if (position) await service.complete(document, position)
+      return (await service.check(document)).map(d => d.message)
+    }
+    expect(await messages(`---\n${VALID.replace('post', 'psot')}---\n`)).toHaveLength(1)
+    expect(await messages(`---\n${VALID}---\n`)).toEqual([])
+    // Completing a word asks about the text without it, which is not the text.
+    const half = `---\n${VALID}dra\n---\n`
+    const typed = await messages(half)
+    expect(typed).toHaveLength(1)
+    expect(await messages(half, { line: 4, character: 3 })).toEqual(typed)
   })
 
   fixtureTest('is as strict as the config', async ({ fixture }) => {
