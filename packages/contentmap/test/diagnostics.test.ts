@@ -180,6 +180,23 @@ export default defineConfig({ collections: { docs } })`
     ])
   })
 
+  fixtureTest('a broken .jsonc file is an error, not part of its data', async ({ fixture }) => {
+    // What could be read of it was used: a file cut off in the middle, or a
+    // key without quotes, lost fields and the build passed.
+    const broken: [string, string, number, number][] = [
+      ['{ "title": "x", // cut off here\n', 'a property name in double quotes is expected', 2, 1],
+      ['{\n  "title": "x"\n  "name": "n"\n}', 'a comma is expected', 3, 3],
+      ['{\n  "title": "x",\n  name: "n"\n}', 'invalid character', 3, 3]
+    ]
+    for (const [text, message, line, column] of broken) {
+      expect(await shown(fixture, 'a.jsonc', text)).toEqual([
+        [line, column, `JSONC: ${message}`, true]
+      ])
+    }
+    const fine = '// the site\n{\n  "title": "x", /* and */\n  "name": "n",\n}\n'
+    expect(await shown(fixture, 'a.jsonc', fine)).toEqual([])
+  })
+
   fixtureTest('an item of a list is not located at another one', async ({ fixture }) => {
     const text = '---\n- title: A\n  name: fine\n- title: B\n  name: 5\n'
     const [[line]] = (await shown(fixture, 'a.yaml', text)) as [unknown[]]
