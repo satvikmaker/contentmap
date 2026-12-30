@@ -640,6 +640,26 @@ describe('a history that is not all here', () => {
   })
 })
 
+fixtureTest('git failing once is not remembered', async ({ fixture }) => {
+  if (process.platform === 'win32') return
+  const dir = join(fixture.dir, 'repo')
+  repository(dir, [{ day: 1, write: { 'a.md': 'a' } }])
+  // As when a dev server is out of processes for a moment.
+  const real = process.env['PATH']!
+  const failing = write(
+    fixture.dir,
+    'bin/git',
+    `#!/bin/sh\ncase "$*" in *--date-order*) echo "fatal: try again" >&2; exit 128;; esac\nPATH='${real}' exec git "$@"\n`
+  )
+  chmodSync(failing, 0o755)
+  vi.stubEnv('PATH', `${join(fixture.dir, 'bin')}${delimiter}${real}`)
+  const { info, warnings } = ask(dir)
+  expect(await info('a.md')).toEqual(nobody)
+  expect(warnings).toEqual([expect.stringContaining('try again')])
+  vi.unstubAllEnvs()
+  expect((await info('a.md')).created).toEqual(day(1))
+})
+
 describe('in a build', () => {
   const setup = (options = '') =>
     CONFIG(`import { gitInfo } from ${JSON.stringify(pathToFileURL(resolve(import.meta.dirname, '../src/index.ts')).href)}

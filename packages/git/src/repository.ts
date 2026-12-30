@@ -57,6 +57,9 @@ export class Repository {
     if (reading === undefined) {
       reading = readLog(this.root, state.head, family, state.partial)
       state.logs.set(key, reading)
+      // Not kept when it failed: a dev server that was once out of processes
+      // had no dates until the next commit.
+      reading.catch(() => state.logs.delete(key))
     }
     const log = await reading
 
