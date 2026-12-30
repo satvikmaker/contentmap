@@ -77,10 +77,10 @@ Each integration declares the versions it supports as an optional peer dependenc
 
 | Package | Peer range | Built in CI |
 | --- | --- | --- |
-| `@contentmap/vite` | Vite `^5 \|\| ^6 \|\| ^7 \|\| ^8` | Vite 8 |
-| `@contentmap/next` | Next `^13 \|\| ^14 \|\| ^15 \|\| ^16` | Next 16 |
-| `@contentmap/nuxt` | Nuxt `^3 \|\| ^4` | Nuxt 4 |
-| `@contentmap/astro` | Astro `^5 \|\| ^6 \|\| ^7` | Astro 7 |
-| `@contentmap/webpack` | webpack `^5` | webpack 5 |
+| `@contentmap/vite` | Vite `^5 \|\| ^6 \|\| ^7 \|\| ^8` | Vite 5, 6, 7 and 8 |
+| `@contentmap/next` | Next `^13 \|\| ^14 \|\| ^15 \|\| ^16` | Next 13, 14, 15 and 16 |
+| `@contentmap/nuxt` | Nuxt `^3 \|\| ^4` | Nuxt 3 and 4 |
+| `@contentmap/astro` | Astro `^5 \|\| ^6 \|\| ^7` | Astro 5, 6 and 7 |
+| `@contentmap/webpack` | webpack `^5` | webpack 5, Rspack 1 and 2 |
 
-The "built in CI" column is what the example applications and the Vite parity check install. The rest of each range is declared but not exercised on every change. The SvelteKit, SolidStart, TanStack Start, React Router, Qwik and Analog setups on the [Vite page](/contentmap/docs/frameworks/vite/) are not built in CI either.
+Each of these is a production build of a small application on every change: the build has to run contentmap, contain the published documents and leave the drafts out. The newest major also has an example application in the repository. The SvelteKit, SolidStart, TanStack Start, React Router, Qwik and Analog setups on the [Vite page](/contentmap/docs/frameworks/vite/) are not built in CI.

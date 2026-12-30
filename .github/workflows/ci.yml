@@ -100,6 +100,23 @@ jobs:
       # had passed over, including a Nuxt module that never ran at all.
       - run: pnpm verify:examples
 
+  # The examples are on the newest major of each framework. The rest of what the
+  # integrations declare is built here, and the vite.config.ts of our README is
+  # type-checked: on Vite 5, 6 and 7 it failed, and nothing noticed.
+  majors:
+    name: older framework majors
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: pnpm verify:majors
+
   # Bun and Deno, run the way their users run contentmap: every package packed
   # into a fresh project and driven by the runtime, then the example apps built
   # by their own framework CLIs on it. This caught `contentmap dev` on Bun
