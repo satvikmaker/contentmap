@@ -1,3 +1,4 @@
+import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   BuildFailedError,
@@ -116,15 +117,13 @@ export function contentmapLoader(options: AstroLoaderOptions = {}): ContentmapAs
       const name = collectionName ?? context.collection
       const dev = context.watcher !== undefined
       // Astro's root, not the current directory: `astro build --root site`
-      // runs from elsewhere, and contentmap looked for its config there.
-      const root = context.config?.root
+      // runs from elsewhere, and contentmap looked for its config there. A
+      // relative `root` or `config` starts from it too.
+      const given = context.config?.root ?? '.'
+      const project = typeof given === 'string' ? given : fileURLToPath(given)
       const options: BuilderOptions = {
         ...builderOptions,
-        ...(builderOptions.root === undefined &&
-        builderOptions.config === undefined &&
-        root !== undefined
-          ? { root: typeof root === 'string' ? root : fileURLToPath(root) }
-          : {}),
+        root: resolve(project, builderOptions.root ?? ''),
         // Drafts under `astro dev` only, as under `contentmap dev`.
         drafts: builderOptions.drafts ?? dev
       }

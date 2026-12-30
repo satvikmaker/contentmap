@@ -97,6 +97,24 @@ describe('the project directory', () => {
     await contentmapLoader().load(context as never)
     expect([...store.keys()]).toEqual(['a'])
   })
+
+  // Naming the config, or a directory, gave up Astro's root for the current
+  // directory: `astro build --root site` failed on a file that is there.
+  for (const options of [
+    { config: 'settings/contentmap.config.ts' },
+    { root: 'settings' },
+    { root: './settings', config: 'contentmap.config.ts' }
+  ]) {
+    fixtureTest(`is where ${JSON.stringify(options)} starts from`, async ({ fixture }) => {
+      await fixture.write('settings/contentmap.config.ts', config())
+      await fixture.write('settings/content/a.md', '---\ntitle: A\n---\nbody')
+      await fixture.write('elsewhere/.keep', '')
+      process.chdir(join(fixture.dir, 'elsewhere'))
+      const { context, store } = contextFor('posts', { root: fixture.dir })
+      await contentmapLoader(options).load(context as never)
+      expect([...store.keys()]).toEqual(['a'])
+    })
+  }
 })
 
 describe('dev', () => {
