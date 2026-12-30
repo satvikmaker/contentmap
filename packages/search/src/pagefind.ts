@@ -63,7 +63,7 @@ export function pagefind(options: PagefindOptions): AfterBuildHook {
       const owners = new Map<string, string>()
       const shadowed: string[] = []
       for (const row of rows) {
-        const url = options.url?.(row.document, row.collection) ?? `/${row.document._meta.path}`
+        const url = options.url?.(row.document, row.collection) ?? pageUrl(row.document._meta.path)
         const owner = owners.get(url)
         if (owner !== undefined) {
           shadowed.push(`${row.id} (${url}, as ${owner})`)
@@ -134,6 +134,11 @@ async function removeStale(out: string, bundle: ReadonlySet<string>): Promise<vo
       await rm(join(out, folder, name), { force: true })
     }
   }
+}
+
+/** `/<path>`, where a `#` in a file name is not the start of a fragment. */
+function pageUrl(path: string): string {
+  return `/${path.replace(/[%#?]/g, encodeURIComponent)}`
 }
 
 /** Pagefind metadata is strictly flat strings; `warnOnObjects` names what is not one. */

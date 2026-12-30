@@ -708,6 +708,20 @@ export default defineConfig({
     expect(record?.url).toBe('/a')
   })
 
+  fixtureTest('points a hit at a file whose name has a # or a %', async ({ fixture }) => {
+    // `/c#-guide` is the page `/c`, scrolled to `-guide`, and `/100%-free`
+    // is not a URL a server can decode: both links were dead.
+    await tagged(fixture, "language: 'en'")
+    for (const name of ['c#-guide', '100%-free', 'caf\u00e9'])
+      await fixture.write(`content/posts/${name}.md`, `---\ntitle: ${name}\ntags: []\n---\ntext`)
+    await createBuilder({ root: fixture.dir }).build()
+
+    const records = await fragments(join(fixture.dir, 'public/pagefind'))
+    expect(records.map(record => record.url).sort()).toEqual(
+      ['/100%25-free', '/a', '/c%23-guide', '/caf\u00e9'].sort()
+    )
+  })
+
   fixtureTest('names a document whose URL another one already has', async ({ fixture }) => {
     // `_meta.path` is unique within a collection, not across two, so the
     // default URL gives posts/hello and docs/hello both `/hello`. Pagefind
