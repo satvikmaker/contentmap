@@ -113,9 +113,7 @@ export default defineConfig({ collections: { authors } })
 
 The documents get the file's id with the item's position appended, `team[0]` and `team[1]`. A validation error names the file and the field; the item's id is in the `documentId` of `--json` output. They share the file's `_meta.path` and `_meta.slug`, so give each item an identifier of its own, as `id` does above.
 
-<Aside type="caution">
-A file whose array has exactly one item keeps the plain file id, `team`, not `team[0]`. Adding a second item renames the first document to `team[0]`. If anything refers to these documents by `_meta.id`, refer to them by a field of your own instead.
-</Aside>
+An array with one item gives `team[0]` too, so adding a second item renames nothing. Before 2.0 it was `team`.
 
 ### Completion in your editor
 

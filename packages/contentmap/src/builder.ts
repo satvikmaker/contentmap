@@ -1911,6 +1911,10 @@ export class Builder {
       return []
     }
 
+    // By what the file is, not by how many it holds: a list of one took the
+    // file's own id, so adding a second author renamed the first from
+    // `authors` to `authors[0]`, and every reference to it broke.
+    const many = Array.isArray(parsed)
     const records = Array.isArray(parsed) ? parsed : [parsed]
     if (count) this.#scanned += records.length
     const meta = metaFor(file, collection.directory ?? '')
@@ -1918,7 +1922,6 @@ export class Builder {
     const leftOut: string[] = []
 
     for (const [index, record] of records.entries()) {
-      const many = records.length > 1
       const id = many ? `${meta.id}[${index}]` : meta.id
       const raw: Record<string, unknown> = { ...record.data }
       // Remember whether WE injected the body, so it is never reported as an

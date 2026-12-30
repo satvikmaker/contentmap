@@ -135,7 +135,7 @@ For a parser with a body, the text after the frontmatter is passed to the schema
 
 ### Ids and _meta
 
-Every document has an id, its path relative to `directory` without the extension, with a trailing `/index` removed: `2026/hello.md` is `2026/hello`, `guide/index.md` is `guide`. A file holding several records gives `tags[0]`, `tags[1]`, and so on. A loader supplies its own ids.
+Every document has an id, its path relative to `directory` without the extension, with a trailing `/index` removed: `2026/hello.md` is `2026/hello`, `guide/index.md` is `guide`. A file whose top level is a list gives `tags[0]`, `tags[1]`, and so on, also when the list has one item. A loader supplies its own ids.
 
 Each generated document carries `_meta`:
 

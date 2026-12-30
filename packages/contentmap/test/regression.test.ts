@@ -545,6 +545,31 @@ export default defineConfig({ collections: { posts }, renderer: markdown() })`)
   )
 })
 
+describe('ids in a data file', () => {
+  fixtureTest('a list of one is numbered like any other list', async ({ fixture }) => {
+    // It took the file's own id, so adding a second author renamed the first
+    // from `authors` to `authors[0]` and broke every reference to it.
+    await fixture.write(
+      'contentmap.config.ts',
+      config(`
+const authors = defineCollection({
+  directory: 'data', include: '*.yaml', schema: z.object({ name: z.string() })
+})
+export default defineConfig({ collections: { authors } })`)
+    )
+    const ids = async () => {
+      const builder = createBuilder({ root: fixture.dir })
+      expect((await builder.build()).errors).toBe(0)
+      return builder.documentsOf('authors').map(d => d._meta.id)
+    }
+    await fixture.write('data/one.yaml', 'name: On its own')
+    await fixture.write('data/team.yaml', '- name: Ada')
+    expect(await ids()).toEqual(['one', 'team[0]'])
+    await fixture.write('data/team.yaml', '- name: Ada\n- name: Grace')
+    expect(await ids()).toEqual(['one', 'team[0]', 'team[1]'])
+  })
+})
+
 describe('ctx.emitFile()', () => {
   fixtureTest('refuses a name that escapes the output directory', async ({ fixture }) => {
     // The name was joined onto `<out>/files` unchecked, so `../../../x` wrote
