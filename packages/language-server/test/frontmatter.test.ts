@@ -1,13 +1,13 @@
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import type { CompletionItem } from 'vscode-languageserver'
+import type { CompletionItem, TextEdit } from 'vscode-languageserver'
 import { TextDocument } from 'vscode-languageserver-textdocument'
 import { describe, expect } from 'vitest'
 import { createBuilder } from '../../contentmap/src/builder.ts'
 import { CONFIG as config, fixtureTest } from '../../contentmap/test/helpers.ts'
 import { Projects } from '../src/projects.ts'
-import { Frontmatter } from '../src/service.ts'
+import { Frontmatter, withoutSnippets } from '../src/service.ts'
 
 const SCHEMA = `z.object({
   title: z.string().describe('The headline'),
@@ -46,6 +46,7 @@ async function edit(
     return await service.complete(document, position)
   }
   return {
+    service,
     complete,
     labels: async (text: string, file?: string) => (await complete(text, file)).map(i => i.label),
     hover: async (text: string, file = 'content/a.md') => {
@@ -100,6 +101,38 @@ describe('completion', () => {
     expect((await labels('---\ndraft: |\n---\n')).sort()).toEqual(['false', 'true'])
   })
 
+  fixtureTest('replaces what is typed, wherever it stands', async ({ fixture }) => {
+    const { complete, labels } = await edit(fixture.dir, {
+      source: CONFIG('', '', SCHEMA.replace('kind:', "'due-date': z.string().optional(), kind:"))
+    })
+    const cases: [text: string, label: string, after: string][] = [
+      // Above another field, which YAML reads as one name over two lines.
+      ['---\ndue-|\ntitle: A\n---\n', 'due-date', '---\ndue-date: \ntitle: A\n---\n'],
+      [
+        '---\ntitle: A\nki|\ndraft: true\n---\n',
+        'kind',
+        '---\ntitle: A\nkind: \ndraft: true\n---\n'
+      ],
+      ['---\nauthor:\n  na|\n  url: x\n---\n', 'name', '---\nauthor:\n  name: \n  url: x\n---\n'],
+      ['---\r\nki|\r\ntitle: A\r\n---\r\n', 'kind', '---\r\nkind: \r\ntitle: A\r\n---\r\n'],
+      // Between the two quotes an editor types.
+      ['---\nkind: "|"\n---\n', 'post', '---\nkind: post\n---\n'],
+      ["---\nkind: '|'\n---\n", 'post', '---\nkind: post\n---\n'],
+      // Another name for a field that has a value.
+      ['---\nda|te: x\n---\n', 'kind', '---\nkind: x\n---\n']
+    ]
+    for (const [text, label, after] of cases) {
+      const found = (await complete(text)).find(i => i.label === label)
+      const document = TextDocument.create('file:///a.md', 'markdown', 1, text.replace('|', ''))
+      expect(TextDocument.applyEdits(document, [found!.textEdit as TextEdit]), text).toBe(after)
+    }
+    // Fields that are there already, a comment, and text over several lines.
+    expect(await labels('---\nki|\ntitle: A\n---\n')).not.toContain('title')
+    expect(await labels('---\n# ki|\n---\n')).toEqual([])
+    expect(await labels('---\ntitle: some\n  te|\n---\n')).toEqual([])
+    expect(await labels('---\ntitle: >-\n  some\n  te|\n---\n')).toEqual([])
+  })
+
   fixtureTest('works while the closing fence is still missing', async ({ fixture }) => {
     const { labels, check } = await edit(fixture.dir)
     expect(await labels('---\n|')).toContain('title')
@@ -119,6 +152,17 @@ describe('completion', () => {
     expect(await labels('\n|')).toEqual([])
     // It has some already.
     expect(await labels('---|\ntitle: A\n---\n')).toEqual([])
+  })
+
+  fixtureTest('writes no snippets for an editor that knows none', async ({ fixture }) => {
+    const { complete } = await edit(fixture.dir)
+    const items = await complete('---\n|\n---\n')
+    expect(inserted(items, 'draft')).toBe('draft: ${1:false}')
+    const plain = withoutSnippets(items)
+    expect(inserted(plain, 'draft')).toBe('draft: false')
+    expect(inserted(plain, 'Post')).toBe('title: \ndate: \nkind: ')
+    expect(JSON.stringify(plain.map(i => [i.insertText, i.textEdit]))).not.toContain('$')
+    expect(new Set(plain.map(i => i.insertTextFormat))).toEqual(new Set([1]))
   })
 
   fixtureTest('stays out of the body and of other files', async ({ fixture }) => {
@@ -178,11 +222,111 @@ describe('checks', () => {
     expect(new Set(found.map(d => `${d.severity} ${d.source}`))).toEqual(new Set(['1 contentmap']))
   })
 
+  fixtureTest('misses the required fields of an empty block', async ({ fixture }) => {
+    const { check } = await edit(fixture.dir)
+    const { lines } = await check('---\n---\n')
+    expect(lines).toHaveLength(3)
+    for (const text of ['\n', '# title:\n', '\n  # title:\n\n']) {
+      expect((await check(`---\n${text}---\n`)).lines).toEqual(lines)
+    }
+  })
+
   fixtureTest('reports only the syntax while YAML does not parse', async ({ fixture }) => {
     const { check } = await edit(fixture.dir)
     const { found } = await check('---\ntitle: [\n---\n')
     expect(found).toHaveLength(1)
     expect(found[0]!.message).toMatch(/Flow sequence/)
+  })
+
+  fixtureTest('does not mind an anchor that nothing refers to', async ({ fixture }) => {
+    const { check } = await edit(fixture.dir)
+    const text = `---\n${VALID}author: &me { name: A }\n---\n`
+    expect((await check(text)).found).toEqual([])
+    // It hid what the build does refuse.
+    expect((await check(text.replace('post', 'psot'))).lines).toEqual([
+      expect.stringMatching(/^3:6-10 Value is not accepted/)
+    ])
+    expect((await check(`---\n${VALID}author: *me\n---\n`)).lines).toEqual([
+      expect.stringMatching(/^4:8-11 Unresolved alias/)
+    ])
+  })
+
+  fixtureTest('keeps to the schema of the collection', async ({ fixture }) => {
+    const { check, labels } = await edit(fixture.dir)
+    const text = VALID.replace('post', 'psot')
+    for (const to of ['https://example.com/s.json', './s.json', 'none']) {
+      const comment = `# yaml-language-server: $schema=${to}\n`
+      expect((await check(`---\n${comment}${text}---\n`)).lines).toEqual([
+        expect.stringMatching(/^4:6-10 Value is not accepted/)
+      ])
+      expect(await labels(`---\n${comment}kind: |\n---\n`)).toEqual(['post', 'note'])
+    }
+    expect((await check(`---\n$schema: ./s.json\n${text}---\n`)).lines).toEqual([
+      expect.stringMatching(/^4:6-10 Value is not accepted/),
+      '1:0-7 "$schema" is not in the schema and is discarded.'
+    ])
+  })
+
+  fixtureTest(
+    'refuses a date where the schema wants text, as the build does',
+    async ({ fixture }) => {
+      const source = CONFIG(
+        "onValidationError: 'warn',",
+        '',
+        `z.object({
+        text: z.string().optional(), iso: z.iso.date().optional(), list: z.array(z.string()).optional(),
+        date: z.coerce.date().optional(), either: z.union([z.string(), z.date()]).optional(),
+        number: z.number().optional()
+      })`
+      )
+      const refused = [
+        'text: 2026-01-02',
+        'text: 2026-1-2 10:00:00',
+        'text: 2026-01-02T10:00:00.5+01:00 # when',
+        'iso: 2026-01-02',
+        'list: [a, 2026-01-02]',
+        'list:\n  - 2026-01-02',
+        'number: 2026-01-02'
+      ]
+      const accepted = [
+        'text: "2026-01-02"',
+        'text: 2026-01',
+        'text: 2026-1-2',
+        'text: 2026-01-02 is a day',
+        'text: !!str 2026-01-02',
+        'date: 2026-01-02',
+        'either: 2026-01-02'
+      ]
+      const texts = [...refused, ...accepted].map(text => `---\n${text}\n---\n`)
+      for (const [i, text] of texts.entries()) await fixture.write(`content/${i}.md`, text)
+      const { check } = await edit(fixture.dir, { source })
+      const { diagnostics } = await createBuilder({ root: fixture.dir }).build()
+      const built = new Set(diagnostics.map(d => d.file))
+      for (const [i, text] of texts.entries()) {
+        const { found } = await check(text)
+        expect({ text, marks: found.length }).toEqual({ text, marks: i < refused.length ? 1 : 0 })
+        expect({ text, built: built.has(`${i}.md`) }).toEqual({ text, built: i < refused.length })
+      }
+      expect((await check('---\ntext: 2026-01-02\n---\n')).lines).toEqual([
+        '1:6-16 YAML reads 2026-01-02 as a date, and the schema wants text. Put it in quotes.'
+      ])
+    }
+  )
+
+  fixtureTest('says once and briefly that a text has the wrong form', async ({ fixture }) => {
+    const schema = `z.object({
+      url: z.url().optional(), email: z.email().optional(), day: z.iso.date().optional(),
+      slug: z.string().regex(/^[a-z]+$/).optional()
+    })`
+    const { check } = await edit(fixture.dir, { source: CONFIG('', '', schema) })
+    const right = 'url: https://example.com/a\nemail: a@example.com\nday: "2026-01-02"\nslug: a\n'
+    expect((await check(`---\n${right}---\n`)).found).toEqual([])
+    expect((await check('---\nurl: /about\nemail: a\nday: soon\nslug: A\n---\n')).lines).toEqual([
+      '1:5-11 Not a valid uri.',
+      '2:7-8 Not a valid email.',
+      '3:5-9 Not a valid date.',
+      '4:6-7 String does not match the pattern of "^[a-z]+$".'
+    ])
   })
 
   fixtureTest('points at a field the build would drop, and fixes it', async ({ fixture }) => {
@@ -199,6 +343,31 @@ describe('checks', () => {
     ])
   })
 
+  fixtureTest('reads the text it is given, not one it had before', async ({ fixture }) => {
+    const { service } = await edit(fixture.dir)
+    const uri = pathToFileURL(join(fixture.dir, 'content/a.md')).href
+    const messages = async (text: string, position?: { line: number; character: number }) => {
+      // An editor counts from 1 again when a file is opened again.
+      const document = TextDocument.create(uri, 'markdown', 1, text)
+      if (position) await service.complete(document, position)
+      return (await service.check(document)).map(d => d.message)
+    }
+    expect(await messages(`---\n${VALID.replace('post', 'psot')}---\n`)).toHaveLength(1)
+    expect(await messages(`---\n${VALID}---\n`)).toEqual([])
+    // Nor one that another server in the process had.
+    for (const kind of ['post', 'psot']) {
+      // No date in it, which would be asked about twice.
+      const document = TextDocument.create(uri, 'markdown', 1, `---\nkind: ${kind}\n---\n`)
+      const found = await new Frontmatter(new Projects([fixture.dir])).check(document)
+      expect(found.filter(d => d.range.start.character === 6)).toHaveLength(kind === 'post' ? 0 : 1)
+    }
+    // Completing a word asks about the text without it, which is not the text.
+    const half = `---\n${VALID}dra\n---\n`
+    const typed = await messages(half)
+    expect(typed).toHaveLength(1)
+    expect(await messages(half, { line: 4, character: 3 })).toEqual(typed)
+  })
+
   fixtureTest('is as strict as the config', async ({ fixture }) => {
     const text = '---\ntitle: A\ndate: 2026-01-02\nkind: psot\nzebra: 1\n---\n'
     const severities = async (source: string) => {
@@ -211,6 +380,15 @@ describe('checks', () => {
     expect(
       await severities(CONFIG("onValidationError: 'ignore', onUnknownField: 'ignore',"))
     ).toEqual([])
+    // A strict one refuses the document, which is said once.
+    const strict = CONFIG('', '', SCHEMA.replace('z.object', 'z.strictObject'))
+    const { found, fixes } = await (
+      await edit(fixture.dir, { source: strict })
+    ).check(`---\n${VALID}tgas: [news]\n---\n`)
+    expect(found.map(d => `${d.severity} ${d.message as string}`)).toEqual([
+      '1 "tgas" is not in the schema. Did you mean "tags"?'
+    ])
+    expect(fixes).toHaveLength(1)
     // A schema that keeps the fields it does not know loses none.
     const loose = SCHEMA.replace('z.object', 'z.looseObject')
     expect(await severities(CONFIG('', '', loose))).toEqual([1])

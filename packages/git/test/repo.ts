@@ -27,6 +27,8 @@ export interface Step {
   message?: string
   /** Default `main`. A new one starts from where `main` is. */
   branch?: string
+  /** Start `branch` from nothing, as the history of another repository does. */
+  orphan?: boolean
   merge?: string
   write?: Record<string, string>
   move?: [from: string, to: string][]
@@ -61,7 +63,7 @@ export function commit(dir: string, steps: readonly Step[]): void {
     stream += `author ${by} ${at(step.authored ?? step.day)}\n`
     stream += `committer ${by} ${at(step.day)}\n`
     stream += data(step.message ?? `day ${step.day}`)
-    const parent = tips.get(branch) ?? tips.get('main')
+    const parent = tips.get(branch) ?? (step.orphan ? undefined : tips.get('main'))
     if (parent !== undefined) stream += `from ${parent}\n`
     tips.set(branch, `:${i + 1}`)
     if (step.merge) stream += `merge ${tips.get(step.merge)}\n`

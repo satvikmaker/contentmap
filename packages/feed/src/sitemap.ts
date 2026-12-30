@@ -57,21 +57,19 @@ export function sitemap(options: SitemapOptions): AfterBuildHook {
   return async (ctx: AfterBuildContext) => {
     const seen = new Set<string>()
     const parts: { entries: string[]; bytes: number; newest: Date | undefined }[] = []
+    const outside: string[] = []
     let images = false
     let alternates = false
 
-    for (const given of await options.urls(ctx)) {
+    for (const [i, given] of (await options.urls(ctx)).entries()) {
       const page = typeof given === 'string' ? { url: given } : given
-      const url = absolute(page.url, base, 'sitemap')
+      const url = absolute(page.url, base, `sitemap: number ${i + 1} of \`urls\``)
       if (seen.has(url)) {
         ctx.logger.warn(`sitemap: ${url} is listed twice, so the second is left out`)
         continue
       }
       seen.add(url)
-      if (new URL(url).host !== base.host) {
-        // The protocol's rule: a site speaks for its own pages only.
-        ctx.logger.warn(`sitemap: ${url} is on another site than ${base.host}, and will be ignored`)
-      }
+      if (!`${url}/`.startsWith(base.href)) outside.push(url)
 
       const lastmod =
         page.lastmod === undefined ? undefined : instant(page.lastmod, `sitemap: lastmod of ${url}`)
@@ -100,6 +98,15 @@ export function sitemap(options: SitemapOptions): AfterBuildHook {
       part.entries.push(entry)
       part.bytes += bytes
       if (lastmod && (!part.newest || lastmod > part.newest)) part.newest = lastmod
+    }
+
+    if (outside.length > 0) {
+      // The protocol's rule: a sitemap speaks for what is below it. A site at
+      // `/blog` that lists `/about` means a page of whoever has the root.
+      const more = outside.length > 1 ? ` and ${outside.length - 1} more are` : ' is'
+      ctx.logger.warn(
+        `sitemap: ${outside[0]}${more} not below ${base.href}, so search engines ignore ${outside.length > 1 ? 'them' : 'it'} here`
+      )
     }
 
     const spaces =

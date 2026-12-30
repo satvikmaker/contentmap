@@ -39,10 +39,12 @@ Install the server in your project, then add this for Neovim 0.11 or later:
 <Install pkg="@contentmap/language-server" dev />
 
 ```lua title="init.lua"
+-- Neovim has no filetype for .mdx files of its own.
+vim.filetype.add({ extension = { mdx = 'mdx' } })
 vim.lsp.config('contentmap', {
-  cmd = { 'npx', 'contentmap-language-server', '--stdio' },
+  cmd = { 'npx', '@contentmap/language-server', '--stdio' },
   filetypes = { 'markdown', 'mdx' },
-  root_markers = { { 'contentmap.config.ts', '.contentmap' }, '.git' }
+  root_markers = { 'contentmap.config.ts', '.contentmap', '.git' }
 })
 vim.lsp.enable('contentmap')
 ```
@@ -57,7 +59,7 @@ Install the server in your project, then name it for Markdown:
 ```toml title="languages.toml"
 [language-server.contentmap]
 command = "npx"
-args = ["contentmap-language-server", "--stdio"]
+args = ["@contentmap/language-server", "--stdio"]
 
 [[language]]
 name = "markdown"
@@ -72,7 +74,7 @@ Install the server in your project, and have your editor start this for Markdown
 <Install pkg="@contentmap/language-server" dev />
 
 ```bash
-npx contentmap-language-server --stdio
+npx @contentmap/language-server --stdio
 ```
 
 </TabItem>
@@ -92,6 +94,7 @@ With `ignore`, nothing is shown. A schema that keeps unknown fields, such as `z.
 
 - **Validators that do not describe themselves.** zod can from 4.2 and arktype from 2.1.28. With valibot or effect there is no schema to complete from.
 - **What JSON Schema has no word for.** A date is offered and accepts anything here, and a `.refine()` is not run. The build still checks both, so a document with no marks in the editor can fail there.
+- **What a schema converts first.** `z.coerce.number()` and `z.preprocess()` describe what they hand on, not what they accept. `rating: "5"` is marked here and passes the build.
 - **TOML and JSON frontmatter.** Only YAML between `---` lines is read.
 - **Data files.** YAML and JSON files have [good support already](/contentmap/docs/guides/collections/#completion-in-your-editor) in the language servers for those formats, from the same schemas.
 

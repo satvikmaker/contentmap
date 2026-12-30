@@ -62,7 +62,7 @@ export function llms(options: LlmsOptions): AfterBuildHook {
       links: section.links.map(link => ({
         ...link,
         title: line(link.title),
-        url: absolute(link.url, base, 'llms')
+        url: absolute(link.url, base, `llms: the url of ${JSON.stringify(link.title)}`)
       }))
     }))
 

@@ -43,7 +43,7 @@ async function render(items: readonly FeedItem[], options: Partial<FeedOptions> 
   const rss = files['public/feed.xml']!
   const atom = files['public/atom.xml']!
   const json = files['public/feed.json']!
-  for (const text of [rss, atom]) expect(XMLValidator.validate(text)).toBe(true)
+  for (const text of [rss, atom ?? rss]) expect(XMLValidator.validate(text)).toBe(true)
   checkJsonFeed(JSON.parse(json))
   return { rss, atom, json, warnings, info }
 }
@@ -160,6 +160,44 @@ describe('feed()', () => {
     )
   })
 
+  it('keeps the parts of an SVG together', async () => {
+    const content =
+      '<svg><use href="#a"/><use xlink:href="#a"/><image xlink:href="/a.png"/><a href="#b">x</a></svg>'
+    const { json } = await render([post({ content })])
+    expect(JSON.parse(json).items[0].content_html).toBe(
+      '<svg><use href="#a"/><use xlink:href="#a"/><image xlink:href="https://example.com/a.png"/><a href="https://example.com/blog/hello#b">x</a></svg>'
+    )
+  })
+
+  it('makes the page of an author absolute', async () => {
+    const { atom, json } = await render(
+      [post(), post({ url: '/b', author: { name: 'Bob', url: 'people/bob' } })],
+      { url: 'https://ada.github.io/blog', author: { name: 'Ada', url: '/about' } }
+    )
+    expect(atom.match(/<uri>.*(?=<)/g)).toEqual([
+      '<uri>https://ada.github.io/about',
+      '<uri>https://ada.github.io/blog/people/bob'
+    ])
+    const feed = JSON.parse(json)
+    expect(feed.authors).toEqual([{ name: 'Ada', url: 'https://ada.github.io/about' }])
+    expect(feed.items[1].authors[0].url).toBe('https://ada.github.io/blog/people/bob')
+  })
+
+  it('reads links whose characters are written as references', async () => {
+    // As rehype-stringify, and so @contentmap/unified, writes `&` and `'`.
+    const { json } = await render([
+      post({
+        content:
+          '<img src="/_next/image?url=%2Fa.png&#x26;w=64" srcset="/i?a=1&#38;b=2 1x"><a href=\'/it&#x27;s\'>x</a>' +
+          '<a href="&#47;a?x=1&amp;copy=2">x</a><a href="&#109;ailto:a@b.c">x</a>'
+      })
+    ])
+    expect(JSON.parse(json).items[0].content_html).toBe(
+      '<img src="https://example.com/_next/image?url=%2Fa.png&amp;w=64" srcset="https://example.com/i?a=1&amp;b=2 1x"><a href=\'https://example.com/it%27s\'>x</a>' +
+        '<a href="https://example.com/a?x=1&amp;copy=2">x</a><a href="&#109;ailto:a@b.c">x</a>'
+    )
+  })
+
   it('stays well-formed whatever the text holds', async () => {
     const title = 'A < B & "C" ]]> \u0007\ud800 it’s 👩‍💻'
     const { rss, atom } = await render([post({ title, content: '<p>]]>\u0000</p>' })])
@@ -191,6 +229,20 @@ describe('feed()', () => {
       'same day, second'
     ])
     expect(info[0]).toContain('3 item(s), 1 older left out,')
+
+    const old = await render(
+      [
+        post({ title: 'undated', url: '/1', date: undefined }),
+        post({ title: 'undated too', url: '/2', date: undefined }),
+        post({ title: 'a letter', url: '/3', date: '1965-04-01' })
+      ],
+      { atom: undefined }
+    )
+    expect(JSON.parse(old.json).items.map((i: any) => i.title)).toEqual([
+      'a letter',
+      'undated',
+      'undated too'
+    ])
   })
 
   it('is the same on a rebuild, and in any time zone', async () => {
@@ -206,9 +258,13 @@ describe('feed()', () => {
       else process.env['TZ'] = before
     }
     // Read in the time zone of the build machine, so not a date at all here.
-    for (const date of ['2026-01-02 09:00', 'Jan 2, 2026', new Date('nope'), '2026-13-01']) {
+    const wrong = ['2026-01-02 09:00', 'Jan 2, 2026', new Date('nope'), '2026-13-01']
+    // A typo, and March 2 to JavaScript.
+    wrong.push('2026-02-30', '2026-02-29T10:00:00+02:00')
+    for (const date of wrong) {
       await expect(render([post({ date })])).rejects.toThrow(/blog\/hello.*(date|valid)/)
     }
+    await render([post({ date: '2028-02-29' })])
   })
 
   it('refuses what Atom does not allow, and writes nothing then', async () => {
@@ -236,6 +292,20 @@ describe('feed()', () => {
   it('warns when readers would drop an item', async () => {
     const { warnings } = await render([post(), post({ title: 'Other' })])
     expect(warnings).toEqual([expect.stringContaining('two items have the id https://example.com')])
+  })
+
+  it('warns when the content is Markdown', async () => {
+    const { warnings } = await render([
+      post({ content: '# Hello\n\nIt is **new**, a < b.' }),
+      post({ url: '/b', content: 'Text' }),
+      post({ url: '/c', content: '<p>Text</p>' }),
+      post({ url: '/d', content: '' })
+    ])
+    expect(warnings).toEqual([
+      expect.stringContaining(
+        'content` of https://example.com/blog/hello and of 1 more has no HTML'
+      )
+    ])
   })
 
   it('keeps the path of a site that is not at the root', async () => {
@@ -309,7 +379,16 @@ describe('sitemap()', () => {
     expect(files['public/sitemap.xml']!.match(/<loc>/g)).toHaveLength(2)
     expect(warnings).toEqual([
       expect.stringContaining('/a is listed twice'),
-      expect.stringContaining('on another site')
+      'sitemap: https://other.com/ is not below https://example.com/, so search engines ignore it here'
+    ])
+  })
+
+  it('says so when a page of a site in a subpath is not below it', async () => {
+    // `/` is the root of the host there, which belongs to somebody else.
+    const urls = () => ['/', '/about', '', 'posts/a', 'https://ada.github.io/blog']
+    const { warnings } = await run(sitemap({ url: 'https://ada.github.io/blog', urls }))
+    expect(warnings).toEqual([
+      'sitemap: https://ada.github.io/ and 1 more are not below https://ada.github.io/blog/, so search engines ignore them here'
     ])
   })
 
@@ -409,6 +488,23 @@ x
     const { warnings } = await run(llms({ ...options, sections, full: 'public/llms-full.txt' }))
     expect(warnings).toEqual([expect.stringContaining('no page has a `content`')])
   })
+})
+
+it('a link that is missing is no link', async () => {
+  // `ctx.documents('posts')` by name has no types to say so.
+  const missing = undefined as unknown as string
+  const url = 'https://example.com'
+  await expect(run(sitemap({ url, urls: () => ['/', { url: missing }] }))).rejects.toThrow(
+    'sitemap: number 2 of `urls`: undefined is not a URL'
+  )
+  const links = [{ title: 'A', url: missing }]
+  await expect(
+    run(llms({ url, title: 'x', sections: () => [{ title: 'Docs', links }] }))
+  ).rejects.toThrow('llms: the url of "A": undefined is not a URL')
+  const image = { src: '/a.png' } as unknown as string
+  await expect(render([post({ image })])).rejects.toThrow(
+    'image of https://example.com/blog/hello: {"src":"/a.png"} is not a URL'
+  )
 })
 
 describe('in a build', () => {

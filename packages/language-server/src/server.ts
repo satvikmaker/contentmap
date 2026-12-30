@@ -10,7 +10,7 @@ import {
 } from 'vscode-languageserver/node'
 import { TextDocument } from 'vscode-languageserver-textdocument'
 import { Projects } from './projects.ts'
-import { Frontmatter } from './service.ts'
+import { Frontmatter, withoutSnippets } from './service.ts'
 
 /** After the last key pressed, before the document is checked. */
 const CHECK_AFTER_MS = 200
@@ -27,6 +27,7 @@ export function startServer(connection: Connection = createConnection(ProposedFe
   let folders: string[] = []
   let watches = false
   let followsFolders = false
+  let snippets = false
 
   /** An answer, or none: an editor shows a failed request as an error box. */
   const answer = async <T>(what: string, work: () => Promise<T>, otherwise: T): Promise<T> => {
@@ -64,7 +65,8 @@ export function startServer(connection: Connection = createConnection(ProposedFe
   const pathOf = (uri: string): string[] => (uri.startsWith('file:') ? [fileURLToPath(uri)] : [])
 
   connection.onInitialize(params => {
-    const { workspace } = params.capabilities
+    const { workspace, textDocument } = params.capabilities
+    snippets = textDocument?.completion?.completionItem?.snippetSupport === true
     watches = workspace?.didChangeWatchedFiles?.dynamicRegistration === true
     followsFolders = workspace?.workspaceFolders === true
     folders = (
@@ -121,7 +123,8 @@ export function startServer(connection: Connection = createConnection(ProposedFe
   connection.onCompletion(async ({ textDocument, position }) => {
     const document = documents.get(textDocument.uri)
     if (!document) return []
-    return await answer('completion', () => frontmatter.complete(document, position), [])
+    const items = await answer('completion', () => frontmatter.complete(document, position), [])
+    return snippets ? items : withoutSnippets(items)
   })
   connection.onHover(async ({ textDocument, position }) => {
     const document = documents.get(textDocument.uri)

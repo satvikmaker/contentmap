@@ -14,6 +14,7 @@ import {
 export interface FeedAuthor {
   name: string
   email?: string | undefined
+  /** Their page, absolute or relative to the site: `/about`. */
   url?: string | undefined
 }
 
@@ -46,7 +47,8 @@ export interface FeedItem {
   summary?: string | undefined
   /**
    * The whole item, as HTML. Links and images in it are made absolute, since a
-   * feed reader shows it away from the site.
+   * feed reader shows it away from the site. The `content` of a document is its
+   * Markdown: pass what `ctx.markdown()` returned.
    */
   content?: string | undefined
   /** Defaults to the feed's `author`. */
@@ -160,7 +162,7 @@ export function feed(options: FeedOptions): AfterBuildHook {
   if (!Number.isInteger(limit) || limit < 1) {
     throw new Error(`feed: \`limit\` must be a whole number above 0, got ${String(options.limit)}`)
   }
-  const authors = people(options.author)
+  const authors = people(options.author, base)
 
   return async (ctx: AfterBuildContext) => {
     const all = (await options.items(ctx)).map(item => resolveItem(item, base, authors))
@@ -168,6 +170,7 @@ export function feed(options: FeedOptions): AfterBuildHook {
     // items of one day keep the order they came in.
     const items = all.sort((a, b) => when(b) - when(a)).slice(0, limit)
     warnOnRepeated(ctx, items)
+    warnOnMarkdown(ctx, items)
 
     const newest = Math.max(
       ...items.map(item => (item.updated ?? item.date)?.getTime() ?? -Infinity)
@@ -197,11 +200,17 @@ export function feed(options: FeedOptions): AfterBuildHook {
   }
 }
 
-const when = (item: Item): number => (item.date ?? item.updated)?.getTime() ?? 0
+// Not 0, which is 1970: a letter from 1965 came after the items without a date.
+const when = (item: Item): number => (item.date ?? item.updated)?.getTime() ?? -Infinity
 
-function people(author: FeedOptions['author']): readonly FeedAuthor[] {
+function people(author: FeedOptions['author'], base: URL): readonly FeedAuthor[] {
   if (author === undefined) return []
-  return Array.isArray(author) ? (author as readonly FeedAuthor[]) : [author as FeedAuthor]
+  const list = Array.isArray(author) ? (author as readonly FeedAuthor[]) : [author as FeedAuthor]
+  return list.map(({ name, email, url }) => ({
+    name,
+    email,
+    url: url === undefined ? undefined : absolute(url, base, `feed: url of the author ${name}`)
+  }))
 }
 
 function resolveItem(item: FeedItem, base: URL, authors: readonly FeedAuthor[]): Item {
@@ -209,7 +218,7 @@ function resolveItem(item: FeedItem, base: URL, authors: readonly FeedAuthor[]):
     throw new Error(`feed: the item ${JSON.stringify(item.title)} has no \`url\``)
   }
   const url = absolute(item.url, base, 'feed')
-  const own = people(item.author)
+  const own = people(item.author, base)
   const { enclosure } = item
   return {
     title: item.title,
@@ -246,6 +255,20 @@ function warnOnRepeated(ctx: AfterBuildContext, items: readonly Item[]): void {
     }
     seen.add(id)
   }
+}
+
+/**
+ * A document's own `content` is its Markdown, and passing the document as it
+ * is puts that where readers expect HTML: one paragraph, with the `#` and `**`
+ * in it. Anything a renderer returns has a tag.
+ */
+function warnOnMarkdown(ctx: AfterBuildContext, items: readonly Item[]): void {
+  const bare = items.filter(({ content }) => content?.trim() && !/<[a-z]/i.test(content))
+  if (bare.length === 0) return
+  const more = bare.length > 1 ? ` and of ${bare.length - 1} more` : ''
+  ctx.logger.warn(
+    `feed: the \`content\` of ${bare[0]!.url}${more} has no HTML in it. If it is Markdown, pass what \`ctx.markdown()\` returned, or leave it out.`
+  )
 }
 
 const RENDER: Record<(typeof FORMATS)[number], (channel: Channel) => string> = { rss, atom, json }

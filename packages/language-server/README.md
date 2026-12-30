@@ -13,16 +13,18 @@ VS Code has an extension around this server, in
 Any other editor starts it with
 
 ```bash
-npx contentmap-language-server --stdio
+npx @contentmap/language-server --stdio
 ```
 
 **Neovim** 0.11 or later:
 
 ```lua
+-- Neovim has no filetype for .mdx files of its own.
+vim.filetype.add({ extension = { mdx = 'mdx' } })
 vim.lsp.config('contentmap', {
-  cmd = { 'npx', 'contentmap-language-server', '--stdio' },
+  cmd = { 'npx', '@contentmap/language-server', '--stdio' },
   filetypes = { 'markdown', 'mdx' },
-  root_markers = { { 'contentmap.config.ts', '.contentmap' }, '.git' }
+  root_markers = { 'contentmap.config.ts', '.contentmap', '.git' }
 })
 vim.lsp.enable('contentmap')
 ```
@@ -32,7 +34,7 @@ vim.lsp.enable('contentmap')
 ```toml
 [language-server.contentmap]
 command = "npx"
-args = ["contentmap-language-server", "--stdio"]
+args = ["@contentmap/language-server", "--stdio"]
 
 [[language]]
 name = "markdown"
@@ -54,8 +56,9 @@ It never runs your config and never uses the network.
 
 The validator has to be able to describe itself as JSON Schema: zod from 4.2 and
 arktype from 2.1.28 can. A field JSON has no type for, such as a date, is offered
-and accepts anything here; the build still checks it. YAML frontmatter only, not
-TOML or JSON.
+and accepts anything here; the build still checks it. A field that is converted
+first, as by `z.coerce.number()`, is marked here for a value the build accepts.
+YAML frontmatter only, not TOML or JSON.
 
 [Documentation](https://satvikmaker.github.io/contentmap/docs/packages/language-server/)
 

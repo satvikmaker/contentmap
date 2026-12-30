@@ -1,5 +1,5 @@
 import { GitError, type LogEntry } from './log.ts'
-import { locate } from './repository.ts'
+import { locate, type FileHistory } from './repository.ts'
 
 /** The part of a transform's `ctx` that is used. */
 export interface GitContext {
@@ -63,13 +63,15 @@ export interface GitOptions {
  * A file that is not committed yet has no dates and no authors.
  */
 export async function gitInfo(ctx: GitContext, options: GitOptions = {}): Promise<GitInfo> {
-  const { commits, hidden } = await read(ctx, options)
+  const { commits, sure, hidden } = await read(ctx, options)
   const counted = commits.filter(commit => !options.ignore?.(present(commit, true)))
-  const first = hidden === 'nothing' ? commits.at(-1) : undefined
+  const first = hidden === undefined ? commits.at(-1) : undefined
+  // The newest that counts, unless a commit that is not here may be newer.
+  const last = commits.slice(0, sure).find(commit => counted.includes(commit))
   return {
     created: first?.date,
     // Only reformatted since it was created: then that is when it changed.
-    updated: hidden === 'all' ? undefined : (counted[0] ?? first)?.date,
+    updated: (last ?? first)?.date,
     authors: authorsOf(counted.length > 0 || !first ? counted : [first], options)
   }
 }
@@ -87,12 +89,24 @@ export async function gitHistory(ctx: GitContext, options: GitOptions = {}): Pro
     .map(commit => present(commit, options.emails === true))
 }
 
-type Known = Awaited<
-  ReturnType<NonNullable<Awaited<ReturnType<typeof locate>>['repository']>['history']>
->
+/** Why a history is not all here, and what to do about it. */
+const HIDDEN: Record<NonNullable<FileHistory['hidden']>, readonly [why: string, hint: string]> = {
+  shallow: [
+    'this is a shallow clone, without the older commits',
+    'Fetch them before the build: `fetch-depth: 0` for actions/checkout, `VERCEL_DEEP_CLONE=true` in the environment on Vercel, `git fetch --unshallow` elsewhere.'
+  ],
+  partial: [
+    'this is a partial clone, where a file that was renamed and edited in one commit looks new',
+    'Clone without a `filter` to have its first date.'
+  ],
+  large: [
+    'one commit moved more files than git can tell from new ones',
+    'Move files in one commit and edit them in the next, and each keeps its history.'
+  ]
+}
 
-async function read(ctx: GitContext, { onIncomplete = 'warn' }: GitOptions): Promise<Known> {
-  const nothing: Known = { commits: [], hidden: 'all' }
+async function read(ctx: GitContext, { onIncomplete = 'warn' }: GitOptions): Promise<FileHistory> {
+  const nothing: FileHistory = { commits: [], sure: 0, hidden: undefined }
   if (ctx.sourcePath === undefined) return nothing
   const { file, repository } = await locate(ctx.sourcePath)
 
@@ -106,12 +120,7 @@ async function read(ctx: GitContext, { onIncomplete = 'warn' }: GitOptions): Pro
   } else {
     try {
       known = await repository.history(file)
-      if (known.hidden !== 'nothing') {
-        problem = new IncompleteHistoryError(
-          'this is a shallow clone, without the older commits',
-          'Fetch them before the build: `fetch-depth: 0` for actions/checkout, `VERCEL_DEEP_CLONE=true` in the environment on Vercel, `git fetch --unshallow` elsewhere.'
-        )
-      }
+      if (known.hidden) problem = new IncompleteHistoryError(...HIDDEN[known.hidden])
     } catch (error) {
       if (!(error instanceof GitError)) throw error
       problem = error.missing
@@ -150,10 +159,10 @@ function warnOnce({ logger }: GitContext, { message, hint }: IncompleteHistoryEr
   )
 }
 
-function present(commit: LogEntry, emails: boolean): GitCommit {
+function present({ merge: _, authors, ...commit }: LogEntry, emails: boolean): GitCommit {
   return {
     ...commit,
-    authors: commit.authors.map(({ name, email }) => (emails ? { name, email } : { name }))
+    authors: authors.map(({ name, email }) => (emails ? { name, email } : { name }))
   }
 }
 
@@ -163,7 +172,9 @@ function authorsOf(commits: readonly LogEntry[], { emails }: GitOptions): GitInf
   // The same person by address, or by name from another machine.
   const byEmail = new Map<string, number>()
   const byName = new Map<string, number>()
-  for (const { authors } of commits) {
+  // Merging what two others wrote is no writing, unless nothing else is known.
+  const written = commits.filter(({ merge }) => !merge)
+  for (const { authors } of written.length > 0 ? written : commits) {
     const counted = new Set<number>()
     for (const { name, email } of authors) {
       const address = email.toLowerCase()

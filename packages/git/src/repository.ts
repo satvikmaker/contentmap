@@ -1,16 +1,18 @@
 import { existsSync } from 'node:fs'
 import { readFile, realpath } from 'node:fs/promises'
-import { dirname, extname, join, relative, resolve, sep } from 'node:path'
-import { historyOf, readLog, run, type Log, type LogEntry } from './log.ts'
+import { dirname, join, relative, resolve, sep } from 'node:path'
+import { extensionOf, historyOf, readLog, run, type Log, type LogEntry } from './log.ts'
 
 export interface FileHistory {
   /** Newest first. */
   commits: LogEntry[]
   /**
-   * What a shallow clone hides: nothing, the older part (`start`), or the
-   * newest change as well (`all`).
+   * How many of those are newer than anything hidden. After them there may be
+   * a commit nobody can see here.
    */
-  hidden: 'nothing' | 'start' | 'all'
+  sure: number
+  /** Why the first commit of the file is not known. Undefined when it is. */
+  hidden: 'shallow' | 'partial' | 'large' | undefined
 }
 
 interface State {
@@ -19,6 +21,8 @@ interface State {
   shallow: ReadonlySet<string>
   /** File contents are fetched from the server when asked for. */
   partial: boolean
+  /** Names that differ in case only are one file here, as on macOS and Windows. */
+  ignoreCase: boolean
   logs: Map<string, Promise<Log>>
 }
 
@@ -43,30 +47,34 @@ export class Repository {
   async history(file: string): Promise<FileHistory> {
     const state = await this.#current()
     // Nothing committed yet, which hides nothing.
-    if (state.head === undefined) return { commits: [], hidden: 'nothing' }
+    if (state.head === undefined) return { commits: [], sure: 0, hidden: undefined }
 
-    const extension = extname(file).slice(1).toLowerCase()
+    const path = relative(this.root, file).split(sep).join('/')
+    const extension = extensionOf(path)
     const family = FAMILIES.find(list => list.includes(extension)) ?? [extension]
     const key = family.join()
     let reading = state.logs.get(key)
     if (reading === undefined) {
-      reading = readLog(this.root, family.map(matching), state.partial)
+      reading = readLog(this.root, state.head, family, state.partial)
       state.logs.set(key, reading)
+      // Not kept when it failed: a dev server that was once out of processes
+      // had no dates until the next commit.
+      reading.catch(() => state.logs.delete(key))
     }
     const log = await reading
 
-    const path = relative(this.root, file).split(sep).join('/')
-    // macOS may hand back a name in another Unicode form than git stores.
-    const name = log.changes.has(path) ? path : path.normalize('NFC')
-    const all = historyOf(log, name).map(at => log.commits[at]!)
+    const { found, made } = historyOf(log, committedName(log, path, state.ignoreCase))
+    const all = found.map(at => log.commits[at]!)
     // Git shows the oldest commits of a shallow clone as if they had created
     // every file. Whether they touched this one at all, nobody can tell.
     const edge = all.findIndex(commit => state.shallow.has(commit.hash))
-    if (edge === -1) return { commits: all, hidden: 'nothing' }
-    return {
-      commits: all.filter(commit => !state.shallow.has(commit.hash)),
-      hidden: edge === 0 ? 'all' : 'start'
+    if (edge !== -1) {
+      const commits = all.filter(commit => !state.shallow.has(commit.hash))
+      return { commits, sure: edge, hidden: 'shallow' }
     }
+    const moved = made.some(at => log.unsure.has(at))
+    const hidden = moved ? (state.partial ? 'partial' : 'large') : undefined
+    return { commits: all, sure: all.length, hidden }
   }
 
   async #current(): Promise<State> {
@@ -79,14 +87,14 @@ export class Repository {
 
   /** The state now, keeping what was read before when no commit was made. */
   async #read(before: Promise<State> | undefined): Promise<State> {
-    const [head, about, partial] = await Promise.all([
+    const [head, about, config = ''] = await Promise.all([
       optional(run(this.root, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'])),
       run(this.root, ['rev-parse', '--is-shallow-repository', '--git-path', 'shallow']),
       optional(
         run(this.root, [
           'config',
           '--get-regexp',
-          '^(extensions\\.partialclone|remote\\..*\\.promisor)$'
+          '^(extensions\\.partialclone|remote\\..*\\.promisor|core\\.ignorecase)$'
         ])
       )
     ])
@@ -97,7 +105,13 @@ export class Repository {
         : []
     const last = await before?.catch(() => undefined)
     if (last && last.head === head && last.shallow.size === shallow.length) return last
-    return { head, shallow: new Set(shallow), partial: partial !== undefined, logs: new Map() }
+    return {
+      head,
+      shallow: new Set(shallow),
+      partial: /^(?:extensions|remote)\./m.test(config),
+      ignoreCase: /^core\.ignorecase true$/m.test(config),
+      logs: new Map()
+    }
   }
 }
 
@@ -111,10 +125,17 @@ async function optional(output: Promise<string>): Promise<string | undefined> {
   }
 }
 
-/** Every file with an extension, wherever it is and however it is written. */
-function matching(extension: string): string {
-  const name = extension === '' ? '*' : `*.${extension.replace(/[^\p{L}\p{N}_-]/gu, '?')}`
-  return `:(top,glob,icase)**/${name}`
+/** The name git has for a file on disk. */
+function committedName({ files }: Log, path: string, ignoreCase: boolean): string {
+  if (files.has(path)) return path
+  // macOS may hand back a name in another Unicode form than git stores.
+  const composed = path.normalize('NFC')
+  if (files.has(composed) || !ignoreCase) return composed
+  // Renamed from `Post.md` to `post.md` in the Finder, which git does not
+  // notice there: nothing is left to commit, and the page had no dates.
+  const folded = composed.toLowerCase()
+  for (const name of files.keys()) if (name.toLowerCase() === folded) return name
+  return composed
 }
 
 const repositories = new Map<string, Repository>()

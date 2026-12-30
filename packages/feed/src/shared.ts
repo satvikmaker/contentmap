@@ -30,6 +30,9 @@ export function siteBase(url: string, what: string): URL {
 
 /** A link as the outside world needs it: absolute, and encoded. */
 export function absolute(url: string, base: URL | string, what: string): string {
+  // A document without the field, where no type was in the way: `undefined` is
+  // a URL to JavaScript, and `https://example.com/undefined` was in the file.
+  if (typeof url !== 'string') throw new Error(`${what}: ${JSON.stringify(url)} is not a URL`)
   try {
     return new URL(url, base).href
   } catch {
@@ -67,7 +70,10 @@ export function instant(value: DateLike, what: string): Date {
     )
   }
   const date = value instanceof Date ? value : new Date(value)
-  if (!(date instanceof Date) || Number.isNaN(date.getTime())) {
+  // JavaScript reads February 30 as March 2.
+  const [year, month, day] = typeof value === 'string' ? value.split(/[-T ]/, 3).map(Number) : []
+  const overflows = day !== undefined && day > new Date(Date.UTC(year!, month!, 0)).getUTCDate()
+  if (!(date instanceof Date) || Number.isNaN(date.getTime()) || overflows) {
     throw new Error(`${what}: ${String(value)} is not a valid date`)
   }
   return date
