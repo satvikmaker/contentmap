@@ -43,6 +43,8 @@ interface Session {
   builder: Builder
   /** Where the resolved config puts generated output. */
   generated?: string
+  /** The compilers using it. The last one to close closes the builder. */
+  compilers: Set<CompilerLike>
 }
 
 export class ContentmapWebpackPlugin {
@@ -67,6 +69,8 @@ export class ContentmapWebpackPlugin {
     const { watch = true, ...builderOptions } = this.#options
 
     const key = sessionKey(builderOptions)
+    /** The session this compiler uses, from its first compile on. */
+    let held: Session | undefined
 
     compiler.hooks.beforeCompile.tapPromise('contentmap', async () => {
       let session = ContentmapWebpackPlugin.#sessions.get(key)
@@ -87,7 +91,8 @@ export class ContentmapWebpackPlugin {
         builder.on(warnOnStderr)
         const created: Session = {
           builder,
-          started: Promise.resolve()
+          started: Promise.resolve(),
+          compilers: new Set()
         }
         created.started = (async () => {
           // Ask the resolver where output actually goes rather than recomputing
@@ -118,6 +123,8 @@ export class ContentmapWebpackPlugin {
         session = created
         ContentmapWebpackPlugin.#sessions.set(key, created)
       }
+      held = session
+      session.compilers.add(compiler)
       await session.started
 
       // Register the alias, as the Vite plugin and the Nuxt module do. webpack
@@ -137,9 +144,15 @@ export class ContentmapWebpackPlugin {
     })
 
     compiler.hooks.shutdown?.tapPromise('contentmap', async () => {
-      const session = ContentmapWebpackPlugin.#sessions.get(key)
-      ContentmapWebpackPlugin.#sessions.delete(key)
-      await session?.builder.close()
+      const session = held
+      held = undefined
+      if (!session) return
+      session.compilers.delete(compiler)
+      if (session.compilers.size > 0) return
+      if (ContentmapWebpackPlugin.#sessions.get(key) === session) {
+        ContentmapWebpackPlugin.#sessions.delete(key)
+      }
+      await session.builder.close()
     })
   }
 }
