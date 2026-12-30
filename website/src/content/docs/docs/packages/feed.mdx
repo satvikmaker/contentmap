@@ -12,7 +12,7 @@ Three [`afterBuild`](/contentmap/docs/guides/after-build/) hooks: `feed()`, `sit
 
 The [guide](/contentmap/docs/guides/feeds/) shows all three on a site. This page lists every option.
 
-All three take the site's full address as `url`. Links you return may be relative to it: `/blog/a` starts at the root of the host, and `blog/a` at the address itself, which matters for a site in a subpath such as `https://ada.github.io/blog`. An address that is not a website is refused when the config loads.
+All three take the site's full address as `url`. Links you return may be relative to it: `/blog/a` starts at the root of the host, and `blog/a` at the address itself, which matters for a site in a subpath such as `https://ada.github.io/blog`: `/` is the root of `ada.github.io` there, and an empty string is the site's own home page. An address that is not a website is refused when the config loads.
 
 ## `feed()`
 
@@ -41,7 +41,7 @@ A format's `url` is the address the file is served at, which the feed gives as i
 | `date` | `Date \| string` | When it was published. |
 | `updated` | `Date \| string` | When it last changed. Atom requires this or `date`. |
 | `summary` | `string` | Plain text. |
-| `content` | `string` | HTML. Relative links and images in it are made absolute. |
+| `content` | `string` | HTML, as `ctx.markdown()` returns it. Relative links and images in it are made absolute. |
 | `author` | `{ name, email?, url? }`, or several | |
 | `tags` | `string[]` | |
 | `image` | `string` | The main image. |
@@ -75,13 +75,14 @@ A link is `{ title, url, description?, content? }`. A section without links is l
 
 A mistake fails the build and names the page:
 
-- a URL that is not one, or a date that machines in two time zones would read differently
+- a URL that is missing or is not one, or a date that does not exist or that machines in two time zones would read differently
 - an item without a date or an author, or with an id that is not a URI, when an Atom feed is written
 
 A warning says what a reader would not see:
 
 - two items with the same id, or a page listed twice
-- a page on another host than the site's, which search engines ignore in its sitemap
+- a page that is not below the site's address, which search engines ignore in its sitemap
+- an item whose `content` has no HTML in it, and so is probably Markdown
 - `full` without a `content` on any link
 
 No file is written until every format of a feed is ready, so an error does not leave a new RSS feed beside an old Atom one.

@@ -76,7 +76,7 @@ export default defineConfig({
 
 That build writes six files into `public/`, which Next.js, Astro, Vite and Nuxt serve from the site's root. SvelteKit uses `static/`.
 
-Each hook takes a function that returns plain objects. Two collections in one feed, a filter, a page that is no document: they are ordinary code, checked against your collections' types. A document that already has the right field names, as `posts` has `title`, `url`, `date` and `tags` here, can be passed as it is; fields a hook does not know are ignored.
+Each hook takes a function that returns plain objects. Two collections in one feed, a filter, a page that is no document: they are ordinary code, checked against your collections' types. A document that already has the right field names, as `posts` has `title`, `url`, `date` and `tags` here, can be passed as it is; fields a hook does not know are ignored. Mind `content`: in a document it is the Markdown, which `llms()` wants, and `feed()` wants HTML. So the feed above replaces it.
 
 **Compute the URL once, in the transform.** Pages, feeds and the sitemap then read the same `post.url`, and cannot disagree.
 

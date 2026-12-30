@@ -32,7 +32,10 @@ export default defineConfig({
       url,
       title: 'Example blog',
       author: { name: 'Ada Lovelace' },
-      items: ctx => ctx.documents(posts), // title, url, date and summary, by name
+      items: ctx =>
+        ctx
+          .documents(posts)
+          .map(({ title, url, date, summary }) => ({ title, url, date, summary })),
       rss: 'public/feed.xml',
       atom: 'public/atom.xml',
       json: 'public/feed.json'
@@ -52,6 +55,8 @@ export default defineConfig({
 ```
 
 Each hook takes one function that returns plain objects, so `map`, `filter` and several collections in one feed are ordinary code, typed by your config.
+
+To put whole posts in the feed, give each item a `content` in HTML: what `ctx.markdown()` returned in the transform. The `content` field of a document is its Markdown, which is what `llms()` wants and a feed reader shows as it is.
 
 ## What it takes care of
 

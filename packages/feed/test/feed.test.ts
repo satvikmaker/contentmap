@@ -294,6 +294,20 @@ describe('feed()', () => {
     expect(warnings).toEqual([expect.stringContaining('two items have the id https://example.com')])
   })
 
+  it('warns when the content is Markdown', async () => {
+    const { warnings } = await render([
+      post({ content: '# Hello\n\nIt is **new**, a < b.' }),
+      post({ url: '/b', content: 'Text' }),
+      post({ url: '/c', content: '<p>Text</p>' }),
+      post({ url: '/d', content: '' })
+    ])
+    expect(warnings).toEqual([
+      expect.stringContaining(
+        'content` of https://example.com/blog/hello and of 1 more has no HTML'
+      )
+    ])
+  })
+
   it('keeps the path of a site that is not at the root', async () => {
     const { files } = await run(
       feed({

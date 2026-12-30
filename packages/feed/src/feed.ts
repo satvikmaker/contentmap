@@ -47,7 +47,8 @@ export interface FeedItem {
   summary?: string | undefined
   /**
    * The whole item, as HTML. Links and images in it are made absolute, since a
-   * feed reader shows it away from the site.
+   * feed reader shows it away from the site. The `content` of a document is its
+   * Markdown: pass what `ctx.markdown()` returned.
    */
   content?: string | undefined
   /** Defaults to the feed's `author`. */
@@ -169,6 +170,7 @@ export function feed(options: FeedOptions): AfterBuildHook {
     // items of one day keep the order they came in.
     const items = all.sort((a, b) => when(b) - when(a)).slice(0, limit)
     warnOnRepeated(ctx, items)
+    warnOnMarkdown(ctx, items)
 
     const newest = Math.max(
       ...items.map(item => (item.updated ?? item.date)?.getTime() ?? -Infinity)
@@ -253,6 +255,20 @@ function warnOnRepeated(ctx: AfterBuildContext, items: readonly Item[]): void {
     }
     seen.add(id)
   }
+}
+
+/**
+ * A document's own `content` is its Markdown, and passing the document as it
+ * is puts that where readers expect HTML: one paragraph, with the `#` and `**`
+ * in it. Anything a renderer returns has a tag.
+ */
+function warnOnMarkdown(ctx: AfterBuildContext, items: readonly Item[]): void {
+  const bare = items.filter(({ content }) => content?.trim() && !/<[a-z]/i.test(content))
+  if (bare.length === 0) return
+  const more = bare.length > 1 ? ` and of ${bare.length - 1} more` : ''
+  ctx.logger.warn(
+    `feed: the \`content\` of ${bare[0]!.url}${more} has no HTML in it. If it is Markdown, pass what \`ctx.markdown()\` returned, or leave it out.`
+  )
 }
 
 const RENDER: Record<(typeof FORMATS)[number], (channel: Channel) => string> = { rss, atom, json }
