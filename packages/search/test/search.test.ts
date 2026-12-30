@@ -499,6 +499,64 @@ export default defineConfig({
       })
     ])
   })
+
+  fixtureTest('takes a field whose values are not all of one type', async ({ fixture }) => {
+    // YAML reads `version: 2` as a number and `version: 2.1.0` as text. The
+    // first value decided the type of the field, and Orama refused the first
+    // document with another: the build failed, naming no document, and
+    // `schema: { version: 'string' }` did not help.
+    await fixture.write(
+      'contentmap.config.ts',
+      `import { defineConfig, defineCollection } from ${JSON.stringify(CORE)}
+import { orama } from ${JSON.stringify(SEARCH)}
+import { z } from 'zod'
+const schema = z.looseObject({ title: z.string() })
+const notes = defineCollection({ directory: 'content/notes', include: '*.md', schema })
+const posts = defineCollection({ directory: 'content/posts', include: '*.md', schema })
+const collections = { notes, posts }
+export default defineConfig({
+  collections,
+  afterBuild: orama({ collections: [notes, posts], fields: ['title', 'version', 'tags', 'rank', 'author'], store: ['version', 'tags', 'order'], schema: { rank: 'string' }, out: 'public/orama.json' })
+})
+`
+    )
+    await fixture.write(
+      'content/notes/a.md',
+      '---\ntitle: One\nversion: 2\ntags: [2024, null]\nrank: 7\norder: 1\nauthor: Ann\n---\n'
+    )
+    await fixture.write(
+      'content/posts/b.md',
+      '---\ntitle: Two\nversion: 2.1.0\ntags: coast\nrank: high\norder: first\nauthor: { name: Bo }\n---\n'
+    )
+    const warnings: string[] = []
+    const builder = createBuilder({ root: fixture.dir })
+    builder.on(event => {
+      if (event.type === 'log' && event.level === 'warn') warnings.push(event.message)
+    })
+    const result = await builder.build()
+    expect(result.diagnostics.filter(d => d.severity === 'error')).toEqual([])
+    // One of its values has no text to search, so the field is left out.
+    expect(warnings).toEqual([expect.stringContaining('`author`')])
+
+    const { restore } = await import('@orama/plugin-data-persistence')
+    const { search } = await import('@orama/orama')
+    const db = await restore('json', await fixture.read('public/orama.json'))
+    const found = async (term: string) =>
+      (await search(db, { term } as never)).hits.map(hit => hit.document)
+    // Searched as text, and handed back as it was written.
+    const a = { id: 'notes/a', collection: 'notes', version: 2, tags: [2024, null], order: 1 }
+    const b = {
+      id: 'posts/b',
+      collection: 'posts',
+      version: '2.1.0',
+      tags: 'coast',
+      order: 'first'
+    }
+    expect(await found('2024')).toEqual([a])
+    expect(await found('7')).toEqual([a])
+    expect(await found('coast')).toEqual([b])
+    expect(await found('high')).toEqual([b])
+  })
 })
 
 describe('pagefind', () => {
