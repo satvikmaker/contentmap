@@ -70,7 +70,10 @@ export function instant(value: DateLike, what: string): Date {
     )
   }
   const date = value instanceof Date ? value : new Date(value)
-  if (!(date instanceof Date) || Number.isNaN(date.getTime())) {
+  // JavaScript reads February 30 as March 2.
+  const [year, month, day] = typeof value === 'string' ? value.split(/[-T ]/, 3).map(Number) : []
+  const overflows = day !== undefined && day > new Date(Date.UTC(year!, month!, 0)).getUTCDate()
+  if (!(date instanceof Date) || Number.isNaN(date.getTime()) || overflows) {
     throw new Error(`${what}: ${String(value)} is not a valid date`)
   }
   return date

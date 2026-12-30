@@ -235,9 +235,13 @@ describe('feed()', () => {
       else process.env['TZ'] = before
     }
     // Read in the time zone of the build machine, so not a date at all here.
-    for (const date of ['2026-01-02 09:00', 'Jan 2, 2026', new Date('nope'), '2026-13-01']) {
+    const wrong = ['2026-01-02 09:00', 'Jan 2, 2026', new Date('nope'), '2026-13-01']
+    // A typo, and March 2 to JavaScript.
+    wrong.push('2026-02-30', '2026-02-29T10:00:00+02:00')
+    for (const date of wrong) {
       await expect(render([post({ date })])).rejects.toThrow(/blog\/hello.*(date|valid)/)
     }
+    await render([post({ date: '2028-02-29' })])
   })
 
   it('refuses what Atom does not allow, and writes nothing then', async () => {
