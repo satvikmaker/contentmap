@@ -161,7 +161,7 @@ describe('mdx', () => {
     const hint = note(result, 'posts.body')?.hint ?? ''
     expect(hint).not.toContain('keeps working')
     expect(hint).toContain('next-contentlayer2')
-    expect(hint).toContain("getMDXComponent` from `mdx-bundler/client`")
+    expect(hint).toContain('getMDXComponent` from `mdx-bundler/client`')
     expect(hint).toContain('`run()` from @mdx-js/mdx')
     // Neither is a dependency of a contentlayer project; mdx-bundler came
     // with contentlayer2 and goes when it is uninstalled.
@@ -308,11 +308,16 @@ describe('validation policies', () => {
     // anything else, `'skip'` included, printed the problem and skipped the
     // document. It fell back to contentmap's default, failing the build.
     const result = migrate(
-      readFileSync(join(FIXTURES, 'skip-ignore', 'contentlayer.config.ts'), 'utf8').replace("'skip-ignore'", "'skip'"),
+      readFileSync(join(FIXTURES, 'skip-ignore', 'contentlayer.config.ts'), 'utf8').replace(
+        "'skip-ignore'",
+        "'skip'"
+      ),
       'contentlayer2'
     )
     expect(result.config).toContain("onValidationError: 'skip'")
-    expect(note(result, 'onMissingOrIncompatibleData')?.message).toContain("treats as `'skip-warn'`")
+    expect(note(result, 'onMissingOrIncompatibleData')?.message).toContain(
+      "treats as `'skip-warn'`"
+    )
   })
 })
 
@@ -435,13 +440,19 @@ describe('content-collections function schemas', () => {
     // Windows editors save CRLF. The layout looked for `{` then `\n`, found
     // `\r\n`, and put `content: z.string()` on the line with `{`.
     const path = join(FIXTURES, 'content-collections-function-schema', 'content-collections.ts')
-    const crlf = migrate(readFileSync(path, 'utf8').replace(/\r?\n/g, '\r\n'), 'content-collections', path)
+    const crlf = migrate(
+      readFileSync(path, 'utf8').replace(/\r?\n/g, '\r\n'),
+      'content-collections',
+      path
+    )
     expect(crlf.config).toBe(result.config.replace(/\r?\n/g, '\r\n'))
     expect(crlf.config).not.toMatch(/[^\r]\n/)
   })
 
   it('renames the parameter when it is not called z', () => {
-    expect(result.config).toContain('schema: z.object({ content: z.string(), text: z.string().min(1) })')
+    expect(result.config).toContain(
+      'schema: z.object({ content: z.string(), text: z.string().min(1) })'
+    )
     expect(result.config).not.toContain('zod.')
   })
 
@@ -492,7 +503,9 @@ describe('content-collections transform context', () => {
     )
     // Destructured, in a transform that was not async: it has to become one.
     expect(result.config).toContain('transform: async (note, { documents }) => ({')
-    expect(result.config).toContain('by: (await documents(authors)).find(a => a.id === note.author)?.name')
+    expect(result.config).toContain(
+      'by: (await documents(authors)).find(a => a.id === note.author)?.name'
+    )
   })
 
   it("hands cache()'s input to the function, which contentmap calls with nothing", () => {
@@ -546,21 +559,26 @@ export default defineConfig({ collections: [authors, posts] })
   it('says a transform declared elsewhere was not rewritten', () => {
     const result = single('withAuthor')
     const found = note(result, 'posts.transform')
-    expect(found?.message).toContain('`withAuthor` is declared outside the config and was carried over unchanged')
+    expect(found?.message).toContain(
+      '`withAuthor` is declared outside the config and was carried over unchanged'
+    )
     expect(found?.hint).toContain('Nothing inside that function was rewritten')
     expect(found?.hint).not.toContain('were rewritten for them')
   })
 
   it('says so when documents() is called where it cannot be awaited', () => {
-    const result = single('(doc, context) => ({ ...doc, all: [1].map(() => context.documents(authors)) })')
+    const result = single(
+      '(doc, context) => ({ ...doc, all: [1].map(() => context.documents(authors)) })'
+    )
     expect(result.config).toContain('[1].map(() => context.documents(authors))')
     expect(note(result, 'posts.transform')?.message).toContain('not async')
   })
 
   it('describes the context contentmap really passes', () => {
     const hint =
-      result.notes.find(n => n.collection === 'posts' && n.message.includes('context object is not the same'))
-        ?.hint ?? ''
+      result.notes.find(
+        n => n.collection === 'posts' && n.message.includes('context object is not the same')
+      )?.hint ?? ''
     expect(hint).not.toContain('`cache()` has no equivalent')
     expect(hint).toContain('`siblings()`')
     expect(hint).toContain('`cache()`')
