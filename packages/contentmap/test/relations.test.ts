@@ -866,6 +866,44 @@ describe('reference() dependency scope', () => {
     }
   )
 
+  fixtureTest('rebuilds when a document it went on without appears', async ({ fixture }) => {
+    // Only what was found was recorded, so a transform that catches the error
+    // and shows a fallback kept the fallback after the author was added.
+    await fixture.write(
+      'contentmap.config.ts',
+      `${head}
+const authors = defineCollection({
+  directory: 'authors', include: '*.yaml', schema: z.object({ name: z.string() })
+})
+const posts = defineCollection({
+  directory: 'posts', include: '*.md', schema: z.object({ title: z.string() }),
+  transform: async (doc, ctx) => ({
+    title: doc.title,
+    by: await ctx.resolve('authors', 'jane').then(a => a.name, () => 'Guest'),
+    next: await ctx.resolve('posts', 'b').then(p => p.title, () => 'The end')
+  })
+})
+export default defineConfig({ collections: { authors, posts } })`
+    )
+    await fixture.write('authors/zoe.yaml', 'name: Zoe')
+    await fixture.write('posts/a.md', '---\ntitle: A\n---\n')
+    const builder = createBuilder({ root: fixture.dir })
+    const first = () => builder.documentsOf('posts').find(d => d._meta.id === 'a')
+
+    await builder.build()
+    expect(first()).toMatchObject({ by: 'Guest', next: 'The end' })
+    expect((await builder.build()).cacheHits).toBe(2)
+
+    await fixture.write('authors/jane.yaml', 'name: Jane')
+    await builder.build()
+    expect(first()).toMatchObject({ by: 'Jane', next: 'The end' })
+    expect(await fixture.read('.contentmap/posts/a.js')).toContain('Jane')
+
+    await fixture.write('posts/b.md', '---\ntitle: B\n---\n')
+    await builder.build()
+    expect(first()).toMatchObject({ by: 'Jane', next: 'B' })
+  })
+
   fixtureTest('still rebuilds when the referenced document disappears', async ({ fixture }) => {
     await fixture.write(
       'contentmap.config.ts',

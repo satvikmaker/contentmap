@@ -1069,7 +1069,7 @@ export class Builder {
         }
         // A reference() or resolve() into its own collection.
         const own = byId(all).get(ref.id)
-        if (!own || (ref.digest !== 'exists' && selfDigest(own) !== ref.digest)) return true
+        if (refChanged(ref.digest, own, selfDigest)) return true
         continue
       }
 
@@ -1089,7 +1089,7 @@ export class Builder {
       // at all, and every document holding a reference was built again each
       // time.
       const found = entryIndex(target.entries).get(ref.id)
-      if (!found || (ref.digest !== 'exists' && found.emitKey !== ref.digest)) return true
+      if (refChanged(ref.digest, found, entry => entry.emitKey)) return true
     }
     return false
   }
@@ -1584,6 +1584,7 @@ export class Builder {
         const all = await this.#validatedDocuments(collection, config, diagnostics)
         const own = byId(all).get(id)
         if (!own) {
+          refs.push({ collection: collection.name, id, digest: 'missing' })
           throw new MissingReferenceError(
             collection.name,
             id,
@@ -1601,6 +1602,9 @@ export class Builder {
       const { name, result } = await targetOf(ref)
       const found = entryIndex(result.entries).get(id)
       if (!found) {
+        // For a transform that catches this and goes on without the document:
+        // adding it is a change to that one as well.
+        refs.push({ collection: name, id, digest: 'missing' })
         // Existence is checked for scalars AND lists. Contentlayer validates
         // only the scalar case and ships `// TODO also check for references in
         // lists`, so a broken list reference passes silently.
@@ -2274,6 +2278,23 @@ export class MissingReferenceError extends Error {
 
 const DRAFTS_LEFT_OUT =
   'and this build leaves drafts out. Publish it, or include drafts with `--drafts` (the `drafts` option in an integration).'
+
+/**
+ * Is what a transform got from `resolve()` or `reference()` out of date?
+ *
+ * `recorded` is the digest of an embedded document, `exists` for a bare
+ * reference, or `missing` for one that was not there.
+ */
+function refChanged<T>(
+  recorded: string,
+  found: T | undefined,
+  digest: (found: T) => string
+): boolean {
+  if (found === undefined || recorded === 'missing') {
+    return (found === undefined) !== (recorded === 'missing')
+  }
+  return recorded !== 'exists' && digest(found) !== recorded
+}
 
 const refKey = (collection: string, id: string): string => `${collection}\u0000${id}`
 
