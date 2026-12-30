@@ -532,31 +532,8 @@ function fieldType(
       })
       return 'z.unknown()'
     }
-    case 'reference': {
-      // `of: Post` inside Post. `ctx.documents()` on a transform's own
-      // collection is a cycle the build aborts on, so the general hint sent
-      // a self-reference straight into a failed build.
-      const target = resolveObject(file, prop(def, 'of'))
-      const own = target !== undefined && target === sink.self
-      const field = name.replace(/\[\]$/, '')
-      // contentlayer stored a reference as the target's `_id`, its path
-      // under the content directory, which is `_meta.filePath` here.
-      const lookup = name.endsWith('[]')
-        ? `(await ctx.siblings()).filter(other => doc.${field}?.includes(other._meta.filePath))`
-        : `(await ctx.siblings()).find(other => other._meta.filePath === doc.${field})`
-      sink.notes.push({
-        kind: 'review',
-        collection: sink.key,
-        subject: name,
-        message: 'became z.string() holding the referenced id',
-        hint: own
-          ? `It refers to this same type. Look it up among the other documents in transform: \`${lookup}\`. ` +
-            'Reading the collection itself through `ctx.documents()` is a cycle.'
-          : 'Resolve it in a transform with `ctx.documents("<collection>")`, which is how ' +
-            'contentmap does cross-collection references.'
-      })
-      return 'z.string()'
-    }
+    case 'reference':
+      return reference(file, prop(def, 'of'), sink, name)
     case 'image':
       sink.install.add('@contentmap/image')
       sink.notes.push({
@@ -600,6 +577,48 @@ function fieldType(
       return 'z.unknown()'
     }
   }
+}
+
+/** A reference to a document type, which contentlayer stored as the target's `_id`. */
+function reference(
+  file: ts.SourceFile,
+  of: ts.Expression | undefined,
+  sink: Sink,
+  name: string
+): string {
+  // `of: Post` inside Post. `ctx.documents()` on a transform's own
+  // collection is a cycle the build aborts on, so the general hint sent
+  // a self-reference straight into a failed build.
+  const target = resolveObject(file, of)
+  const own = target !== undefined && target === sink.self
+  const field = name.replace(/\[\]$/, '')
+  // The `_id` is the target's path under the content directory, which is
+  // `_meta.filePath` here.
+  const lookup = name.endsWith('[]')
+    ? `(await ctx.siblings()).filter(other => doc.${field}?.includes(other._meta.filePath))`
+    : `(await ctx.siblings()).find(other => other._meta.filePath === doc.${field})`
+  sink.notes.push({
+    kind: 'review',
+    collection: sink.key,
+    subject: name,
+    message: 'became z.string() holding the referenced id',
+    hint: own
+      ? `It refers to this same type. Look it up among the other documents in transform: \`${lookup}\`. ` +
+        'Reading the collection itself through `ctx.documents()` is a cycle.'
+      : 'Resolve it in a transform with `ctx.documents("<collection>")`, which is how ' +
+        'contentmap does cross-collection references.'
+  })
+  return 'z.string()'
+}
+
+/** Whether an expression is a `defineDocumentType()`, there or in the const it names. */
+function isDocumentType(file: ts.SourceFile, node: ts.Expression | undefined, depth = 0): boolean {
+  const inner = unwrap(node)
+  if (!inner || depth > 8) return false
+  if (ts.isIdentifier(inner)) {
+    return isDocumentType(file, declarationOf(file, inner.text)?.initializer, depth + 1)
+  }
+  return ts.isCallExpression(inner) && /^defineDocumentType\b/.test(text(inner.expression))
 }
 
 /** The element type of a `list`, which may be a field, a nested type, or several. */
@@ -649,7 +668,9 @@ function elementType(
   const object = resolveObject(file, of)
   if (!object)
     return report('list element type was not a plain object, so it became z.array(z.unknown())')
-  // A nested type named directly — `of: Tag` — rather than a field definition.
+  // A type named directly — `of: Tag` — rather than a field definition. When
+  // it is a document type, the list holds the ids of documents.
+  if (isDocumentType(file, of)) return reference(file, of, sink, `${name}[]`)
   if (prop(object, 'fields') !== undefined) return nestedObject(file, object, sink, name)
   return fieldType(file, object, sink, `${name}[]`)
 }

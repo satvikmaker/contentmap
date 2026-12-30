@@ -824,6 +824,34 @@ export default defineConfig({ content: [posts] })
 })
 
 describe('contentlayer', () => {
+  fixtureTest('a list of a document type holds references', async ({ fixture }) => {
+    // `of: Person` is a list of ids when Person is a document type. Taken for
+    // a nested type, it became a list of objects, and every document that
+    // named its editors failed the build.
+    const built = await migrateAndBuild(
+      fixture,
+      'contentlayer2',
+      `import { defineDocumentType, makeSource } from 'contentlayer2/source-files'
+const Person = defineDocumentType(() => ({
+  name: 'Person', filePathPattern: 'people/*.json', contentType: 'data',
+  fields: { name: { type: 'string', required: true } }
+}))
+const Post = defineDocumentType(() => ({
+  name: 'Post', filePathPattern: 'posts/*.json', contentType: 'data',
+  fields: { editors: { type: 'list', of: Person } }
+}))
+export default makeSource({ contentDirPath: 'content', documentTypes: [Post, Person] })
+`,
+      {
+        'content/people/ann.json': '{ "name": "Ann" }',
+        'content/posts/a.json': '{ "editors": ["people/ann.json"] }'
+      }
+    )
+    expect(built.errors, built.report).toBe(0)
+    expect(built.documents('posts')).toMatchObject([{ editors: ['people/ann.json'] }])
+    expect(note(built.result, 'posts.editors[]')?.message).toContain('referenced id')
+  })
+
   fixtureTest(
     'a resolver with its own `doc` inside still reads the document',
     async ({ fixture }) => {
