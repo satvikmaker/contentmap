@@ -1,7 +1,8 @@
 import { readFile, realpath, stat } from 'node:fs/promises'
-import { isBuiltin } from 'node:module'
+import { createRequire, isBuiltin } from 'node:module'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import type { ModuleCache } from 'jiti'
 import { cacheKey, digest as digestOf } from '../utils/digest.ts'
 
 /**
@@ -87,7 +88,8 @@ const evaluated = new Map<string, string>()
 export async function loadModule(path: string): Promise<LoadedModule> {
   const abs = isAbsolute(path) ? path : resolve(path)
   const source = await readFile(abs, 'utf8')
-  const deps = await scanDeps(abs, source)
+  const graph = await scanDeps(abs, source)
+  const deps = [...graph.keys()].filter(file => file !== abs).sort()
   const contents = await Promise.all(deps.map(readOrEmpty))
   const digest = cacheKey(source, ...contents)
   const depDigests = contents.map(content => cacheKey(content))
@@ -111,16 +113,17 @@ export async function loadModule(path: string): Promise<LoadedModule> {
   // A module already held in a different version cannot be re-imported
   // natively, so that load goes through jiti without its module cache.
   // Unchanged modules, the common case, stay native.
-  const stale = held.some(([file, now]) => {
-    const seen = evaluated.get(file)
-    return seen !== undefined && seen !== now
-  })
+  const outdated = new Set(
+    held
+      .filter(([file, now]) => evaluated.has(file) && evaluated.get(file) !== now)
+      .map(([file]) => file)
+  )
   const native = (mod: unknown): LoadedModule => {
     for (const [file, now] of held) if (!evaluated.has(file)) evaluated.set(file, now)
     return { value: unwrap(mod), deps, digest, loader: 'native' }
   }
 
-  if (!stale) {
+  if (outdated.size === 0) {
     try {
       // The config is meant to be loaded by URL; @vite-ignore stops Vite, when it
       // bundles this file into an Astro or SSR build, warning that it can't.
@@ -151,7 +154,38 @@ export async function loadModule(path: string): Promise<LoadedModule> {
     moduleCache: false,
     tryNative: false
   })
-  const mod: unknown = await jiti.import(abs, {})
+  // jiti compiles TypeScript itself, but hands plain JavaScript back to the
+  // runtime, whose registry still has the old module: after an edit to a
+  // `plugin.js` the config imports, the reload ran the old plugin. So those
+  // are compiled here, before what imports them, into the cache that jiti
+  // looks in first. What imports an outdated file is outdated as well.
+  //
+  // JSON it reads with `require`, which keeps files too.
+  const { cache: required } = createRequire(import.meta.url)
+  for (const file of deps) delete required[file]
+  const cache: ModuleCache = {}
+  const sources = new Map([[abs, source], ...deps.map((dep, i) => [dep, contents[i]!] as const)])
+  for (const [file, imports] of graph) {
+    if (imports.some(dep => outdated.has(dep))) outdated.add(file)
+    if (file === abs || !outdated.has(file) || !PLAIN_JS_RE.test(file)) continue
+    await jiti.evalModule(sources.get(file)!, {
+      filename: file,
+      cache,
+      async: true,
+      forceTranspile: true
+    })
+  }
+  const mod: unknown = await jiti.evalModule(source, {
+    filename: abs,
+    cache,
+    async: true,
+    ...(outdated.has(abs) && PLAIN_JS_RE.test(abs) ? { forceTranspile: true } : {})
+  })
+  // The rest may now be held by the runtime, imported by jiti or by a native
+  // attempt that failed further on.
+  for (const [file, now] of held) {
+    if (!outdated.has(file) && !evaluated.has(file)) evaluated.set(file, now)
+  }
   return { value: unwrap(mod), deps, digest, loader: 'jiti' }
 }
 
@@ -278,6 +312,9 @@ const EXTENSIONS = ['', '.ts', '.mts', '.js', '.mjs', '/index.ts', '/index.js']
 /** Files worth scanning for imports of their own; a JSON import has none. */
 const SCRIPT_RE = /\.(?:[cm]?[jt]s|[jt]sx)$/
 
+/** What jiti may leave to the runtime instead of compiling it. */
+const PLAIN_JS_RE = /\.[cm]?js$/
+
 /**
  * Collect local imports, transitively, so the watcher knows which
  * files should trigger a config reload. Regex rather than a real parser: this
@@ -288,19 +325,24 @@ const SCRIPT_RE = /\.(?:[cm]?[jt]s|[jt]sx)$/
  * `ctx.cache()`. Scanning one level deep left a helper imported by the
  * config's own imports out of it, so editing that helper kept every cached
  * result, and the watcher never saw the edit.
+ *
+ * Every file with what it imports, a file after its imports, so the entry is
+ * last.
  */
-async function scanDeps(entry: string, source: string): Promise<string[]> {
+async function scanDeps(entry: string, source: string): Promise<Map<string, string[]>> {
+  const graph = new Map<string, string[]>()
   const seen = new Set<string>([entry])
-  const queue: { file: string; source: string }[] = [{ file: entry, source }]
-  for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
-    for (const dep of await directDeps(next.file, next.source)) {
+  const visit = async (file: string, text: string): Promise<void> => {
+    const imports = await directDeps(file, text)
+    for (const dep of imports) {
       if (seen.has(dep)) continue
       seen.add(dep)
-      if (SCRIPT_RE.test(dep)) queue.push({ file: dep, source: await readOrEmpty(dep) })
+      await visit(dep, SCRIPT_RE.test(dep) ? await readOrEmpty(dep) : '')
     }
+    graph.set(file, imports)
   }
-  seen.delete(entry)
-  return [...seen].sort()
+  await visit(entry, source)
+  return graph
 }
 
 /** The local imports of one file, resolved to paths that exist. */
