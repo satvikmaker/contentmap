@@ -1016,11 +1016,14 @@ export default defineConfig({ collections: { tags, posts } })`)
 
     const first = await builder.build()
     expect(first.errors).toBe(1)
+    expect(first.scanned).toBe(4)
 
     await fixture.write('content/a.md', '---\ntitle: A2\n---\nbody')
     const second = await builder.build()
     expect(second.errors).toBe(1)
     expect(second.diagnostics[0]?.file).toBe('all.yaml')
+    // It was counted by what survived: "1 error in 3 documents".
+    expect(second.scanned).toBe(4)
   })
   fixtureTest('a failed record in a data file is tried again', async ({ fixture }) => {
     // Its file counted as built, because the other records were. Adding the

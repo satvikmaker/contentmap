@@ -138,6 +138,8 @@ export class Builder {
   /** Collections in progress, and the collections in progress each waits for. */
   #waits = new Map<string, Set<string>>()
   #scanned = 0
+  /** How many records each file held when it was read, for one that is reused. */
+  #recordsIn = new Map<string, number>()
   /** Absolute path -> collections whose documents asked to watch it. */
   #extraWatched = new Map<string, Set<string>>()
   /** Files declared by documents this build could not transform, with a collection. */
@@ -634,6 +636,7 @@ export class Builder {
     this.#previous.clear()
     this.#sourceDiagnostics.clear()
     this.#leftOut.clear()
+    this.#recordsIn.clear()
     this.#cleanRecords = new WeakMap()
     this.#emitStats = undefined
     this.#transformCache = undefined
@@ -787,7 +790,9 @@ export class Builder {
     // version would silently survive into the output.
     const reusable = new Set(collected.unchanged)
     const entries: StoreEntry[] = cached.filter(e => reusable.has(e.meta.filePath))
-    this.#scanned += entries.length
+    for (const file of collected.unchanged) {
+      this.#scanned += this.#recordsIn.get(refKey(collection.name, file)) ?? 0
+    }
 
     // Reused documents never re-register their assets, so readopt them or the
     // copier will delete files the emitted HTML still points at. The same holds
@@ -1939,7 +1944,10 @@ export class Builder {
     // `authors` to `authors[0]`, and every reference to it broke.
     const many = Array.isArray(parsed)
     const records = Array.isArray(parsed) ? parsed : [parsed]
-    if (count) this.#scanned += records.length
+    if (count) {
+      this.#scanned += records.length
+      this.#recordsIn.set(refKey(collection.name, file.relativePath), records.length)
+    }
     const meta = metaFor(file, collection.directory ?? '')
     const out: ParsedDocument[] = []
     const leftOut: string[] = []
