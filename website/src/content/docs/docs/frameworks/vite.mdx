@@ -236,7 +236,7 @@ export default defineConfig({
 
 ## Caveats
 
-- **Meta-frameworks are not built in CI.** The plugin uses only Vite's own hooks, and the SvelteKit path was exercised by migrating a real site ([svgl](/contentmap/docs/migrate/from-content-collections/#a-real-migration-svgl)), but no SvelteKit, SolidStart, Qwik, React Router, TanStack Start or Analog application is built on every commit.
+- **SolidStart, Qwik and Analog are not built in CI.** The plugin uses only Vite's own hooks, so it should work in them as it does in SvelteKit, React Router and TanStack Start, which are built on every change.
 - **Reloads are full-page.** See above.
 - **A config error stops Vite from starting, in dev too.** The plugin reads your contentmap config in Vite's `config` hook. Content errors are reported and the dev server keeps running; a config that does not load, or a collection that is not valid, is an exception at startup.
 - **You do not need the plugin.** `contentmap build && vite build` produces the same output. See [other setups](/contentmap/docs/frameworks/other/).

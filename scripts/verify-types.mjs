@@ -14,11 +14,15 @@
 //
 // Runs tsc against the tsconfig Next generates, because that is the strictest
 // configuration a mainstream framework imposes by default.
+//
+// Usage: node scripts/verify-types.mjs [path/to/node_modules/typescript]
 import { mkdtemp, mkdir, rm, writeFile, symlink } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
 
 const repo = resolve(import.meta.dirname, '..')
+/** Ours, or the one named: verify-majors.mjs runs this with TypeScript 6 and 7. */
+const tscBin = join(resolve(process.argv[2] ?? join(repo, 'node_modules/typescript')), 'bin/tsc')
 const root = await mkdtemp(join(repo, '.types-'))
 
 try {
@@ -88,11 +92,9 @@ try {
       `export const titles: string[] = cards.map(c => c.title)\n`
   )
 
-  const tsc = spawnSync(
-    process.execPath,
-    [join(repo, 'node_modules/typescript/bin/tsc'), '--noEmit', '-p', join(root, 'tsconfig.json')],
-    { encoding: 'utf8' }
-  )
+  const tsc = spawnSync(process.execPath, [tscBin, '--noEmit', '-p', join(root, 'tsconfig.json')], {
+    encoding: 'utf8'
+  })
 
   if (tsc.status === 0) {
     console.log('PASS  a user-shaped project type-checks against the built package')
@@ -128,12 +130,7 @@ try {
     await writeFile(file, code)
     const run = spawnSync(
       process.execPath,
-      [
-        join(repo, 'node_modules/typescript/bin/tsc'),
-        '--noEmit',
-        '-p',
-        join(root, 'tsconfig.json')
-      ],
+      [tscBin, '--noEmit', '-p', join(root, 'tsconfig.json')],
       { encoding: 'utf8' }
     )
     if (run.status !== 0) {
@@ -235,12 +232,7 @@ try {
   })
   const optionsTsc = spawnSync(
     process.execPath,
-    [
-      join(repo, 'node_modules/typescript/bin/tsc'),
-      '--noEmit',
-      '-p',
-      join(options, 'tsconfig.json')
-    ],
+    [tscBin, '--noEmit', '-p', join(options, 'tsconfig.json')],
     { encoding: 'utf8' }
   )
   if (optionsBuilt.status !== 0) {

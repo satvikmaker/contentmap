@@ -113,9 +113,9 @@ export default {
 
 - [`examples/webpack`](https://github.com/satvikmaker/contentmap/tree/main/examples/webpack) is built with `webpack --mode production` on every CI run. Its `afterBuild` hook writes `public/search.json`, and the build script checks that file was written during that build.
 - [`adapters.test.ts`](https://github.com/satvikmaker/contentmap/blob/main/packages/contentmap/test/adapters.test.ts) drives the plugin both ways: a one-off compile must throw on an invalid document, a watching one must report and carry on, and `afterBuild` must write what it writes under the CLI.
+- The same application is built with Rspack 1 and 2 ([`verify-majors.mjs`](https://github.com/satvikmaker/contentmap/blob/main/scripts/verify-majors.mjs)). Watch mode is tested with webpack only.
 
 ## Caveats
 
-- **Rspack is not tested.** The package README calls it a webpack and Rspack plugin and says the hooks are compatible; it uses only `beforeCompile` and `shutdown`. No Rspack build runs in CI, so treat Rspack support as unverified.
 - **Use the named export from CommonJS**, as above.
 - **You can skip the plugin.** `contentmap build && webpack` plus a `resolve.alias` entry for `contentmap/generated` gives the same result.

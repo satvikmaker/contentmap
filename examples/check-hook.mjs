@@ -12,7 +12,16 @@ const FILE = 'public/search.json'
 /** The title of `content/posts/unfinished.md`, in every example. */
 const DRAFT = 'Unfinished Draft'
 /** Where each framework puts the site it built. */
-const OUTPUT = { astro: 'dist', next: '.next', nuxt: '.output', vite: 'dist', webpack: 'dist' }
+const OUTPUT = {
+  astro: 'dist',
+  next: '.next',
+  nuxt: '.output',
+  'react-router': 'build',
+  sveltekit: '.svelte-kit/output',
+  'tanstack-start': 'dist',
+  vite: 'dist',
+  webpack: 'dist'
+}
 const app = basename(process.cwd())
 const [command] = process.argv.slice(2)
 

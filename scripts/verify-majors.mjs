@@ -1,5 +1,6 @@
 // A real production build on every framework major the integrations declare and
-// the example applications do not install.
+// the example applications do not install, and on the frameworks built on Vite
+// that our docs have a setup for. Also the types, on every TypeScript we declare.
 //
 // Usage: node scripts/verify-majors.mjs [vite@5 next@14 …]
 //
@@ -16,10 +17,108 @@ import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { cp, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { basename, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 
 const repo = resolve(import.meta.dirname, '..')
 const windows = process.platform === 'win32'
+
+const POSTS = `import { posts } from 'contentmap/generated'
+const cards = posts.select('title', 'slug').sortBy('date', 'desc').all()`
+const LIST = '<ul>{cards.map(post => <li key={post.slug}>{post.title}</li>)}</ul>'
+
+/** There is no Vite example, since a real `vite build` has a script of its own. */
+const VITE = {
+  'index.html': '<!doctype html><ul></ul><script type="module" src="/main.ts"></script>',
+  'main.ts': `${POSTS}
+for (const { title } of cards) document.querySelector('ul')!.append(title)
+`,
+  'vite.config.ts': `import { defineConfig } from 'vite'
+import { contentmap } from '@contentmap/vite'
+
+export default defineConfig({ plugins: [contentmap()] })
+`,
+  'tsconfig.json': JSON.stringify({
+    compilerOptions: {
+      module: 'preserve',
+      moduleResolution: 'bundler',
+      target: 'es2022',
+      lib: ['es2023', 'dom'],
+      strict: true,
+      skipLibCheck: true,
+      types: ['node']
+    },
+    include: ['vite.config.ts', 'contentmap.config.ts']
+  })
+}
+
+const SVELTEKIT = {
+  'src/app.html':
+    '<!doctype html><html><head>%sveltekit.head%</head><body>%sveltekit.body%</body></html>',
+  'src/routes/+page.js': 'export const prerender = true\n',
+  'src/routes/+page.svelte': `<script>
+${POSTS}
+</script>
+
+<ul>{#each cards as post (post.slug)}<li>{post.title}</li>{/each}</ul>
+`,
+  'vite.config.ts': `import { sveltekit } from '@sveltejs/kit/vite'
+import { defineConfig } from 'vite'
+import contentmap from '@contentmap/vite'
+
+export default defineConfig({
+  plugins: [contentmap(), sveltekit({ alias: { 'contentmap/generated': '.contentmap' } })]
+})
+`
+}
+const SVELTEKIT_2 = {
+  ...SVELTEKIT,
+  'svelte.config.js':
+    "export default { kit: { alias: { 'contentmap/generated': '.contentmap' } } }\n",
+  'vite.config.ts': SVELTEKIT['vite.config.ts'].replace(/sveltekit\(\{.*\}\)/, 'sveltekit()')
+}
+
+const REACT_ROUTER = {
+  'app/root.tsx': `import { Outlet, Scripts } from 'react-router'
+export default function App() {
+  return <html><body><Outlet /><Scripts /></body></html>
+}
+`,
+  'app/routes.ts': `import { index } from '@react-router/dev/routes'
+export default [index('home.tsx')]
+`,
+  'app/home.tsx': `${POSTS}
+export default function Home() { return ${LIST} }
+`,
+  'vite.config.ts': `import { reactRouter } from '@react-router/dev/vite'
+import { defineConfig } from 'vite'
+import contentmap from '@contentmap/vite'
+
+export default defineConfig({ plugins: [contentmap(), reactRouter()] })
+`
+}
+
+const TANSTACK_START = {
+  'src/router.tsx': `import { createRouter } from '@tanstack/react-router'
+import { routeTree } from './routeTree.gen'
+export const getRouter = () => createRouter({ routeTree })
+`,
+  'src/routes/__root.tsx': `import { createRootRoute, HeadContent, Outlet, Scripts } from '@tanstack/react-router'
+export const Route = createRootRoute({
+  component: () => <html><head><HeadContent /></head><body><Outlet /><Scripts /></body></html>
+})
+`,
+  'src/routes/index.tsx': `import { createFileRoute } from '@tanstack/react-router'
+${POSTS}
+export const Route = createFileRoute('/')({ component: () => ${LIST} })
+`,
+  'vite.config.ts': `import { defineConfig } from 'vite'
+import { tanstackStart } from '@tanstack/react-start/plugin/vite'
+import viteReact from '@vitejs/plugin-react'
+import contentmap from '@contentmap/vite'
+
+export default defineConfig({ plugins: [contentmap(), tanstackStart(), viteReact()] })
+`
+}
 
 const react = major => ({
   react: `^${major}`,
@@ -44,13 +143,50 @@ const rspack = major => ({
 const vite = major => ({
   example: 'vite',
   dependencies: { vite: `^${major}`, '@types/node': '^22', typescript: '^5.9.3' },
-  prepare: viteApp,
+  prepare: root => write(root, VITE),
   // Vite does not check the types of its config, and an editor does.
   build: [
     ['tsc', '--noEmit'],
     ['vite', 'build']
   ]
 })
+
+/** A framework on Vite, with the vite.config.ts of our docs. */
+const onVite = (example, files, dependencies) => ({
+  example,
+  integration: 'vite',
+  dependencies,
+  prepare: root => write(root, files),
+  build: [[example === 'react-router' ? 'react-router' : 'vite', 'build']]
+})
+const sveltekit = (major, dependencies) =>
+  onVite('sveltekit', major === 2 ? SVELTEKIT_2 : SVELTEKIT, {
+    '@sveltejs/kit': `^${major}`,
+    svelte: '^5',
+    ...dependencies
+  })
+const reactRouter = major =>
+  onVite('react-router', REACT_ROUTER, {
+    '@react-router/dev': `^${major}`,
+    '@react-router/node': `^${major}`,
+    'react-router': `^${major}`,
+    isbot: '^5',
+    vite: `^${major}`,
+    ...react(19)
+  })
+
+/** The types a user gets, checked by another compiler than the one that made them. */
+const typescript = major => async root => {
+  await mkdir(root, { recursive: true })
+  await writeFile(
+    join(root, 'package.json'),
+    JSON.stringify({ private: true, dependencies: { typescript: `^${major}` } })
+  )
+  await run('npm', INSTALL, root)
+  const compiler = join(root, 'node_modules/typescript')
+  await run(process.execPath, [join(repo, 'scripts/verify-types.mjs'), compiler], repo)
+  return await versionIn(root, 'typescript')
+}
 
 const APPS = {
   'vite@5': vite(5),
@@ -67,8 +203,23 @@ const APPS = {
   'astro@5': { example: 'astro', dependencies: { astro: '^5' }, build: [['astro', 'build']] },
   'astro@6': { example: 'astro', dependencies: { astro: '^6' }, build: [['astro', 'build']] },
   'rspack@1': rspack(1),
-  'rspack@2': rspack(2)
+  'rspack@2': rspack(2),
+  'sveltekit@2': sveltekit(2, { vite: '^7', '@sveltejs/vite-plugin-svelte': '^6' }),
+  'sveltekit@3': sveltekit(3, { vite: '^8', '@sveltejs/vite-plugin-svelte': '^7' }),
+  'react-router@7': reactRouter(7),
+  'react-router@8': reactRouter(8),
+  'typescript@6': typescript(6),
+  'typescript@7': typescript(7),
+  'tanstack-start': onVite('tanstack-start', TANSTACK_START, {
+    '@tanstack/react-start': '^1',
+    '@tanstack/react-router': '^1',
+    '@vitejs/plugin-react': '^6',
+    vite: '^8',
+    ...react(19)
+  })
 }
+
+const INSTALL = ['install', '--no-audit', '--no-fund', '--loglevel=error']
 
 /** Made by an earlier build or install of the example. */
 const SKIP = new Set(
@@ -104,7 +255,10 @@ try {
       for (let name = waiting.shift(); name !== undefined; name = waiting.shift()) {
         const started = Date.now()
         try {
-          const framework = await verify(name, APPS[name])
+          const app = APPS[name]
+          const framework = await (typeof app === 'function'
+            ? app(join(work, name))
+            : verify(name, app))
           console.log(`PASS  ${name} (${framework}, ${Math.round((Date.now() - started) / 1000)}s)`)
         } catch (error) {
           failures++
@@ -122,7 +276,7 @@ console.log(failures === 0 ? '\nall passed' : `\n${failures} failed`)
 process.exitCode = failures === 0 ? 0 : 1
 
 /** Build one application. Resolves to the framework version it had. */
-async function verify(name, { example, dependencies, prepare, build }) {
+async function verify(name, { example, integration = example, dependencies, prepare, build }) {
   // check-hook.mjs knows where the site is by the name of the directory.
   const root = join(work, name, example)
   const from = join(repo, 'examples', example)
@@ -143,14 +297,14 @@ async function verify(name, { example, dependencies, prepare, build }) {
       ...(example === 'next' ? {} : { type: 'module' }),
       dependencies: {
         contentmap: packed('contentmap'),
-        [`@contentmap/${example}`]: packed(`@contentmap/${example}`),
+        [`@contentmap/${integration}`]: packed(`@contentmap/${integration}`),
         zod: '^4.6.6',
         ...dependencies
       }
     })
   )
   await prepare?.(root)
-  await run('npm', ['install', '--no-audit', '--no-fund', '--loglevel=error'], root)
+  await run('npm', INSTALL, root)
   const check = join(repo, 'examples/check-hook.mjs')
   await run(process.execPath, [check, 'reset'], root)
   for (const [command, ...args] of build) {
@@ -158,8 +312,12 @@ async function verify(name, { example, dependencies, prepare, build }) {
   }
   await run(process.execPath, [check, 'verify'], root)
   const [framework] = Object.keys(dependencies)
-  return JSON.parse(await readFile(join(root, 'node_modules', framework, 'package.json'), 'utf8'))
-    .version
+  return await versionIn(root, framework)
+}
+
+async function versionIn(root, name) {
+  const manifest = join(root, 'node_modules', name, 'package.json')
+  return JSON.parse(await readFile(manifest, 'utf8')).version
 }
 
 async function plainNextConfig(root) {
@@ -170,33 +328,15 @@ async function plainNextConfig(root) {
   )
 }
 
-/** There is no Vite example, since a real `vite build` has a script of its own. */
-async function viteApp(root) {
+/** An application with no example: the content and the config of one that has. */
+async function write(root, files) {
   const astro = join(repo, 'examples/astro')
   await cp(join(astro, 'content'), join(root, 'content'), { recursive: true })
   await cp(join(astro, 'contentmap.config.ts'), join(root, 'contentmap.config.ts'))
-  const files = {
-    'index.html': '<!doctype html><ul></ul><script type="module" src="/main.ts"></script>',
-    'main.ts':
-      "import { posts } from 'contentmap/generated'\n" +
-      "for (const { title } of posts.all()) document.querySelector('ul')!.append(title)\n",
-    'vite.config.ts':
-      "import { defineConfig } from 'vite'\nimport { contentmap } from '@contentmap/vite'\n\n" +
-      'export default defineConfig({ plugins: [contentmap()] })\n',
-    'tsconfig.json': JSON.stringify({
-      compilerOptions: {
-        module: 'preserve',
-        moduleResolution: 'bundler',
-        target: 'es2022',
-        lib: ['es2023', 'dom'],
-        strict: true,
-        skipLibCheck: true,
-        types: ['node']
-      },
-      include: ['vite.config.ts', 'contentmap.config.ts']
-    })
+  for (const [path, text] of Object.entries(files)) {
+    await mkdir(dirname(join(root, path)), { recursive: true })
+    await writeFile(join(root, path), text)
   }
-  for (const [path, text] of Object.entries(files)) await writeFile(join(root, path), text)
 }
 
 function run(command, args, cwd) {
