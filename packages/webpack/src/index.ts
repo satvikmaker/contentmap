@@ -39,6 +39,8 @@ export interface WebpackPluginOptions extends BuilderOptions {
  * contentlayer unable to run at all once Turbopack arrived.
  */
 interface Session {
+  /** Its key among the sessions. */
+  id: string
   started: Promise<void>
   builder: Builder
   /** Where the resolved config puts generated output. */
@@ -59,6 +61,9 @@ export class ContentmapWebpackPlugin {
    */
   static #sessions = new Map<string, Session>()
 
+  /** Every compiler that has the plugin and is not closed, with its project. */
+  static #open = new Map<CompilerLike, string>()
+
   readonly #options: WebpackPluginOptions
 
   constructor(options: WebpackPluginOptions = {}) {
@@ -69,28 +74,33 @@ export class ContentmapWebpackPlugin {
     const { watch = true, ...builderOptions } = this.#options
 
     const key = sessionKey(builderOptions)
+    ContentmapWebpackPlugin.#open.set(compiler, key)
     /** The session this compiler uses, from its first compile on. */
     let held: Session | undefined
 
     compiler.hooks.beforeCompile.tapPromise('contentmap', async () => {
-      let session = ContentmapWebpackPlugin.#sessions.get(key)
+      // Whether webpack is watching, not which mode it is in. `mode` stood
+      // in for it, so `--mode development` passed invalid content with
+      // exit 0, and `--watch --mode production` never rebuilt.
+      const watching = compiler.watchMode === true
+      // Drafts for a dev server or `--watch`, as under `contentmap dev`. A
+      // bundle asked for in production mode has none, watched or not, nor has
+      // one made beside it: both read the same generated files.
+      const drafts = builderOptions.drafts ?? (watching && !isForProduction(key))
+      // Shared only by compilers that want the same of it. A production build
+      // started while a dev server is open would ship what that built, drafts
+      // and all, and pass on the invalid content a server only reports.
+      const id = JSON.stringify([key, drafts, watching])
+      let session = held ?? ContentmapWebpackPlugin.#sessions.get(id)
       if (!session) {
-        // Whether webpack is watching, not which mode it is in. `mode` stood
-        // in for it, so `--mode development` passed invalid content with
-        // exit 0, and `--watch --mode production` never rebuilt.
-        const watching = compiler.watchMode === true
-        const builder = createBuilder({
-          ...builderOptions,
-          // Drafts for a dev server or `--watch`, as under `contentmap dev`.
-          // A bundle asked for in production mode has none, watched or not.
-          drafts: builderOptions.drafts ?? (watching && compiler.options?.mode !== 'production')
-        })
+        const builder = createBuilder({ ...builderOptions, drafts })
         // Before the first build, so its warnings are reported too: a remote
         // collection served from its last fetch, and in watch mode a config
         // edit that failed to load or a rebuild that threw.
         builder.on(warnOnStderr)
         const created: Session = {
           builder,
+          id,
           started: Promise.resolve(),
           compilers: new Set()
         }
@@ -121,7 +131,7 @@ export class ContentmapWebpackPlugin {
           }
         })()
         session = created
-        ContentmapWebpackPlugin.#sessions.set(key, created)
+        ContentmapWebpackPlugin.#sessions.set(id, created)
       }
       held = session
       session.compilers.add(compiler)
@@ -144,16 +154,21 @@ export class ContentmapWebpackPlugin {
     })
 
     compiler.hooks.shutdown?.tapPromise('contentmap', async () => {
+      ContentmapWebpackPlugin.#open.delete(compiler)
       const session = held
       held = undefined
       if (!session) return
       session.compilers.delete(compiler)
       if (session.compilers.size > 0) return
-      if (ContentmapWebpackPlugin.#sessions.get(key) === session) {
-        ContentmapWebpackPlugin.#sessions.delete(key)
-      }
+      ContentmapWebpackPlugin.#sessions.delete(session.id)
       await session.builder.close()
     })
+
+    function isForProduction(project: string): boolean {
+      return [...ContentmapWebpackPlugin.#open].some(
+        ([other, its]) => its === project && other.options?.mode === 'production'
+      )
+    }
   }
 }
 

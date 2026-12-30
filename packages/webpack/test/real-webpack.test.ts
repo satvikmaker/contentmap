@@ -1,6 +1,6 @@
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { describe, expect } from 'vitest'
+import { describe, expect, vi } from 'vitest'
 import webpack, { type Compiler, type Configuration, type MultiCompiler } from 'webpack'
 import { fixtureTest, type Fixture } from '../../contentmap/test/helpers.ts'
 import { ContentmapWebpackPlugin, type WebpackPluginOptions } from '../src/index.ts'
@@ -87,6 +87,58 @@ describe('several compilers of one project', { timeout: 40_000 }, () => {
       expect(await edit(fixture, 'One open')).toBe(true)
     } finally {
       await close(second!)
+    }
+  })
+
+  // `[{ mode: 'development' }, { mode: 'production' }]` under `--watch`. They
+  // share one build, made for whichever compiled first, so the development
+  // bundle had its drafts shipped in the production one.
+  for (const order of [
+    ['development', 'production'],
+    ['production', 'development']
+  ] as const) {
+    fixtureTest(`leave drafts out of a production one, ${order[0]} first`, async ({ fixture }) => {
+      await seed(fixture)
+      await fixture.write('content/wip.md', '---\ntitle: Wip\ndraft: true\n---\nbody')
+      const compiler = webpack(order.map(mode => configFor(fixture, { name: mode, mode })))
+      try {
+        await watch(compiler)
+        expect(await index(fixture)).not.toContain('Wip')
+      } finally {
+        await close(compiler)
+      }
+    })
+  }
+
+  fixtureTest('do not hand a dev server’s drafts to a later build', async ({ fixture }) => {
+    await seed(fixture)
+    await fixture.write('content/wip.md', '---\ntitle: Wip\ndraft: true\n---\nbody')
+    const server = webpack(configFor(fixture, { name: 'dev', mode: 'development' }))
+    try {
+      await watch(server)
+      expect(await index(fixture)).toContain('Wip')
+      const build = webpack(configFor(fixture))
+      await run(build).finally(() => close(build))
+      expect(await index(fixture)).not.toContain('Wip')
+    } finally {
+      await close(server)
+    }
+  })
+
+  fixtureTest('fail a one-off build that a watching one would report', async ({ fixture }) => {
+    // Sharing the watching one's build, it shared its tolerance as well: the
+    // invalid post was missing from the bundle, and the build passed.
+    await seed(fixture)
+    await fixture.write('content/broken.md', '---\nheading: no title\n---\nbody')
+    const watching = webpack(configFor(fixture, { name: 'watching' }))
+    const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true)
+    try {
+      await watch(watching)
+      const build = webpack(configFor(fixture))
+      await expect(run(build).finally(() => close(build))).rejects.toThrow('broken.md')
+    } finally {
+      stderr.mockRestore()
+      await close(watching)
     }
   })
 })
