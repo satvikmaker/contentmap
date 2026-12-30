@@ -28,6 +28,7 @@ interface ViteServerLike {
   ws?: HotChannelLike
   hot?: HotChannelLike
   config?: { logger?: LoggerLike }
+  restart?(): Promise<void>
 }
 
 /** One environment's slice of the dev server: its graph, its runner, its channel. */
@@ -195,7 +196,8 @@ export function contentmap(options: ContentmapPluginOptions = {}): VitePluginLik
   let sessionKey: string | undefined
   let enabled = true
   let previewing = false
-  let held = false
+  /** The session this instance holds a reference to. */
+  let held: string | undefined
   /** Under `vite build --watch`, where one bundle ending is not the end. */
   let bundling = false
   /** Dev servers this instance is serving. Two while one of them restarts. */
@@ -292,9 +294,12 @@ export function contentmap(options: ContentmapPluginOptions = {}): VitePluginLik
         session = { builder, build: builder.build(), refs: 0, reported: false }
       }
       sessions.set(key, session)
-      if (!held) {
+      if (held !== key) {
+        // An inline plugin is this instance on both sides of a restart, and
+        // may come back with another session than it had.
+        await release()
         session.refs += 1
-        held = true
+        held = key
       }
       const result = await session.build
       // `vite build` fails on exactly what makes `contentmap build` exit 1.
@@ -343,6 +348,14 @@ export function contentmap(options: ContentmapPluginOptions = {}): VitePluginLik
       const unsubscribe = builder.on(event => {
         if (event.type !== 'build:end') return
         if (live) report(server.config?.logger, event.result)
+        // The alias was read when the server started, and only a new server
+        // reads it again. Until then every import leads to the directory the
+        // config used to name, which nothing writes to any more.
+        if (live && server.restart && builder.config?.output.dir !== generatedDir) {
+          server.config?.logger?.info('contentmap: output.dir changed, restarting the server')
+          void server.restart()
+          return
+        }
         if (event.result.errors === 0 && logging) {
           server.config?.logger?.info(
             `contentmap: ${event.result.documents} document(s) in ${Math.round(event.result.durationMs)}ms`
@@ -391,13 +404,14 @@ export function contentmap(options: ContentmapPluginOptions = {}): VitePluginLik
     // Reference-counted, because Vite 6+ runs a build per environment and so
     // calls this more than once. Tearing the builder down on the first would
     // abort work the remaining environments are still doing.
-    if (!held || !sessionKey) return
-    held = false
-    const session = sessions.get(sessionKey)
+    if (held === undefined) return
+    const key = held
+    held = undefined
+    const session = sessions.get(key)
     if (!session) return
     session.refs -= 1
     if (session.refs > 0) return
-    sessions.delete(sessionKey)
+    sessions.delete(key)
     await session.builder.close()
   }
 }
