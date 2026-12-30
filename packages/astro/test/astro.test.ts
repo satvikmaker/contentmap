@@ -4,6 +4,7 @@ import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { createServer as createVite } from 'vite'
 import { afterEach, beforeEach, describe, expect } from 'vitest'
 import { fixtureTest, type Fixture } from '../../contentmap/test/helpers.ts'
 import { contentmapLoader } from '../src/index.ts'
@@ -121,6 +122,36 @@ describe('the project directory', () => {
 })
 
 describe('dev', () => {
+  fixtureTest('does not watch files on their way into place', async ({ fixture }) => {
+    // With the watcher Astro really hands over, which is Vite's. Each generated
+    // file is written under another name and renamed; on Deno the watcher threw
+    // over the ones it was too late for, uncaught.
+    await seed(fixture)
+    const { watcher, close } = await createVite({
+      root: fixture.dir,
+      configFile: false,
+      logLevel: 'silent',
+      server: { middlewareMode: true, ws: false }
+    })
+    const seen: string[] = []
+    watcher.on('all', (_, path) => void seen.push(path))
+    const { context } = contextFor('posts', { watcher: watcher as never })
+    try {
+      await contentmapLoader({ root: fixture.dir }).load(context as never)
+      // One that stays, since the watcher is too late for most real ones.
+      const others = (): boolean => seen.some(path => path.endsWith('other.js'))
+      for (let tries = 0; tries < 20 && !others(); tries++) {
+        await fixture.write('.contentmap/posts/index.js.1.2.tmp', String(tries))
+        await fixture.write('.contentmap/posts/other.js', String(tries))
+        await until(others, 500)
+      }
+      expect(others()).toBe(true)
+      expect(seen.filter(path => path.endsWith('.tmp'))).toEqual([])
+    } finally {
+      await close()
+    }
+  })
+
   fixtureTest(
     'a re-sync rebuilds rather than storing the first build again',
     async ({ fixture }) => {

@@ -30,6 +30,7 @@ export interface AstroLoaderContext {
     on(event: string, cb: (path: string) => void): void
     off?(event: string, cb: (path: string) => void): void
     add?(paths: string | readonly string[]): void
+    unwatch?(paths: string | readonly string[]): void
   }
 }
 
@@ -223,6 +224,10 @@ export function contentmapLoader(options: AstroLoaderOptions = {}): ContentmapAs
     // `session.add`; a watcher Astro has just replaced gets everything again.
     // Tracked before listening: the watch handle is what classifies events.
     session.add = paths => watcher.add?.(paths)
+    // Generated files are written as `index.js.123.4.tmp` and renamed. For the
+    // watcher that is a file to watch which is gone by then, and on Deno that
+    // ended `astro dev`: "Cannot add property watcherUnusable".
+    watcher.unwatch?.(`${session.config.output.dir.replaceAll('\\', '/')}/**/*.tmp`)
     if (session.watched) session.add(session.watched.paths)
     else await track(session)
     const events = ['add', 'change', 'unlink'] as const

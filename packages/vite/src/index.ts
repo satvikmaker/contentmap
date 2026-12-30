@@ -126,6 +126,14 @@ export interface ContentmapPluginOptions extends BuilderOptions {
 }
 
 /**
+ * A file on its way into place: contentmap writes `index.js.123.4.tmp` and
+ * renames it. For Vite's watcher that is a file to watch which is gone by
+ * then, and on Deno that ended the dev server with "Cannot add property
+ * watcherUnusable, object is not extensible".
+ */
+const TEMPORARY = /\.\d+\.\d+\.tmp$/
+
+/**
  * What the `config` hook adds to the project's Vite config.
  *
  * Spelled out rather than `unknown`, which is not a Vite config: with it the
@@ -136,6 +144,7 @@ export interface ContentmapPluginOptions extends BuilderOptions {
 export interface ViteConfigAdditions {
   optimizeDeps: { exclude: string[] }
   resolve: { alias: Record<string, string> }
+  server?: { watch: { ignored: RegExp[] } }
 }
 
 export interface VitePluginLike {
@@ -247,9 +256,12 @@ export function contentmap(options: ContentmapPluginOptions = {}): VitePluginLik
       const runtime = resolveRuntime()
       if (runtime) alias['contentmap/runtime'] = runtime
 
+      // `watch: null` turns Vite's watcher off, and an object would turn it on.
+      const server = (userConfig as { server?: { watch?: unknown } } | undefined)?.server
       return {
         optimizeDeps: { exclude: ['contentmap/generated', 'contentmap/runtime'] },
-        resolve: { alias }
+        resolve: { alias },
+        ...(server?.watch === null ? {} : { server: { watch: { ignored: [TEMPORARY] } } })
       }
     },
 

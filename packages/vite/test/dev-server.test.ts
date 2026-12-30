@@ -91,6 +91,49 @@ async function moveOutput(fixture: Fixture, server: ViteDevServer, dir: string):
 }
 
 describe('a real dev server', { timeout: 60_000 }, () => {
+  fixtureTest('does not watch files on their way into place', async ({ fixture }) => {
+    // Each generated file is written under another name and renamed. On Deno,
+    // Vite's watcher threw over the ones it was too late for, uncaught.
+    await seed(fixture)
+    const seen: string[] = []
+    const server = await serve(fixture, {
+      configFile: false,
+      plugins: [contentmap()],
+      server: { port: 0, host: '127.0.0.1', watch: { ignored: '**/mine/**' } }
+    })
+    server.watcher.on('all', (_, path) => void seen.push(path))
+    try {
+      // One that stays, since the watcher is too late for most real ones.
+      await vi.waitFor(
+        async () => {
+          await fixture.write('.contentmap/posts/index.js.1.2.tmp', String(seen.length))
+          await fixture.write('mine/x.txt', String(seen.length))
+          await fixture.write('.contentmap/posts/other.js', String(Date.now()))
+          expect(seen.some(path => path.endsWith('other.js'))).toBe(true)
+        },
+        { timeout: 15_000, interval: 500 }
+      )
+      await edit(fixture, 'Edited')
+      expect(seen.filter(path => /\.tmp$|mine/.test(path))).toEqual([])
+    } finally {
+      await server.close()
+    }
+  })
+
+  fixtureTest('leaves a watcher off that was turned off', async ({ fixture }) => {
+    await seed(fixture)
+    const server = await serve(fixture, {
+      configFile: false,
+      plugins: [contentmap()],
+      server: { port: 0, host: '127.0.0.1', watch: null }
+    })
+    try {
+      expect(server.config.server.watch).toBeNull()
+    } finally {
+      await server.close()
+    }
+  })
+
   // Vite restarts its server when vite.config or an .env file changes, or on
   // `r`: it starts the next server, then closes the last one and its watcher.
   // The builder went on listening to the closed watcher, so no content edit
