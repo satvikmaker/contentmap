@@ -42,6 +42,53 @@ export async function validate(
   return { ok: true, value: result.value as Record<string, unknown> }
 }
 
+/**
+ * Validate a document whose body was put into `field` by us, not its author.
+ *
+ * A strict schema that does not declare the field refused every document, over
+ * a key that is not in any of the files. It is asked again without it. A
+ * schema that declares the field, and does not like this body, is not.
+ */
+export async function validateWithBody(
+  schema: StandardSchemaV1,
+  raw: Record<string, unknown>,
+  field: string | undefined
+): Promise<ValidationResult> {
+  const result = await validate(schema, raw)
+  if (result.ok || field === undefined || !(await refusesField(schema, field))) return result
+  delete raw[field]
+  return await validate(schema, raw)
+}
+
+const refusals = new WeakMap<object, Promise<boolean>>()
+
+/** Whether a schema accepts no value at all for `field`, and does not miss it. */
+function refusesField(schema: StandardSchemaV1, field: string): Promise<boolean> {
+  let refused = refusals.get(schema)
+  if (refused === undefined) {
+    refused = askAbout(schema, field)
+    refusals.set(schema, refused)
+  }
+  return refused
+}
+
+async function askAbout(schema: StandardSchemaV1, field: string): Promise<boolean> {
+  const described = inputJsonSchema(schema)
+  if (described !== undefined) {
+    return described['additionalProperties'] === false && !declaredFields(schema).includes(field)
+  }
+  // Not every validator can describe itself, but each one names the field.
+  const complains = async (input: Record<string, unknown>): Promise<boolean> => {
+    const result = await validate(schema, input)
+    return !result.ok && result.issues.some(issue => issue.path === field)
+  }
+  if (await complains({})) return false
+  for (const value of [undefined, '', 'text']) {
+    if (!(await complains({ [field]: value }))) return false
+  }
+  return true
+}
+
 function messageOf(error: unknown): string {
   return error instanceof Error && error.message !== '' ? error.message : String(error)
 }

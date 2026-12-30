@@ -17,7 +17,7 @@ import {
   type SourceFile
 } from './collect/read.ts'
 import { BODY_FIELD, resolveParser } from './parsers/index.ts'
-import { declaredFields, validate, type ValidationResult } from './validate/standard.ts'
+import { declaredFields, validateWithBody, type ValidationResult } from './validate/standard.ts'
 import { createTransformContext, isSkipSignal } from './render/index.ts'
 import {
   AssetNameCollisionError,
@@ -1477,7 +1477,9 @@ export class Builder {
     }
 
     const policy = config.onValidationError
-    const result = await this.#time('validate', () => validate(collection.schema, raw))
+    const result = await this.#time('validate', () =>
+      validateWithBody(collection.schema, raw, injectedBody)
+    )
     const draft = this.#isDraft(collection, result, raw, meta, diagnostics)
     const leaveOut = draft === true && !config.drafts
     this.#recordDrafts(collection.name, source, leaveOut ? [record.id] : [])
@@ -1591,8 +1593,14 @@ export class Builder {
         const records = this.#loaded.get(collection.name) ?? []
         const docs = await mapLimit(records, config.concurrency, async record => {
           const raw: Record<string, unknown> = copyPlain({ ...record.data })
-          if (record.body !== undefined && !(BODY_FIELD in raw)) raw[BODY_FIELD] = record.body
-          const result = await this.#time('validate', () => validate(collection.schema, raw))
+          let injectedBody: string | undefined
+          if (record.body !== undefined && !(BODY_FIELD in raw)) {
+            raw[BODY_FIELD] = record.body
+            injectedBody = BODY_FIELD
+          }
+          const result = await this.#time('validate', () =>
+            validateWithBody(collection.schema, raw, injectedBody)
+          )
           if (!result.ok) return undefined
           const meta = metaForRecord(record, collection)
           // Not reported here: the record itself is processed too, and is.
@@ -2039,7 +2047,9 @@ export class Builder {
       }
 
       const policy = config.onValidationError
-      const result = await this.#time('validate', () => validate(collection.schema, raw))
+      const result = await this.#time('validate', () =>
+        validateWithBody(collection.schema, raw, injectedBody)
+      )
 
       // Before anything about the document is reported. A draft left out is
       // allowed to be half written: failing a production build over it would
