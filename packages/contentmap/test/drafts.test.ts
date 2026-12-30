@@ -69,6 +69,21 @@ describe('a build', () => {
     })
   })
 
+  fixtureTest('a deleted draft is not offered for publishing', async ({ fixture }) => {
+    // The drafts that had gone were forgotten after the documents ran, so the
+    // page that still names one was told to publish a file that is not there.
+    await seed(
+      fixture,
+      CONFIG(`draft: doc => doc.draft,
+  transform: async (doc, ctx) => ({ ...doc, next: await ctx.reference('posts', 'wip') })`)
+    )
+    const builder = createBuilder({ root: fixture.dir })
+    const hints = async () => (await builder.build()).diagnostics.map(d => d.hint)
+    expect(await hints()).toEqual([expect.stringContaining('"wip" is a draft')])
+    await rm(join(fixture.dir, 'content/wip.md'))
+    expect(await hints()).toEqual(['1 document(s) in that collection.'])
+  })
+
   fixtureTest('a build beside a dev session does not take its drafts away', async ({ fixture }) => {
     // Both write one output directory. The session trusted that its index was
     // the one it had written, so after a `contentmap build` the draft was

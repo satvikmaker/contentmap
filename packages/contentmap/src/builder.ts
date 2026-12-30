@@ -767,14 +767,16 @@ export class Builder {
     const cached = cachedEntries
     const cacheHits = collected.unchanged.length
 
-    const parsedGroups = await mapLimit(collected.files, config.concurrency, async file =>
-      this.#processFile(file, collection, config, diagnostics, stack)
-    )
-
+    // Before any document runs: one that names a draft deleted since was told
+    // to publish it.
     this.#dropGoneDrafts(collection.name, [
       ...collected.files.map(f => f.relativePath),
       ...collected.unchanged
     ])
+
+    const parsedGroups = await mapLimit(collected.files, config.concurrency, async file =>
+      this.#processFile(file, collection, config, diagnostics, stack)
+    )
 
     const fresh = parsedGroups.flat()
     this.#replayDiagnostics(
@@ -1218,6 +1220,11 @@ export class Builder {
     const processed: string[] = []
     const reusedSources: string[] = []
 
+    this.#dropGoneDrafts(
+      collection.name,
+      loaded.records.map(record => metaForRecord(record, collection).filePath)
+    )
+
     // Validating and transforming records is CPU-bound, exactly like the file
     // path. How many requests a loader makes is the loader's own business.
     const results = await mapLimit(loaded.records, config.concurrency, async record => {
@@ -1261,7 +1268,6 @@ export class Builder {
       return await this.#processRecord(record, collection, config, diagnostics, stack)
     })
     this.#replayDiagnostics(collection.name, diagnostics, processed, reusedSources)
-    this.#dropGoneDrafts(collection.name, [...processed, ...reusedSources])
 
     for (const entry of results) if (entry) entries.push(entry)
     entries.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
