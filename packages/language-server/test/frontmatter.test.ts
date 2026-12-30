@@ -231,6 +231,22 @@ describe('checks', () => {
     ])
   })
 
+  fixtureTest('keeps to the schema of the collection', async ({ fixture }) => {
+    const { check, labels } = await edit(fixture.dir)
+    const text = VALID.replace('post', 'psot')
+    for (const to of ['https://example.com/s.json', './s.json', 'none']) {
+      const comment = `# yaml-language-server: $schema=${to}\n`
+      expect((await check(`---\n${comment}${text}---\n`)).lines).toEqual([
+        expect.stringMatching(/^4:6-10 Value is not accepted/)
+      ])
+      expect(await labels(`---\n${comment}kind: |\n---\n`)).toEqual(['post', 'note'])
+    }
+    expect((await check(`---\n$schema: ./s.json\n${text}---\n`)).lines).toEqual([
+      expect.stringMatching(/^4:6-10 Value is not accepted/),
+      '1:0-7 "$schema" is not in the schema and is discarded.'
+    ])
+  })
+
   fixtureTest('points at a field the build would drop, and fixes it', async ({ fixture }) => {
     const { check } = await edit(fixture.dir)
     const { found, lines, fixes } = await check(`---\n${VALID}tgas: [news]\nzebra: 1\n---\n`)

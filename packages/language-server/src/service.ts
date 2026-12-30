@@ -91,9 +91,13 @@ export class Frontmatter {
    * It keeps what it parsed by address and version, for good. An editor counts
    * from 1 again when a file is opened again, so a file that was changed in
    * between, as by a checkout, kept the marks of the text it had before.
+   *
+   * A `$schema` in it, in a field or in a comment for another YAML tool, would
+   * be used in place of the collection's, and be an error when it cannot be.
+   * So the service sees another word, of the same length.
    */
   #fresh({ uri }: TextDocument, text: string): TextDocument {
-    return TextDocument.create(uri, 'yaml', ++this.#asked, text)
+    return TextDocument.create(uri, 'yaml', ++this.#asked, text.replaceAll('$schema', NOT_SCHEMA))
   }
 
   async complete(document: TextDocument, position: Position): Promise<CompletionItem[]> {
@@ -214,7 +218,12 @@ export class Frontmatter {
     const text = region.yaml.getText()
     const problems = await this.#yaml.doValidation(this.#fresh(region.yaml, text), false)
     const report = (list: readonly Diagnostic[], severity: DiagnosticSeverity): Diagnostic[] =>
-      list.map(({ range, message }) => ({ range, message, severity, source: SOURCE }))
+      list.map(({ range, message }) => ({
+        range,
+        message: typeof message === 'string' ? message.replaceAll(NOT_SCHEMA, '$schema') : message,
+        severity,
+        source: SOURCE
+      }))
     // YAML that does not parse fails the build under every policy. What the
     // schema makes of the half that was read is noise until that is fixed.
     const syntax = problems.filter(
@@ -300,6 +309,8 @@ function insideText(yaml: string, offset: number): boolean {
   })
   return found
 }
+
+const NOT_SCHEMA = '\uff04schema'
 
 /** Not a real address: it carries which schema is meant to the function above. */
 const SCHEME = 'contentmap-schema:'
