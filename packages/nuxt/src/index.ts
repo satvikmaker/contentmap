@@ -30,7 +30,7 @@ export interface NuxtLike {
     dev?: boolean
     /** True during `nuxt prepare`: generate types, build nothing. */
     _prepare?: boolean
-    nitro: { typescript?: { tsConfig?: TsConfigLike } }
+    nitro: { typescript?: { tsConfig?: TsConfigLike }; externals?: { inline?: unknown[] } }
     typescript?: { tsConfig?: TsConfigLike }
   }
   hook(name: string, cb: (...args: never[]) => unknown): void
@@ -122,6 +122,12 @@ export function contentmapModule(options: NuxtModuleOptions = {}): ContentmapNux
       const nitroConfig = (nitroTs.tsConfig ??= {})
       const nitroCompiler = (nitroConfig.compilerOptions ??= {})
       nitroCompiler.paths = { ...nitroCompiler.paths, ...paths }
+
+      // In dev Nitro bundles what is under `server/` and imports the rest from
+      // disk, unwatched and once per process. A server route kept the content
+      // it had at startup, where the pages, which Vite serves, showed edits.
+      const externals = (nuxt.options.nitro.externals ??= {})
+      externals.inline = [...(externals.inline ?? []), generated]
 
       const result = await builder.build()
       // `nuxt build` fails on exactly what makes `contentmap build` exit 1.

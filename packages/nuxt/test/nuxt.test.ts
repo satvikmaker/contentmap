@@ -99,6 +99,22 @@ describe('watching', () => {
   }, 30_000)
 })
 
+describe('server routes', () => {
+  fixtureTest('have Nitro bundle the content, so that it watches it', async ({ fixture }) => {
+    // Nitro left the module out of its dev bundle and imported it from disk,
+    // which Node does once per process: a route for a feed or a sitemap went
+    // on serving what it had at startup, while the pages showed every edit.
+    await seed(fixture)
+    const { nuxt } = nuxtFor(fixture.dir, false)
+    const own = /some-package/
+    Object.assign(nuxt.options, { nitro: { externals: { inline: [own], trace: false } } })
+    await contentmapModule().setup({}, nuxt as never)
+    expect(nuxt.options.nitro).toMatchObject({
+      externals: { inline: [own, join(fixture.dir, '.contentmap')], trace: false }
+    })
+  })
+})
+
 // A misspelt key, kept with a warning under `onValidationError: 'skip'`.
 // `contentmap build` prints the warning; the integration printed nothing.
 const TYPO = '---\ntitel: Typo\n---\nbody'
