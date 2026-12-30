@@ -30,11 +30,11 @@ Running `contentmap` with no command prints the help and exits 1. `contentmap he
 | Flag | Applies to | Description |
 | --- | --- | --- |
 | `-c`, `--config <path>` | all but `init` | Config file, relative to the current directory. Without it, contentmap looks in the current directory for `contentmap.config.ts`, `.mts`, `.js` or `.mjs`, in that order, and never in a parent. |
-| `-o`, `--outdir <path>` | all but `init` | Output directory. Overrides `output.dir`. Resolved against the config's directory (or its `root`), not the current directory. |
-| `--cache-dir <path>` | `build`, `dev`, `check`, `clean` | Incremental cache location. Overrides `output.cacheDir`. Default `<outdir>/.cache`. |
+| `-o`, `--outdir <path>` | all but `init` | Output directory. Overrides `output.dir`. Relative to the current directory, as `--config` is. |
+| `--cache-dir <path>` | `build`, `dev`, `check`, `clean` | Incremental cache location. Overrides `output.cacheDir`. Relative to the current directory. Default `<outdir>/.cache`. |
 | `--clean` | `build`, `dev`, `check` | Remove the output at the start of every build, keeping the cache. |
 | `--concurrency <n>` | `build`, `dev`, `check` | Maximum parallel transforms. Default: the number of CPUs available. |
-| `--format <modules\|bundle\|both>` | `build`, `dev`, `check` | Overrides `output.format`. See [formats](/contentmap/docs/reference/configuration/#output-options). |
+| `--format <modules\|bundle>` | `build`, `dev`, `check` | Overrides `output.format`. See [formats](/contentmap/docs/reference/configuration/#output-options). |
 | `--on-validation-error <fail\|warn\|skip\|ignore>` | `build`, `dev`, `check` | Overrides `onValidationError`. |
 | `--drafts` | `build`, `dev`, `check` | Include [drafts](/contentmap/docs/guides/drafts/). Already the default for `dev`. Since 1.5.0. |
 | `--no-drafts` | `build`, `dev`, `check` | Leave drafts out. Already the default for `build` and `check`. Since 1.5.0. |

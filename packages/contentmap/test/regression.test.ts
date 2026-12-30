@@ -281,7 +281,7 @@ const schema = z.object({ title: z.string(), tag: z.string(), content: z.string(
 export default defineConfig({ collections: {
   posts: defineCollection({ ...files, schema }),
   cards: defineCollection({ ...files, schema, index: ['title'], format: 'bundle' }),
-  legacy: defineCollection({ ...files, schema, format: 'both' })
+  notes: defineCollection({ ...files, schema, format: 'modules' })
 } })`)
     )
     await fixture.write('content/a.md', '---\ntitle: A\ntag: news\n---\nbody A')
@@ -294,8 +294,7 @@ export default defineConfig({ collections: {
       "export declare const cards: Query<Card, keyof Card, keyof Card, Card['_meta']>"
     )
     expect(types).toContain('export declare const posts: Query<Post, keyof PostIndex>')
-    // `both` writes what `modules` writes.
-    expect(types).toContain('export declare const legacy: Query<Legacy, keyof LegacyIndex>')
+    expect(types).toContain('export declare const notes: Query<Note, keyof NoteIndex>')
     // The rows really are whole documents, which is what the type now says.
     const cards = await readFile(join(fixture.dir, '.contentmap/cards/index.js'), 'utf8')
     expect(cards).toContain('tag: "news"')
@@ -308,7 +307,7 @@ export default defineConfig({ collections: {
     expect(types).toContain(
       "export declare const posts: Query<Post, keyof Post, keyof Post, Post['_meta']>"
     )
-    expect(types).toContain('export declare const legacy: Query<Legacy, keyof LegacyIndex>')
+    expect(types).toContain('export declare const notes: Query<Note, keyof NoteIndex>')
   })
 
   fixtureTest('a single collection matching several files is an error', async ({ fixture }) => {
@@ -637,7 +636,8 @@ export default defineConfig({ collections: { posts } })`)
     )
     await fixture.write('content/a.md', '---\ntitle: A\n---\nbody')
 
-    expect((await createBuilder({ root: fixture.dir }).build()).errors).toBe(0)
+    const builder = createBuilder({ root: fixture.dir })
+    expect((await builder.build()).errors).toBe(0)
     await expect(readFile(join(fixture.dir, '.contentmap/files/og/a.txt'), 'utf8')).resolves.toBe(
       'x'
     )

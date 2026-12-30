@@ -497,12 +497,8 @@ export type HasUnserializable<T, Depth extends readonly unknown[] = []> = Depth[
 /**
  * `modules` writes one module per document behind a lazy index; `bundle`
  * inlines every document in the index.
- *
- * `both` is deprecated and will be removed in 2.0: it writes exactly what
- * `modules` writes. Setting it builds as `modules` and prints a
- * DeprecationWarning.
  */
-export type EmitFormat = 'modules' | 'bundle' | 'both'
+export type EmitFormat = 'modules' | 'bundle'
 
 export interface OutputOptions {
   dir?: string

@@ -206,7 +206,7 @@ The aliases are registered even when `isEnabled` returns false, so imports still
 | `outDir` | `string` | the config's `output.dir`, else `.contentmap` | Output directory, relative to the project root. |
 | `cacheDir` | `string` | the config's `output.cacheDir`, else `<outDir>/.cache` | Incremental cache location. |
 | `concurrency` | `number` | the config's `concurrency`, else available parallelism | Parallel transforms. |
-| `format` | `'modules' \| 'bundle'` | the config's `output.format`, else `'modules'` | Emit format. `'both'` is deprecated. |
+| `format` | `'modules' \| 'bundle'` | the config's `output.format`, else `'modules'` | Emit format. |
 | `clean` | `boolean` | the config's `output.clean`, else `false` | Remove output before building, keeping the cache. |
 | `onValidationError` | `'fail' \| 'warn' \| 'skip' \| 'ignore'` | the config's, else `'fail'` | What an invalid document does to the build. |
 | `drafts` | `boolean` | `true` under `vite dev`, else `false` | Include [drafts](/contentmap/docs/guides/drafts/). `undefined` keeps the default. Since 1.5.0. |
