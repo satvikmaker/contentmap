@@ -46,14 +46,19 @@ async function stderrOf(run: () => Promise<unknown>): Promise<string> {
 }
 
 const MARKER = 'CONTENTMAP_NEXT_BUILD'
-let marker: string | undefined
+const OPTIONS = 'CONTENTMAP_NEXT_OPTIONS'
+const inherited = new Map<string, string | undefined>()
 beforeEach(() => {
-  marker = process.env[MARKER]
-  delete process.env[MARKER]
+  for (const name of [MARKER, OPTIONS]) {
+    inherited.set(name, process.env[name])
+    delete process.env[name]
+  }
 })
 afterEach(() => {
-  if (marker === undefined) delete process.env[MARKER]
-  else process.env[MARKER] = marker
+  for (const [name, value] of inherited) {
+    if (value === undefined) delete process.env[name]
+    else process.env[name] = value
+  }
 })
 
 describe('a function next.config', () => {
@@ -448,6 +453,30 @@ describe('the dev process', () => {
   })
   afterEach(() => {
     process.env['NODE_ENV'] = env
+  })
+
+  fixtureTest('says when a restarted server has options it cannot apply', async ({ fixture }) => {
+    // Next 13 to 15 evaluate next.config in the CLI's process, which builds
+    // and watches, and again in the server they fork. Editing next.config
+    // restarts only the server, so `drafts: false` saved there did nothing
+    // until `next dev` was stopped, and nothing said so.
+    await seed(fixture)
+    const options = { root: fixture.dir, watch: false, logging: false }
+    await withContentmap({}, options)
+    // The fork: its parent is the process that built, and its environment a copy.
+    process.env[MARKER] = process.env[MARKER]!.replace(/^\d+/, String(process.ppid))
+    const environment = { ...process.env }
+    expect(await stderrOf(async () => withContentmap({}, { ...options }))).toBe('')
+
+    Object.assign(process.env, environment)
+    const changed = { ...options, drafts: false }
+    const output = await stderrOf(async () => {
+      // A server may evaluate its config more than once.
+      withContentmap({}, changed)
+      process.env[MARKER] = environment[MARKER]
+      withContentmap({}, changed)
+    })
+    expect(output.match(/stop `next dev` and start it again/g)).toHaveLength(1)
   })
 
   fixtureTest('leaves Ctrl-C to whoever owns the process', async ({ fixture }) => {

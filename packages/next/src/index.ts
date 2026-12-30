@@ -42,6 +42,9 @@ const started = new Map<string, Promise<BuildResult>>()
  */
 const MARKER = 'CONTENTMAP_NEXT_BUILD'
 
+/** The options that process built with, beside its marker. */
+const OPTIONS = 'CONTENTMAP_NEXT_OPTIONS'
+
 /**
  * Run contentmap alongside Next.
  *
@@ -90,12 +93,14 @@ export function withContentmap(nextConfig: object = {}, options: NextPluginOptio
   const builderOptions: BuilderOptions = { ...given, root }
   const key = given.config === undefined ? root : resolve(root, given.config)
 
-  const ready = shouldRun(key)
+  const optionsText = JSON.stringify(options)
+  const ready = shouldRun(key, optionsText)
     ? (started.get(key) ??
       (() => {
         // Before anything is awaited: Next takes what next.config set in the
         // environment once the module has evaluated, and passes it on.
         process.env[MARKER] = `${process.pid}:${key}`
+        process.env[OPTIONS] = optionsText
         const promise = run(builderOptions, { watch, logging })
         // Marked handled so a config nobody awaits cannot crash the process
         // with an unhandled rejection. Next awaits it, and sees the failure.
@@ -206,7 +211,7 @@ function projectDirectory(): string {
  * never built. Next forks its dev server with an IPC channel, which closes
  * when the parent exits, so an orphan is a child whose channel is gone.
  */
-function shouldRun(key: string): boolean {
+function shouldRun(key: string, options: string): boolean {
   const command = process.argv.slice(2).find(arg => !arg.startsWith('-'))
   if (command === 'start' || isCustomServer()) return false
   const isDev = process.env['NODE_ENV'] === 'development'
@@ -222,6 +227,16 @@ function shouldRun(key: string): boolean {
   ) {
     // Anything this worker starts in turn is covered too.
     process.env[MARKER] = `${process.pid}:${key}`
+    // Next 13 to 15 restart the server for an edit to next.config, but not
+    // the process above it, which is the one that builds and watches. Building
+    // here as well would have two watchers write one directory by turns.
+    if (isDev && process.env[OPTIONS] !== options) {
+      process.env[OPTIONS] = options
+      process.stderr.write(
+        'contentmap: warning: the options of withContentmap changed. ' +
+          'To apply them, stop `next dev` and start it again.\n'
+      )
+    }
     return false
   }
   return true
