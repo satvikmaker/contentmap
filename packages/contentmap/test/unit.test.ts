@@ -421,6 +421,26 @@ describe('runtime Query', () => {
     expect(q.sortBy('date', 'desc').ids()).toEqual(['a', 'b', 'd', 'c'])
   })
 
+  it('sorts around a value that has no order', () => {
+    // NaN is neither less nor greater, so the comparator contradicted itself
+    // and the rows around one were left as they were.
+    const sorted = (values: unknown[], direction?: 'asc' | 'desc') =>
+      collection<{ n: unknown; _meta: { id: string } }>(
+        values.map((n, i) => ({ n, _meta: { id: String(i) } })),
+        {}
+      )
+        .sortBy('n', direction)
+        .ids()
+        .join()
+    expect(sorted([3, Number.NaN, 1, 2, Number.NaN, 0])).toBe('5,2,3,0,1,4')
+    expect(sorted([3, Number.NaN, 1, 2, Number.NaN, 0], 'desc')).toBe('0,3,2,5,1,4')
+    const dates = ['2024', 'x', '2022', '2023', '2021'].map(date => new Date(date))
+    expect(sorted(dates)).toBe('4,2,3,0,1')
+    // Ties, so in the order they were in.
+    expect(sorted([null, undefined, null, undefined, 1])).toBe('4,0,1,2,3')
+    expect(sorted([undefined, null, 1, undefined], 'desc')).toBe('2,0,1,3')
+  })
+
   it('sorts null and undefined last', () => {
     const q = collection<Record<string, unknown>>(
       [

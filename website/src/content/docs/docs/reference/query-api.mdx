@@ -86,7 +86,7 @@ The object form compares with `===`, so it never matches a `Date`, an array or a
 sortBy<F extends I>(field: F, direction?: 'asc' | 'desc'): Query<T, K, I>
 ```
 
-Sorts by one field, ascending by default. Values are compared with `<`, which orders numbers and `Date`s by value and strings by UTF-16 code unit, so `'Zebra'` sorts before `'apple'`. `null` and `undefined` sort last in either direction.
+Sorts by one field, ascending by default. Values are compared with `<`, which orders numbers and `Date`s by value and strings by UTF-16 code unit, so `'Zebra'` sorts before `'apple'`. `null`, `undefined`, `NaN` and an invalid `Date` sort last in either direction.
 
 The sort is stable: rows that compare equal keep their previous order, which is the collection's `sort`, or id order. Chain two `sortBy` calls for a secondary key, the secondary first.
 

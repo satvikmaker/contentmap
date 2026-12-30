@@ -105,6 +105,17 @@ function same(a: unknown, b: unknown): boolean {
   return a === b || (a instanceof Date && b instanceof Date && a.getTime() === b.getTime())
 }
 
+/**
+ * Nothing, NaN or an invalid date, which have no place in an order. Said to be
+ * greater than everything and less than nothing, one of them left the rows
+ * around it unsorted.
+ */
+function isUnordered(value: unknown): boolean {
+  if (value === undefined || value === null) return true
+  const n = value instanceof Date ? value.getTime() : value
+  return n !== n
+}
+
 /** Identity lives in `_meta.id`; there is no synthetic top-level `id` field. */
 function idOf(row: Record<string, unknown>): string {
   return (row['_meta'] as { id: string }).id
@@ -138,9 +149,9 @@ function make<T, K extends keyof T, I extends keyof T, M>(state: State<T>): Quer
         const y = b[key]
         // A tie must be 0 both ways, or the stable sort may reorder it.
         if (same(x, y)) return 0
-        if (x === undefined || x === null) return 1
-        if (y === undefined || y === null) return -1
-        return (x < y ? -1 : 1) * sign
+        const last = isUnordered(x)
+        if (last || isUnordered(y)) return last ? (isUnordered(y) ? 0 : 1) : -1
+        return ((x as number) < (y as number) ? -1 : 1) * sign
       })
       return make({ ...state, rows })
     },
