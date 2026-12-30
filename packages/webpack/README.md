@@ -37,6 +37,8 @@ new ContentmapWebpackPlugin({ config: 'contentmap.config.ts' })
 
 Every [`BuilderOptions`](https://github.com/satvikmaker/contentmap#configuration) field is accepted.
 
+The config is looked for in webpack's [`context`](https://webpack.js.org/configuration/entry-context/#context), then in the directory webpack was started in. A relative `config` starts from the same places. Set `root` to use another directory.
+
 ## Links
 
 - [contentmap documentation](https://github.com/satvikmaker/contentmap#readme)

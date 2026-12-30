@@ -1,7 +1,8 @@
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { describe, expect, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, vi } from 'vitest'
 import webpack, { type Compiler, type Configuration, type MultiCompiler } from 'webpack'
+import { Builder } from '../../contentmap/src/index.ts'
 import { fixtureTest, type Fixture } from '../../contentmap/test/helpers.ts'
 import { ContentmapWebpackPlugin, type WebpackPluginOptions } from '../src/index.ts'
 
@@ -73,6 +74,77 @@ async function edit(fixture: Fixture, title: string): Promise<boolean> {
   }
   return false
 }
+
+describe('the project directory', { timeout: 40_000 }, () => {
+  // webpack asks for an absolute `context` so that a config works from any
+  // directory. The plugin looked in the current one all the same, so
+  // `webpack -c apps/web/webpack.config.js` found no contentmap config, or in
+  // a repository that has one at its root, the wrong one.
+  let cwd: string
+  beforeEach(() => {
+    cwd = process.cwd()
+  })
+  afterEach(() => process.chdir(cwd))
+
+  const build = async (configuration: Configuration): Promise<void> => {
+    const compiler = webpack(configuration)
+    await run(compiler).finally(() => close(compiler))
+  }
+  /** The app in `web`, with webpack started from the directory above it. */
+  const web = (fixture: Fixture, options: WebpackPluginOptions = {}): Configuration =>
+    configFor(fixture, {
+      context: join(fixture.dir, 'web'),
+      entry: join(fixture.dir, 'web/entry.js'),
+      options
+    })
+
+  fixtureTest('is webpack’s context', async ({ fixture }) => {
+    await seed(fixture, 'web')
+    await seed(fixture)
+    process.chdir(fixture.dir)
+    await build(web(fixture))
+    expect(await index(fixture, 'web/.contentmap')).toContain('"a"')
+    await expect(index(fixture)).rejects.toThrow('ENOENT')
+  })
+
+  fixtureTest('also for a relative `config`', async ({ fixture }) => {
+    await seed(fixture, 'web/settings')
+    await fixture.write('web/entry.js', 'console.log(1)\n')
+    process.chdir(fixture.dir)
+    await build(web(fixture, { config: 'settings/contentmap.config.ts' }))
+    expect(await index(fixture, 'web/settings/.contentmap')).toContain('"a"')
+  })
+
+  fixtureTest('is the current one where the context has no config', async ({ fixture }) => {
+    // `context: resolve(__dirname, 'src')` is in webpack's own documentation,
+    // with webpack started beside its config. Two of them are one project.
+    await seed(fixture)
+    process.chdir(fixture.dir)
+    const [client, server] = ['client', 'server'].map(name =>
+      configFor(fixture, { name, context: join(fixture.dir, 'src', name), options: {} })
+    )
+    await fixture.write('src/client/.keep', '')
+    await fixture.write('src/server/.keep', '')
+    const compiler = webpack([client!, server!])
+    const builds = vi.spyOn(Builder.prototype, 'build')
+    try {
+      await run(compiler)
+      expect(await index(fixture)).toContain('"a"')
+      expect(builds).toHaveBeenCalledTimes(1)
+    } finally {
+      builds.mockRestore()
+      await close(compiler)
+    }
+  })
+
+  fixtureTest('is said when there is none', async ({ fixture }) => {
+    await fixture.write('web/entry.js', 'console.log(1)\n')
+    process.chdir(fixture.dir)
+    await expect(build(web(fixture))).rejects.toThrow(
+      `No contentmap config found in ${join(fixture.dir, 'web')}, webpack's \`context\``
+    )
+  })
+})
 
 describe('one compiler run more than once', { timeout: 40_000 }, () => {
   // `compiler.run()` may be called again once it is done, as a build script

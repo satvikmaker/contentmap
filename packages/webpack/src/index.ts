@@ -1,6 +1,10 @@
+import { stat } from 'node:fs/promises'
+import { resolve } from 'node:path'
 import {
   BuildFailedError,
+  ConfigError,
   createBuilder,
+  findConfig,
   formatDiagnostics,
   type BuildResult,
   type Builder,
@@ -11,6 +15,8 @@ import {
 interface CompilerLike {
   /** Set by `compiler.watch()` — `--watch`, webpack-dev-server — before the first compile. */
   watchMode?: boolean
+  /** The directory webpack resolves the project's own paths from. */
+  context?: string
   options?: {
     mode?: string
     resolve?: { alias?: AliasLike }
@@ -63,8 +69,8 @@ export class ContentmapWebpackPlugin {
    */
   static #sessions = new Map<string, Session>()
 
-  /** Every compiler that has the plugin and is not closed, with its project. */
-  static #open = new Map<CompilerLike, string>()
+  /** Every compiler that has the plugin and is not closed, with its options. */
+  static #open = new Map<CompilerLike, BuilderOptions>()
 
   readonly #options: WebpackPluginOptions
 
@@ -75,8 +81,7 @@ export class ContentmapWebpackPlugin {
   apply(compiler: CompilerLike): void {
     const { watch = true, ...builderOptions } = this.#options
 
-    const key = sessionKey(builderOptions)
-    ContentmapWebpackPlugin.#open.set(compiler, key)
+    ContentmapWebpackPlugin.#open.set(compiler, builderOptions)
     /** The session this compiler uses, from its first compile on. */
     let held: Session | undefined
 
@@ -102,6 +107,8 @@ export class ContentmapWebpackPlugin {
     })
 
     compiler.hooks.beforeCompile.tapPromise('contentmap', async () => {
+      const root = await projectRoot(builderOptions, compiler.context)
+      const key = sessionKey(builderOptions, root)
       // Whether webpack is watching, not which mode it is in. `mode` stood
       // in for it, so `--mode development` passed invalid content with
       // exit 0, and `--watch --mode production` never rebuilt.
@@ -109,14 +116,14 @@ export class ContentmapWebpackPlugin {
       // Drafts for a dev server or `--watch`, as under `contentmap dev`. A
       // bundle asked for in production mode has none, watched or not, nor has
       // one made beside it: both read the same generated files.
-      const drafts = builderOptions.drafts ?? (watching && !isForProduction(key))
+      const drafts = builderOptions.drafts ?? (watching && !(await isForProduction(key)))
       // Shared only by compilers that want the same of it. A production build
       // started while a dev server is open would ship what that built, drafts
       // and all, and pass on the invalid content a server only reports.
       const id = JSON.stringify([key, drafts, watching])
       let session = held ?? ContentmapWebpackPlugin.#sessions.get(id)
       if (!session) {
-        const builder = createBuilder({ ...builderOptions, drafts })
+        const builder = createBuilder({ ...builderOptions, root, drafts })
         // Before the first build, so its warnings are reported too: a remote
         // collection served from its last fetch, and in watch mode a config
         // edit that failed to load or a rebuild that threw.
@@ -181,12 +188,49 @@ export class ContentmapWebpackPlugin {
       await release()
     })
 
-    function isForProduction(project: string): boolean {
-      return [...ContentmapWebpackPlugin.#open].some(
-        ([other, its]) => its === project && other.options?.mode === 'production'
-      )
+    /** Whether a compiler of this project, this one included, is in production mode. */
+    async function isForProduction(key: string): Promise<boolean> {
+      for (const [other, options] of ContentmapWebpackPlugin.#open) {
+        if (other.options?.mode !== 'production') continue
+        const root = await projectRoot(options, other.context).catch(() => undefined)
+        if (root !== undefined && sessionKey(options, root) === key) return true
+      }
+      return false
     }
   }
+}
+
+/**
+ * The directory contentmap works from, unless `root` says otherwise: webpack's
+ * `context`, which is what makes a webpack config work from any directory.
+ *
+ * Only where there is a config, though. A `context` of `src/` is as common,
+ * with contentmap.config.ts beside the webpack config, and then it is the
+ * directory webpack was started in, as it always was.
+ */
+async function projectRoot(options: BuilderOptions, context: string | undefined): Promise<string> {
+  const started = process.cwd()
+  if (options.root !== undefined) return resolve(options.root)
+  const { config } = options
+  const candidates = [...new Set([context ?? started, started])]
+  for (const dir of candidates) {
+    const found = config === undefined ? findConfig(dir) : stat(resolve(dir, config))
+    if (
+      await found.then(
+        () => true,
+        () => false
+      )
+    )
+      return dir
+  }
+  // One that was named fails to load by that name, which says it better.
+  if (config !== undefined) return candidates[0]!
+  const [first, second] = candidates
+  throw new ConfigError(
+    `No contentmap config found in ${first}, webpack's \`context\`` +
+      `${second === undefined ? '' : `, or in ${second}, where webpack was started`}. ` +
+      "Create one, or tell the plugin where yours is: `new ContentmapWebpackPlugin({ root: '/path/to/project' })`."
+  )
 }
 
 /**
@@ -208,8 +252,8 @@ function warnOnStderr(event: BuilderEvent): void {
  * irrelevant to which builder to share, or already reflected in the config the
  * builder resolves.
  */
-function sessionKey(options: BuilderOptions): string {
-  return JSON.stringify([options.root ?? process.cwd(), options.config ?? '', options.outDir ?? ''])
+function sessionKey(options: BuilderOptions, root: string): string {
+  return JSON.stringify([root, options.config ?? '', options.outDir ?? ''])
 }
 
 /** A build's errors and warnings, in the CLI's format. Nothing when it had none. */
