@@ -277,3 +277,36 @@ describe('several compilers of one project', { timeout: 40_000 }, () => {
     }
   })
 })
+
+describe('a changed output.dir', { timeout: 40_000 }, () => {
+  fixtureTest('is said to need webpack started again', async ({ fixture }) => {
+    // webpack keeps the alias it resolved with first. Bundles went on reading
+    // the old directory, which nothing writes any more, without a word.
+    await seed(fixture)
+    const compiler = webpack(configFor(fixture))
+    let output = ''
+    const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(chunk => {
+      output += String(chunk)
+      return true
+    })
+    try {
+      await watch(compiler)
+      expect(await edit(fixture, 'Before')).toBe(true)
+      expect(output).not.toContain('output.dir')
+
+      const moved = CONFIG.replace('{ collections:', "{ output: { dir: 'moved' }, collections:")
+      const end = Date.now() + 10_000
+      while (Date.now() < end && !output.includes('output.dir')) {
+        await fixture.write('contentmap.config.ts', moved)
+        await new Promise(resolve => setTimeout(resolve, 1_000))
+      }
+      expect(output).toContain('`output.dir` changed. Start webpack again')
+      await fixture.write('content/a.md', '---\ntitle: After\n---\nbody')
+      await vi.waitFor(async () => expect(await index(fixture, 'moved')).toContain('After'), 10_000)
+      expect(output.match(/`output\.dir` changed/g)).toHaveLength(1)
+    } finally {
+      stderr.mockRestore()
+      await close(compiler)
+    }
+  })
+})

@@ -153,8 +153,20 @@ export class ContentmapWebpackPlugin {
           if (watch && watching) {
             // A late subscriber is replayed the first build, reported above.
             let live = false
+            let told: string | undefined = created.generated
             builder.on(event => {
-              if (live && event.type === 'build:end') report(event.result)
+              if (!live || event.type !== 'build:end') return
+              report(event.result)
+              // webpack keeps the alias it first resolved with, and a plugin
+              // cannot start it again: all there is to do is say so.
+              const dir = builder.config?.output.dir
+              if (dir === told) return
+              told = dir
+              if (dir !== created.generated) {
+                process.stderr.write(
+                  'contentmap: warning: `output.dir` changed. Start webpack again to use the new directory.\n'
+                )
+              }
             })
             live = true
             await builder.watch()
