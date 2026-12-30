@@ -304,6 +304,22 @@ describe('checks', () => {
     }
   )
 
+  fixtureTest('says once and briefly that a text has the wrong form', async ({ fixture }) => {
+    const schema = `z.object({
+      url: z.url().optional(), email: z.email().optional(), day: z.iso.date().optional(),
+      slug: z.string().regex(/^[a-z]+$/).optional()
+    })`
+    const { check } = await edit(fixture.dir, { source: CONFIG('', '', schema) })
+    const right = 'url: https://example.com/a\nemail: a@example.com\nday: "2026-01-02"\nslug: a\n'
+    expect((await check(`---\n${right}---\n`)).found).toEqual([])
+    expect((await check('---\nurl: /about\nemail: a\nday: soon\nslug: A\n---\n')).lines).toEqual([
+      '1:5-11 Not a valid uri.',
+      '2:7-8 Not a valid email.',
+      '3:5-9 Not a valid date.',
+      '4:6-7 String does not match the pattern of "^[a-z]+$".'
+    ])
+  })
+
   fixtureTest('points at a field the build would drop, and fixes it', async ({ fixture }) => {
     const { check } = await edit(fixture.dir)
     const { found, lines, fixes } = await check(`---\n${VALID}tgas: [news]\nzebra: 1\n---\n`)

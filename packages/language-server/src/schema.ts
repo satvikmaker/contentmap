@@ -43,12 +43,16 @@ export async function documentSchema(match: Match): Promise<DocumentSchema> {
 }
 
 /**
- * Adjust a schema to how the YAML service writes what it inserts.
+ * Adjust a schema to how the YAML service writes what it inserts and reports.
  *
  * - A field that accepts anything, as a date does, was inserted as `date`
  *   without its colon.
  * - `default: []` was inserted as `tags: []`, which is what leaving the field
  *   out means. Without it, the service starts a list.
+ * - `z.url()` accepted `/about`: the service gives an address without a scheme
+ *   one before it looks for it.
+ * - `z.email()` has a pattern beside its format, and a wrong address had two
+ *   marks, the first with 120 characters of regular expression in it.
  */
 function tidy(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(tidy)
@@ -63,6 +67,11 @@ function tidy(value: unknown): unknown {
         Object.entries(inner as Json).map(([name, field]) => [name, typed(tidy(field))])
       )
     } else out[key] = tidy(inner)
+  }
+  const { format, pattern } = out
+  if (typeof format === 'string' && (pattern !== undefined || format === 'uri')) {
+    out['pattern'] = pattern ?? '^[A-Za-z][A-Za-z0-9+.-]*:'
+    out['patternErrorMessage'] = `Not a valid ${format}.`
   }
   return out
 }
