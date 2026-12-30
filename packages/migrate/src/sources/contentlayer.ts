@@ -176,6 +176,8 @@ interface Shape {
   bodyField: string
   typeField: string
   locals: Locals
+  /** Its date fields, each with how to read it from the document as an ISO string. */
+  dates: ReadonlyMap<string, (doc: string) => string>
   /** Whether the transform adds contentlayer's `type` field to each document. */
   carriesType?: boolean
 }
@@ -278,7 +280,14 @@ export function migrateContentlayer(file: ts.SourceFile): EmitPlan {
       notes.push(unfollowed(key, 'computedFields', computedExpr, 'transform'))
     }
 
-    const shape: Shape = { typeName, contentType, bodyField, typeField, locals }
+    const shape: Shape = {
+      typeName,
+      contentType,
+      bodyField,
+      typeField,
+      locals,
+      dates: datesOf(plan.fields)
+    }
     // contentlayer put the type name on every document, and code reads it —
     // a migrated starter's search index was identical but for this field.
     // Not when the config claims the name for itself, in either half: a
@@ -935,6 +944,8 @@ function rewriteDocument(
         replace(1, literal(shape.typeName), `${shape.typeField} -> '${shape.typeName}'`)
       } else if (first === shape.bodyField && shape.contentType !== 'data') {
         replace(1, body)
+      } else if (shape.dates.has(first) && !isMadeDate(node.parent)) {
+        replace(1, shape.dates.get(first)!(doc), `${first} -> its ISO string`)
       } else if (param !== doc) {
         replace(0, doc)
       }
@@ -985,6 +996,16 @@ function withoutListInternals(code: string): string {
     out = out.slice(0, edit.start) + edit.text + out.slice(edit.end)
   }
   return out
+}
+
+/** Whether a value is only wrapped, `new Date(doc.date)`, which takes a `Date` as well. */
+function isMadeDate(value: ts.Node): boolean {
+  const { parent } = value
+  return (
+    ts.isNewExpression(parent) &&
+    text(parent.expression) === 'Date' &&
+    parent.arguments?.length === 1
+  )
 }
 
 /** Whether an expression can evaluate to a call's result, and so to a promise. */
@@ -1052,6 +1073,7 @@ function legacyShape(shape: Shape): string[] {
     '    // What contentlayer passed to `resolve`, for resolvers kept exactly as written',
     `    const ${legacy} = {`,
     `      ...${doc},`,
+    ...[...shape.dates].map(([name, iso]) => `      ${propertyKey(name)}: ${iso(doc)},`),
     `      _id: ${ctx}.meta.filePath,`,
     '      _raw: {',
     `        sourceFilePath: ${ctx}.meta.filePath,`,
@@ -1309,6 +1331,27 @@ function contentDirExclude(
     // contentlayer accepted a file or a directory, so the glob covers both.
     return [trimmed, `${trimmed}/**`]
   })
+}
+
+/**
+ * The date fields of a type, each with how to read it as contentlayer had it.
+ *
+ * It made an ISO string of a date before any resolver ran, so they slice it,
+ * compare it, and put it in a feed as it is.
+ */
+function datesOf(fields: readonly Field[]): Shape['dates'] {
+  const out = new Map<string, (doc: string) => string>()
+  for (const { name, expression } of fields) {
+    const kind = /^z\.(?:(array)\(z\.)?coerce\.date\(\)/.exec(expression)
+    if (!kind) continue
+    const key = propertyKey(name)
+    const access = key === name ? `.${name}` : `[${key}]`
+    const read = `${access}${expression.endsWith('.optional()') ? '?' : ''}`
+    out.set(name, doc =>
+      kind[1] ? `${doc}${read}.map(date => date.toISOString())` : `${doc}${read}.toISOString()`
+    )
+  }
+  return out
 }
 
 /** Local names for the transform, never shadowing a top-level name it may read. */

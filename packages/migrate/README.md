@@ -31,6 +31,7 @@ It reads configs the way people write them — `computedFields: { ...shared }`, 
 | `doc._id`                 | `ctx.meta.filePath`  |
 | `doc.type`                | the type's name      |
 | `doc.body`                | the rebuilt body     |
+| `doc.date`, a date field  | its ISO string       |
 
 These are exact equivalents, which is what makes rewriting them automatically safe. A resolver that is not a single expression is called exactly as written, with an object in the shape contentlayer passed it, so it runs unchanged.
 

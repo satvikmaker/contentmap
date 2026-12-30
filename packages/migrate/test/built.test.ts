@@ -824,6 +824,52 @@ export default defineConfig({ content: [posts] })
 })
 
 describe('contentlayer', () => {
+  fixtureTest('hands a resolver its dates as strings', async ({ fixture }) => {
+    // contentlayer made an ISO string of every date before it ran a resolver.
+    // The report said a resolver got a document of the shape contentlayer
+    // gave it, and `doc.date.slice` was not a function.
+    const built = await migrateAndBuild(
+      fixture,
+      'contentlayer2',
+      `import { defineDocumentType, makeSource } from 'contentlayer2/source-files'
+const day = doc => doc.date.slice(0, 10)
+const Post = defineDocumentType(() => ({
+  name: 'Post',
+  filePathPattern: '*.yaml',
+  contentType: 'data',
+  fields: {
+    date: { type: 'date', required: true },
+    lastmod: { type: 'date' },
+    'seen-on': { type: 'list', of: { type: 'date' } }
+  },
+  computedFields: {
+    day: { type: 'string', resolve: day },
+    seen: { type: 'json', resolve: ({ 'seen-on': on }) => (on ?? []).map(date => date.slice(0, 4)) },
+    month: { type: 'string', resolve: post => post.date.slice(0, 7) },
+    year: { type: 'number', resolve: post => new Date(post.date).getUTCFullYear() },
+    modified: { type: 'string', resolve: post => post.lastmod || post.date },
+    edited: { type: 'string', resolve: post => post.lastmod?.slice(0, 10) }
+  }
+}))
+export default makeSource({ contentDirPath: 'content', documentTypes: [Post] })
+`,
+      {
+        'content/a.yaml': 'date: 2024-05-06\nseen-on: [2023-01-02]\n',
+        'content/b.yaml': 'date: 2024-05-06\nlastmod: 2024-06-07\n'
+      }
+    )
+    expect(built.errors, built.report).toBe(0)
+    const both = { day: '2024-05-06', month: '2024-05', year: 2024 }
+    expect(built.documents('posts')).toMatchObject([
+      { ...both, seen: ['2023'], modified: '2024-05-06T00:00:00.000Z', edited: undefined },
+      { ...both, seen: [], modified: '2024-06-07T00:00:00.000Z', edited: '2024-06-07' }
+    ])
+    // The field itself is a `Date`, as the report says; what already took
+    // either is left as it was written.
+    expect(built.documents('posts')[0]!['date']).toBeInstanceOf(Date)
+    expect(built.config).toContain('new Date(doc.date).getUTCFullYear()')
+  })
+
   fixtureTest('a list of a document type holds references', async ({ fixture }) => {
     // `of: Person` is a list of ids when Person is a document type. Taken for
     // a nested type, it became a list of objects, and every document that
