@@ -341,3 +341,34 @@ describe('an extension that renders headings', () => {
     expect(html).toBe('<h2 id="mine">Mine</h2>\n')
   })
 })
+
+describe('an id a heading has of its own', () => {
+  const ids = async (body: string) =>
+    [
+      ...String(await markdown().toHtml({ body, path: 'a', meta })).matchAll(/<h\d id="([^"]*)"/g)
+    ].map(match => match[1])
+
+  it('is not given to another heading, above or below', async () => {
+    expect(await ids('## Intro\n\n<h2 id="intro">Start</h2>\n\n## Intro')).toEqual([
+      'intro-1',
+      'intro',
+      'intro-2'
+    ])
+    // In a quote or a list, and when its text is on a line of its own.
+    expect(await ids('## Intro\n\n> <h2 id="intro">\n>\n> Start\n>\n> </h2>')).toEqual([
+      'intro-1',
+      'intro'
+    ])
+  })
+
+  it('does not count where it is only shown, or on something else', async () => {
+    const shown = '```html\n<h2 id="intro">\n```\n\n<!-- <h2 id="intro">x</h2> -->\n\n'
+    expect((await ids(`${shown}## Intro`)).at(-1)).toBe('intro')
+    // The usual way to keep an old link working leads to the same place.
+    expect(await ids('<a id="intro"></a>\n\n## Intro')).toEqual(['intro'])
+    expect(await ids('<h2 title=\' id="intro"\'>Start</h2>\n\n## Intro')).toEqual([
+      'start',
+      'intro'
+    ])
+  })
+})

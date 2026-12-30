@@ -118,6 +118,37 @@ export default defineConfig({ collections: { links } })`
     expect(result.diagnostics[0]?.message).toMatch(/^The schema threw: Invalid URL/)
   })
 
+  fixtureTest('fails that document when it is async as well', async ({ fixture }) => {
+    // zod tried without waiting first and dropped that promise. When it
+    // rejected, Node ended the process with an error that named no file.
+    await fixture.write(
+      'contentmap.config.ts',
+      config(`
+const links = defineCollection({
+  directory: 'content', include: '**/*.md',
+  schema: z.object({
+    title: z.string().transform(async title => {
+      globalThis.asked = (globalThis.asked ?? 0) + 1
+      if (title === 'Bad') throw new Error('no such page')
+      return title
+    })
+  })
+})
+export default defineConfig({ collections: { links } })`)
+    )
+    await fixture.write('content/good.md', '---\ntitle: Good\n---\n')
+    await fixture.write('content/bad.md', '---\ntitle: Bad\n---\n')
+    const result = await createBuilder({ root: fixture.dir }).build()
+    expect(result.documents).toBe(1)
+    expect(result.diagnostics).toMatchObject([
+      { code: 'CM_VALIDATION', file: 'bad.md', message: 'The schema threw: no such page' }
+    ])
+    // Once for each document: a transform may well fetch something.
+    const { asked } = globalThis as { asked?: number }
+    delete (globalThis as { asked?: number }).asked
+    expect(asked).toBe(2)
+  })
+
   fixtureTest('follows onValidationError, as any invalid document does', async ({ fixture }) => {
     await fixture.write('contentmap.config.ts', config(LINKS))
     await fixture.write('content/bad.md', '---\ntitle: Bad\nurl: nope\n---\n')

@@ -1,4 +1,4 @@
-import { htmlToPlain, slugify } from 'contentmap'
+import { htmlToHeadings, htmlToPlain, slugify } from 'contentmap'
 import type { Renderer, RenderInput } from 'contentmap'
 import { Marked, type MarkedExtension, type Token } from 'marked'
 
@@ -60,7 +60,7 @@ function create(options: MarkdownOptions): Marked {
     breaks: options.breaks ?? false,
     async: false
   })
-  const { renderer, hooks } = headingIdExtension()
+  const { renderer, hooks } = headingIdExtension(marked)
   const headingIds = options.headingIds ?? true
   // marked asks the renderer added last first, so this one goes in before the
   // extensions: one that renders headings itself is the one to ask. Its
@@ -101,13 +101,22 @@ function perCallOptions(value: unknown): MarkdownOptions & object {
   return value as MarkdownOptions
 }
 
-function headingIdExtension(): Required<Pick<MarkedExtension, 'renderer' | 'hooks'>> {
+function headingIdExtension(marked: Marked): Required<Pick<MarkedExtension, 'renderer' | 'hooks'>> {
   const seen = new Map<string, number>()
   return {
     hooks: {
       preprocess(source: string) {
         seen.clear()
         return source
+      },
+      // An id somebody gave a heading written as HTML is that heading's,
+      // wherever it is. `## Intro` above or below `<h2 id="intro">` had it
+      // too, and a link went to whichever came first.
+      processAllTokens(tokens) {
+        marked.walkTokens(tokens, token => {
+          if (token.type === 'html') for (const id of ownIds(token.raw)) seen.set(id, 0)
+        })
+        return tokens
       },
       // marked passes a heading written as HTML through as written, so it
       // has no id, and the TOC, which core reads from this HTML, linked it
@@ -116,7 +125,7 @@ function headingIdExtension(): Required<Pick<MarkedExtension, 'renderer' | 'hook
       // Code is escaped by now, so only real tags match.
       postprocess(html: string) {
         return html.replace(MARKUP, (whole, _text, depth?: string, attrs = '', inner = '') => {
-          if (depth === undefined || /\sid\s*=/i.test(attrs.replace(VALUE, '='))) return whole
+          if (depth === undefined || hasId(attrs)) return whole
           const text = htmlToPlain(inner)
           if (text === '') return whole
           return `<h${depth} id="${escapeAttr(uniqueSlug(text, seen))}"${attrs}>${inner}</h${depth}>`
@@ -201,6 +210,19 @@ const MARKUP = new RegExp(
 
 /** A quoted attribute value. */
 const VALUE = /=\s*(?:"[^"]*"|'[^']*')/g
+
+const hasId = (attributes: string): boolean => /\sid\s*=/i.test(attributes.replace(VALUE, '='))
+
+const HEADING_TAG = new RegExp(`^<h[1-6](\\s${ATTRIBUTES})>`, 'i')
+
+/** The ids headings have of their own in a piece of HTML, which may end inside one. */
+function ownIds(html: string): string[] {
+  if (!/<h[1-6]\s/i.test(html)) return []
+  return [...html.matchAll(MARKUP)].flatMap(([whole]) => {
+    const [tag, attributes = ''] = HEADING_TAG.exec(whole) ?? []
+    return hasId(attributes) ? htmlToHeadings(`${tag}x</h1>`).map(({ id }) => id) : []
+  })
+}
 
 function escapeAttr(value: string): string {
   return value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')

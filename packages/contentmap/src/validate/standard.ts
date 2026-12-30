@@ -24,7 +24,7 @@ export async function validate(
   try {
     // Sync fast path: arktype and valibot never return a promise, and awaiting
     // unconditionally would cost a microtask per document.
-    const pending = schema['~standard'].validate(input)
+    const pending = run(schema, input)
     result = pending instanceof Promise ? await pending : pending
   } catch (error) {
     // `z.string().transform(s => new URL(s))` throws on a bad value instead of
@@ -40,6 +40,32 @@ export async function validate(
     return { ok: false, issues: result.issues.map(toIssue) }
   }
   return { ok: true, value: result.value as Record<string, unknown> }
+}
+
+/**
+ * zod is asked through its own `safeParseAsync`.
+ *
+ * Its Standard Schema `validate` tries without waiting first, and starts over
+ * when a transform turns out to be async. So each of those ran twice for every
+ * document, and the promise of the first run was dropped: one that rejected
+ * took the whole process down, with an error that named no file.
+ */
+function run(
+  schema: StandardSchemaV1 & { safeParseAsync?: unknown },
+  input: unknown
+): ReturnType<StandardSchemaV1['~standard']['validate']> {
+  if (schema['~standard'].vendor !== 'zod' || typeof schema.safeParseAsync !== 'function') {
+    return schema['~standard'].validate(input)
+  }
+  return (schema as unknown as Zod)
+    .safeParseAsync(input)
+    .then(({ data, error }) => (error ? { issues: error.issues } : { value: data }))
+}
+
+interface Zod {
+  safeParseAsync(
+    input: unknown
+  ): Promise<{ data?: unknown; error?: { issues: readonly StandardSchemaV1.Issue[] } }>
 }
 
 function messageOf(error: unknown): string {

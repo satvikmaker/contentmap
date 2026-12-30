@@ -113,6 +113,12 @@ describe('html derivations', () => {
     expect(ids).toEqual(['a', 'a-1', 'a-1-1', 'a-2'])
   })
 
+  it('never derives an id that a heading has of its own', () => {
+    const ids = (html: string) => htmlToHeadings(html).map(h => h.id)
+    expect(ids('<h2 id="intro">Intro</h2><h2>Intro</h2>')).toEqual(['intro', 'intro-1'])
+    expect(ids('<h2>Intro</h2><h2 id="intro">Start</h2>')).toEqual(['intro-1', 'intro'])
+  })
+
   it('extracts headings and prefers an id the renderer emitted', () => {
     const html = '<h2 id="custom">One</h2><h3>Two Words</h3>'
     expect(htmlToHeadings(html)).toEqual([
