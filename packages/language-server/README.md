@@ -56,9 +56,9 @@ It never runs your config and never uses the network.
 
 The validator has to be able to describe itself as JSON Schema: zod from 4.2 and
 arktype from 2.1.28 can. A field JSON has no type for, such as a date, is offered
-and accepts anything here; the build still checks it. A field that is converted
-first, as by `z.coerce.number()`, is marked here for a value the build accepts.
-YAML frontmatter only, not TOML or JSON.
+and accepts anything here; the build still checks it. So does one the
+schema converts first, as `z.preprocess()` does. YAML frontmatter only, not TOML
+or JSON.
 
 [Documentation](https://satvikmaker.github.io/contentmap/docs/packages/language-server/)
 

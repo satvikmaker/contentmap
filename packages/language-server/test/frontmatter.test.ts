@@ -313,6 +313,47 @@ describe('checks', () => {
     }
   )
 
+  fixtureTest(
+    'accepts what the schema converts or replaces, as the build does',
+    async ({ fixture }) => {
+      const schema = `z.object({
+        rating: z.coerce.number().min(1).optional(), code: z.coerce.string().optional(),
+        pinned: z.coerce.boolean().optional(),
+        list: z.preprocess(v => [v].flat(), z.array(z.string())).optional(),
+        kind: z.enum(['post', 'note']).catch('post').describe('What it is'),
+        size: z.preprocess(v => v ?? 'm', z.string()), order: z.number().catch(0).nullable()
+      })`
+      const source = CONFIG("onValidationError: 'warn',", '', schema)
+      const accepted = [
+        'rating: "5"',
+        'code: 7',
+        'code: 2026-01-02',
+        'pinned: "yes"',
+        'list: one',
+        'kind: page',
+        'kind: note'
+      ]
+      const texts = [...accepted, 'rating: 0'].map(text => `---\n${text}\n---\n`)
+      for (const [i, text] of texts.entries()) await fixture.write(`content/${i}.md`, text)
+      const { check, complete, labels, hover } = await edit(fixture.dir, { source })
+      const { diagnostics } = await createBuilder({ root: fixture.dir }).build()
+      const built = new Set(diagnostics.map(d => d.file))
+      for (const [i, text] of texts.entries()) {
+        const refused = i === accepted.length
+        const { found } = await check(text)
+        expect({ text, marks: found.length }).toEqual({ text, marks: refused ? 1 : 0 })
+        expect({ text, built: built.has(`${i}.md`) }).toEqual({ text, built: refused })
+      }
+      // What they are for is still known.
+      expect(await labels('---\nkind: |\n---\n')).toEqual(expect.arrayContaining(['post', 'note']))
+      expect(await labels('---\npinned: |\n---\n')).toEqual(expect.arrayContaining(['true']))
+      const fields = await complete('---\n|\n---\n')
+      expect(fields.map(({ label }) => label)).toEqual(expect.arrayContaining(['kind', 'size']))
+      expect(fields.find(({ label }) => label === 'kind')?.documentation).toBe('What it is')
+      expect(JSON.stringify(await hover('---\nki|nd: post\n---\n'))).toContain('What it is')
+    }
+  )
+
   fixtureTest('says once and briefly that a text has the wrong form', async ({ fixture }) => {
     const schema = `z.object({
       url: z.url().optional(), email: z.email().optional(), day: z.iso.date().optional(),

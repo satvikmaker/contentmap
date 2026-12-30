@@ -94,7 +94,7 @@ With `ignore`, nothing is shown. A schema that keeps unknown fields, such as `z.
 
 - **Validators that do not describe themselves.** zod can from 4.2 and arktype from 2.1.28. With valibot or effect there is no schema to complete from.
 - **What JSON Schema has no word for.** A date is offered and accepts anything here, and a `.refine()` is not run. The build still checks both, so a document with no marks in the editor can fail there.
-- **What a schema converts first.** `z.coerce.number()` and `z.preprocess()` describe what they hand on, not what they accept. `rating: "5"` is marked here and passes the build.
+- **What a schema converts first.** `z.coerce.number()` takes `rating: "5"`, and what `z.preprocess()` takes only your function knows. Neither is marked here, whatever is in it, except a number outside `.min()` and `.max()`.
 - **TOML and JSON frontmatter.** Only YAML between `---` lines is read.
 - **Data files.** YAML and JSON files have [good support already](/contentmap/docs/guides/collections/#completion-in-your-editor) in the language servers for those formats, from the same schemas.
 

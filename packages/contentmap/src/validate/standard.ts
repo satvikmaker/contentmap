@@ -165,7 +165,8 @@ function jsonSchema(schema: StandardSchemaV1, side: 'input' | 'output'): Json | 
         // that field instead, the first for zod and the second for arktype.
         libraryOptions: {
           unrepresentable: 'any',
-          fallback: (part: { base: unknown }) => part.base
+          fallback: (part: { base: unknown }) => part.base,
+          ...(side === 'input' ? { override: describeInput } : {})
         }
       }) ?? null
   } catch {
@@ -173,6 +174,58 @@ function jsonSchema(schema: StandardSchemaV1, side: 'input' | 'output'): Json | 
   }
   described[side].set(schema, json)
   return json ?? undefined
+}
+
+interface ZodType {
+  _zod: {
+    def: {
+      type: string
+      coerce?: boolean
+      in?: ZodType
+      shape?: Record<string, ZodType>
+    }
+  }
+}
+
+/** What says something about a value, and nothing about which are valid. */
+const ANNOTATIONS = new Set(['title', 'description', 'default', 'examples', 'deprecated', 'id'])
+
+/**
+ * Correct what zod says a field takes, where the field is converted first.
+ *
+ * It describes the result: a number for `z.coerce.number()`, which takes "5" as
+ * well. Editors marked values that the build accepts.
+ *
+ * "This or anything" for most, so that an editor goes on offering the values of
+ * an enum. A coerced number or text only loses its type: a bound such as
+ * `minimum` speaks of nothing but numbers, and stays right.
+ */
+function describeInput({ zodSchema, jsonSchema }: { zodSchema: ZodType; jsonSchema: Json }): void {
+  const { type, coerce, shape } = zodSchema._zod.def
+  if (coerce === true && type !== 'boolean') delete jsonSchema['type']
+  else if (coerce === true || takesAnything(zodSchema)) {
+    const said: Json = {}
+    for (const [key, value] of Object.entries(jsonSchema)) {
+      if (ANNOTATIONS.has(key)) continue
+      said[key] = value
+      delete jsonSchema[key]
+    }
+    // Asked again for `.describe()` around it, with what this made of it.
+    const done = Array.isArray(said['anyOf']) && said['anyOf'].at(-1) === ANYTHING
+    if (done) Object.assign(jsonSchema, said)
+    else if (Object.keys(said).length > 0) jsonSchema['anyOf'] = [said, ANYTHING]
+  }
+  const required = jsonSchema['required']
+  if (shape === undefined || !Array.isArray(required)) return
+  jsonSchema['required'] = required.filter(field => !shape[field] || !takesAnything(shape[field]))
+}
+
+const ANYTHING: Json = {}
+
+/** `.catch()` replaces what is wrong, and `z.preprocess()` runs before any check. */
+function takesAnything(schema: ZodType): boolean {
+  const { type, in: first } = schema._zod.def
+  return type === 'catch' || (type === 'pipe' && first?._zod.def.type === 'transform')
 }
 
 /**
