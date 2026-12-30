@@ -1,4 +1,6 @@
 import { EventEmitter } from 'node:events'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { afterEach, beforeEach, describe, expect } from 'vitest'
@@ -459,6 +461,59 @@ describe('dev', () => {
     await loader.load(contextFor('posts', { watcher }).context as never)
     await loader.load(contextFor('posts', { watcher }).context as never)
     expect(watcher.listenerCount('change')).toBe(1)
+  })
+})
+
+describe('refreshContent()', () => {
+  fixtureTest('fetches remote content again, and hands on its context', async ({ fixture }) => {
+    // What an integration calls when a CMS says that something changed. The
+    // loader answered with an ordinary build, and a remote collection inside
+    // its `revalidate` window went on with the content it had.
+    let requests = 0
+    const server = createServer((_, response) => {
+      requests++
+      response.setHeader('content-type', 'application/json')
+      response.end(JSON.stringify([{ id: 'one', title: `Request ${requests}` }]))
+    })
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+    const { port } = server.address() as AddressInfo
+    await fixture.write(
+      'contentmap.config.ts',
+      `import { defineConfig, defineCollection, http } from ${JSON.stringify(SRC)}
+import { writeFileSync } from 'node:fs'
+import { z } from 'zod'
+const loader = http({ url: 'http://127.0.0.1:${port}/', id: item => item.id, revalidate: { seconds: 3600 } })
+const news = defineCollection({
+  name: 'news',
+  schema: z.object({ title: z.string() }),
+  loader: {
+    ...loader,
+    load(ctx) {
+      writeFileSync(${JSON.stringify(join(fixture.dir, 'context.json'))}, JSON.stringify(ctx.refreshContext ?? null))
+      return loader.load(ctx)
+    }
+  }
+})
+export default defineConfig({ collections: { news } })
+`
+    )
+    try {
+      const watcher = new FakeWatcher()
+      const loader = contentmapLoader({ root: fixture.dir })
+      const { context, store } = contextFor('news', { watcher })
+      const titles = () => [...store.values()].map(data => data['title'])
+      await loader.load(context as never)
+      // A sync Astro starts itself keeps to the window.
+      await loader.load(context as never)
+      expect(titles()).toEqual(['Request 1'])
+      expect(JSON.parse(await fixture.read('context.json'))).toBe(null)
+
+      await loader.load({ ...context, refreshContextData: { changed: 'one' } } as never)
+      expect(titles()).toEqual(['Request 2'])
+      expect(JSON.parse(await fixture.read('context.json'))).toEqual({ changed: 'one' })
+    } finally {
+      server.close()
+    }
   })
 })
 

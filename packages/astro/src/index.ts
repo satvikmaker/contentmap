@@ -134,7 +134,8 @@ export function contentmapLoader(options: AstroLoaderOptions = {}): ContentmapAs
       const session = await acquire(
         options,
         dev || Boolean(context.refreshContextData),
-        context.logger
+        context.logger,
+        context.refreshContextData
       )
 
       const result = await session.build
@@ -283,7 +284,8 @@ export function contentmapLoader(options: AstroLoaderOptions = {}): ContentmapAs
   async function acquire(
     builderOptions: BuilderOptions,
     fresh: boolean,
-    logger: AstroLoaderContext['logger']
+    logger: AstroLoaderContext['logger'],
+    refresh?: Record<string, unknown>
   ): Promise<Session> {
     const probe = createBuilder(builderOptions)
     const config = await probe.resolve()
@@ -294,7 +296,7 @@ export function contentmapLoader(options: AstroLoaderOptions = {}): ContentmapAs
     // them: `dev()` then `build()` in one process would publish them.
     if (existing && existing.config.drafts === config.drafts) {
       await probe.close()
-      if (fresh && !existing.running) start(existing)
+      if (fresh && !existing.running) start(existing, refresh)
       await existing.build.catch(() => undefined)
       return existing
     }
@@ -311,7 +313,7 @@ export function contentmapLoader(options: AstroLoaderOptions = {}): ContentmapAs
     }
     forward(session)
     sessions.set(config.configPath, session)
-    start(session)
+    start(session, refresh)
     await session.build.catch(() => undefined)
     return session
   }
@@ -319,10 +321,17 @@ export function contentmapLoader(options: AstroLoaderOptions = {}): ContentmapAs
   return loader
 }
 
-function start(session: Session): void {
+/**
+ * Start a build. With the data of an Astro refresh it also fetches what a
+ * remote collection's `revalidate` would have kept: somebody, a CMS webhook
+ * say, has said that there is something new.
+ */
+function start(session: Session, refresh?: Record<string, unknown>): void {
   session.builds++
   session.running = true
-  session.build = session.builder.build().finally(() => {
+  const { builder } = session
+  const build = refresh ? builder.refreshContent({ context: refresh }) : builder.build()
+  session.build = build.finally(() => {
     session.running = false
   })
   // Handled here so a rebuild nobody awaits cannot crash the dev server.
