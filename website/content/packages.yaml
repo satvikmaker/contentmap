@@ -78,6 +78,12 @@
   summary: RSS, Atom, JSON Feed, sitemap.xml and llms.txt from your collections, the same on every machine.
   install: npm i @contentmap/feed
 
+- name: '@contentmap/language-server'
+  slug: language-server
+  group: Tooling
+  summary: Completion, hover and checks for frontmatter in VS Code, Neovim, Helix and any editor with LSP support, from your schemas.
+  install: npm i -D @contentmap/language-server
+
 - name: '@contentmap/migrate'
   slug: migrate
   group: Tooling

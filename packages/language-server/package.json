@@ -1,0 +1,45 @@
+{
+  "name": "@contentmap/language-server",
+  "version": "1.6.0",
+  "description": "Completion, hover and checks for frontmatter in Markdown and MDX, from your contentmap schemas, in any editor.",
+  "type": "module",
+  "license": "MIT",
+  "author": "Satvik Jagannath (https://github.com/satvikmaker)",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/satvikmaker/contentmap.git",
+    "directory": "packages/language-server"
+  },
+  "bugs": "https://github.com/satvikmaker/contentmap/issues",
+  "homepage": "https://github.com/satvikmaker/contentmap#readme",
+  "engines": {
+    "node": "^22.13.0 || >=24"
+  },
+  "bin": {
+    "contentmap-language-server": "./dist/cli.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsdown",
+    "dev": "tsdown --watch"
+  },
+  "dependencies": {
+    "picomatch": "^4.0.4",
+    "vscode-languageserver": "^10.1.2",
+    "vscode-languageserver-textdocument": "^1.0.16",
+    "yaml": "^2.8.3",
+    "yaml-language-server": "^2.0.0"
+  },
+  "devDependencies": {
+    "@types/picomatch": "^4.0.3"
+  }
+}

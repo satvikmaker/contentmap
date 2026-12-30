@@ -46,25 +46,44 @@ function messageOf(error: unknown): string {
   return error instanceof Error && error.message !== '' ? error.message : String(error)
 }
 
-const described = new WeakMap<object, Record<string, unknown> | null>()
+const described = {
+  input: new WeakMap<object, Json | null>(),
+  output: new WeakMap<object, Json | null>()
+}
+type Json = Record<string, unknown>
 
 /**
  * What a schema accepts, as JSON Schema, when its validator can say so
  * (Standard JSON Schema: zod from 4.2, arktype from 2.1.28). Undefined when it
  * cannot.
  */
-export function inputJsonSchema(schema: StandardSchemaV1): Record<string, unknown> | undefined {
-  const known = described.get(schema)
+export function inputJsonSchema(schema: StandardSchemaV1): Json | undefined {
+  return jsonSchema(schema, 'input')
+}
+
+/**
+ * Does the validator leave out a field the schema does not declare?
+ *
+ * zod does, arktype keeps it, and either can be told otherwise. What comes out
+ * says which: only an object that never has other fields is closed. False when
+ * the validator cannot say, as with a transform around the whole object.
+ */
+export function dropsUnknownFields(schema: StandardSchemaV1): boolean {
+  return jsonSchema(schema, 'output')?.['additionalProperties'] === false
+}
+
+function jsonSchema(schema: StandardSchemaV1, side: 'input' | 'output'): Json | undefined {
+  const known = described[side].get(schema)
   if (known !== undefined) return known ?? undefined
-  let json: Record<string, unknown> | null = null
+  let json: Json | null = null
   try {
     const converter = (
       schema['~standard'] as {
-        jsonSchema?: { input?: (options: object) => Record<string, unknown> }
+        jsonSchema?: Partial<Record<typeof side, (options: object) => Json>>
       }
     ).jsonSchema
     json =
-      converter?.input?.({
+      converter?.[side]?.({
         // The newest draft that editors' language servers fully support.
         target: 'draft-07',
         // JSON has no dates, and by default a validator refuses the whole
@@ -79,7 +98,7 @@ export function inputJsonSchema(schema: StandardSchemaV1): Record<string, unknow
   } catch {
     // A construct it still refuses. Nothing here is worth failing a build for.
   }
-  described.set(schema, json)
+  described[side].set(schema, json)
   return json ?? undefined
 }
 

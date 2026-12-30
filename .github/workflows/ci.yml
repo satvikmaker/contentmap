@@ -77,6 +77,11 @@ jobs:
       # A migrated config has to build, not merely look like a config. This
       # caught a rewrite that referenced a parameter the function never declared.
       - run: pnpm verify:migrate
+      # The VS Code extension is a bundle, and one that lacked a file still built:
+      # the server inside it ended at once, and the editor said nothing. So it is
+      # started too. `pnpm --filter contentmap-vscode test` tries it in a window.
+      - run: pnpm build:editors
+      - run: node editors/vscode/test/start.mjs
 
   examples:
     name: real framework builds

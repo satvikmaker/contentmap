@@ -892,7 +892,7 @@ export default defineConfig({ ${output} collections: { team, posts, news } })`)
     await createBuilder({ root: fixture.dir }).build()
     const found = await schemas(fixture)
     // Not `news`: its records come from a loader, and nobody types them.
-    expect(Object.keys(found).sort()).toEqual(['posts.json', 'team.json'])
+    expect(Object.keys(found).sort()).toEqual(['posts.json', 'schema-map.json', 'team.json'])
 
     // The body is written below the frontmatter, not in it.
     expect(found['posts.json']).toMatchObject({ type: 'object', required: ['title'] })
@@ -911,6 +911,53 @@ export default defineConfig({ ${output} collections: { team, posts, news } })`)
     })
   })
 
+  fixtureTest('says which files each schema is for', async ({ fixture }) => {
+    await fixture.write(
+      'apps/web/contentmap.config.ts',
+      config(`
+const posts = defineCollection({
+  directory: '../../content', include: '**/*.md', exclude: ['drafts/**'], typeName: 'Article',
+  parser: 'frontmatter-only', schema: z.object({ title: z.string() })
+})
+const loose = defineCollection({
+  directory: '.', include: ['*.md'], schema: z.looseObject({ title: z.string() })
+})
+export default defineConfig({ onUnknownField: 'fail', collections: { posts, loose } })`)
+    )
+    await createBuilder({ root: join(fixture.dir, 'apps/web') }).build()
+    const map = await fixture.read('apps/web/.contentmap/json-schema/schema-map.json')
+    expect(JSON.parse(map)).toEqual({
+      $comment: expect.stringContaining('Do not edit'),
+      version: 1,
+      root: '../..',
+      onValidationError: 'fail',
+      onUnknownField: 'fail',
+      collections: [
+        {
+          name: 'posts',
+          typeName: 'Article',
+          schema: 'posts.json',
+          directory: '../../content',
+          include: ['**/*.md'],
+          exclude: ['drafts/**'],
+          parser: 'frontmatter-only',
+          dropsUnknownFields: true
+        },
+        {
+          name: 'loose',
+          typeName: 'Loose',
+          schema: 'loose.json',
+          directory: '.',
+          include: ['*.md'],
+          exclude: [],
+          dropsUnknownFields: false
+        }
+      ]
+    })
+    // Nothing in it that differs from one machine to the next.
+    expect(map).not.toContain(fixture.dir)
+  })
+
   fixtureTest('can be turned off, and leaves no stale file', async ({ fixture }) => {
     await fixture.write('contentmap.config.ts', CONFIG())
     await createBuilder({ root: fixture.dir, dryRun: true }).build()
@@ -919,7 +966,9 @@ export default defineConfig({ ${output} collections: { team, posts, news } })`)
 
     await fixture.write('contentmap.config.ts', CONFIG().replace('team, posts', 'posts'))
     await createBuilder({ root: fixture.dir }).build()
-    expect(Object.keys(await schemas(fixture))).toEqual(['posts.json'])
+    const left = await schemas(fixture)
+    expect(Object.keys(left).sort()).toEqual(['posts.json', 'schema-map.json'])
+    expect(left['schema-map.json']!['collections']).toHaveLength(1)
 
     await fixture.write('contentmap.config.ts', CONFIG('output: { jsonSchema: false },'))
     await createBuilder({ root: fixture.dir }).build()

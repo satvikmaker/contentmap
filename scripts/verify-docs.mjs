@@ -27,7 +27,8 @@ const DOCS = [
   'packages/shiki/README.md',
   'packages/migrate/README.md',
   'packages/search/README.md',
-  'packages/feed/README.md'
+  'packages/feed/README.md',
+  'packages/language-server/README.md'
 ]
 
 /** Hand-written release notes; the GitHub releases are published from these. */

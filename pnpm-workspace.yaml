@@ -2,6 +2,7 @@ packages:
   - 'packages/*'
   - 'examples/*'
   - 'website'
+  - 'editors/*'
 
 # Starlight 0.43.2 asks for satteri ^0.10.3, and its own @astrojs/mdx for
 # ^0.11.6. Starlight is bundled into the site's prerender chunks, and from
