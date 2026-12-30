@@ -1,0 +1,87 @@
+---
+title: '@contentmap/feed'
+description: afterBuild hooks for RSS, Atom, JSON Feed, sitemap.xml, llms.txt and llms-full.txt. Every option, what is checked, and what the files contain.
+sidebar:
+  order: 8
+---
+import Install from '~/components/Install.astro'
+
+Three [`afterBuild`](/contentmap/docs/guides/after-build/) hooks: `feed()`, `sitemap()` and `llms()`. Each runs after every successful build and writes its files where your site serves static files. The package has no dependencies. New in 2.0.
+
+<Install pkg="@contentmap/feed" />
+
+The [guide](/contentmap/docs/guides/feeds/) shows all three on a site. This page lists every option.
+
+All three take the site's full address as `url`. Links you return may be relative to it: `/blog/a` starts at the root of the host, and `blog/a` at the address itself, which matters for a site in a subpath such as `https://ada.github.io/blog`. An address that is not a website is refused when the config loads.
+
+## `feed()`
+
+| Option | Type | Description |
+| --- | --- | --- |
+| `url` | `string` | The site's full address. Required. |
+| `title` | `string` | Required. |
+| `items` | `(ctx) => FeedItem[]` | The items, in any order. May be async. Required. |
+| `rss`, `atom`, `json` | `string \| { file, url? }` | Where to write each format. At least one. |
+| `description` | `string` | RSS requires one, so the title stands in for it. |
+| `language` | `string` | `en`, `pt-BR`. |
+| `author` | `{ name, email?, url? }`, or several | Used for every item that names none. Atom requires one or the other. |
+| `copyright` | `string` | RSS and Atom. |
+| `icon` | `string` | A square image. |
+| `limit` | `number` | How many items to keep, newest first. Default 50. |
+
+A format's `url` is the address the file is served at, which the feed gives as its own. For a file in `public/` or `static/` it is worked out; anywhere else it is left out unless you say it.
+
+### `FeedItem`
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `title` | `string` | Required. |
+| `url` | `string` | The page. Required. |
+| `id` | `string` | What identifies the item for good. Default: the URL. Must be a URI for Atom. |
+| `date` | `Date \| string` | When it was published. |
+| `updated` | `Date \| string` | When it last changed. Atom requires this or `date`. |
+| `summary` | `string` | Plain text. |
+| `content` | `string` | HTML. Relative links and images in it are made absolute. |
+| `author` | `{ name, email?, url? }`, or several | |
+| `tags` | `string[]` | |
+| `image` | `string` | The main image. |
+| `enclosure` | `{ url, type, length? }` | A file that belongs to it, such as a podcast episode. |
+
+## `sitemap()`
+
+| Option | Type | Description |
+| --- | --- | --- |
+| `url` | `string` | The site's full address. Required. |
+| `urls` | `(ctx) => (string \| SitemapUrl)[]` | Every page. May be async. Required. |
+| `file` | `string` | Default `public/sitemap.xml`. |
+
+A `SitemapUrl` is `{ url, lastmod?, images?, alternates? }`. `alternates` names the page in other languages, by language code: `{ en: '/a', de: '/de/a', 'x-default': '/a' }`.
+
+## `llms()`
+
+| Option | Type | Description |
+| --- | --- | --- |
+| `url` | `string` | The site's full address. Required. |
+| `title` | `string` | The name of the site or project. Required. |
+| `sections` | `(ctx) => { title, links }[]` | The pages, grouped. May be async. Required. |
+| `summary` | `string` | A sentence or two. |
+| `details` | `string` | Markdown without headings, before the first section. |
+| `file` | `string` | Default `public/llms.txt`. |
+| `full` | `string` | Also write every page's `content` here, such as `public/llms-full.txt`. |
+
+A link is `{ title, url, description?, content? }`. A section without links is left out.
+
+## What it checks
+
+A mistake fails the build and names the page:
+
+- a URL that is not one, or a date that machines in two time zones would read differently
+- an item without a date or an author, or with an id that is not a URI, when an Atom feed is written
+
+A warning says what a reader would not see:
+
+- two items with the same id, or a page listed twice
+- a page on another host than the site's, which search engines ignore in its sitemap
+- `full` without a `content` on any link
+
+No file is written until every format of a feed is ready, so an error does not leave a new RSS feed beside an old Atom one.

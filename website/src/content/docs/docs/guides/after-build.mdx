@@ -1,6 +1,6 @@
 ---
 title: After the build
-description: Run afterBuild hooks with every document in hand to write search indexes, RSS feeds, sitemaps and tag counts, the same way in the CLI and every integration.
+description: Run afterBuild hooks with every document in hand to write search indexes, feeds, sitemaps and tag counts, the same way in the CLI and every integration.
 sidebar:
   order: 8
 ---
@@ -62,10 +62,10 @@ In watch mode a hook runs on every rebuild, so on every save. Keep hooks fast, o
 `afterBuild` takes one function or an array. An array runs in order, each awaited before the next starts:
 
 ```ts
-afterBuild: [feed, sitemap, tagCounts]
+afterBuild: [tagCounts, searchTitles, notifyPreview]
 ```
 
-Hooks are usually independent, so one failing does not stop the others. The packages that write search indexes, [`@contentmap/search`](/contentmap/docs/guides/search/)'s `pagefind()`, `orama()` and `miniSearch()`, return hooks, so they sit in the same array as your own.
+Hooks are usually independent, so one failing does not stop the others. [`@contentmap/feed`](/contentmap/docs/guides/feeds/) and [`@contentmap/search`](/contentmap/docs/guides/search/) return hooks, so they sit in the same array as your own.
 
 A hook may return a promise, which is awaited; whatever it resolves to is ignored, so `ctx => ctx.writeFile(…)` is a complete hook. Anything in `afterBuild` that is not a function is a config error, reported before anything builds.
 
@@ -97,72 +97,19 @@ Missing directories are created. The returned path is absolute.
 Make hook output a function of the content, not of the clock. A `lastBuildDate` of `new Date()` changes the bytes on every build, which defeats the byte comparison and gives every deploy a diff. Derive dates from the documents instead.
 </Aside>
 
-## Recipes
+## Recipe: count the tags
 
-One collection and three hooks: an RSS feed, a sitemap, and tag counts.
+Feeds, sitemaps and `llms.txt` have hooks of their own in [`@contentmap/feed`](/contentmap/docs/guides/feeds/), and full-text search has them in [`@contentmap/search`](/contentmap/docs/guides/search/). What is left for you to write is what only your site needs, such as the number of posts for each tag:
 
 ```ts title="contentmap.config.ts"
 import { defineCollection, defineConfig, type AfterBuildContext } from 'contentmap'
 import { z } from 'zod'
 
-const SITE = 'https://example.com'
-
 const posts = defineCollection({
   directory: 'content/posts',
   include: '**/*.md',
-  schema: z.object({
-    title: z.string(),
-    date: z.coerce.date(),
-    summary: z.string(),
-    tags: z.array(z.string()).default([])
-  }),
-  transform: (post, ctx) => ({ ...post, url: `${SITE}/blog/${ctx.meta.path}/` })
+  schema: z.object({ title: z.string(), tags: z.array(z.string()).default([]) })
 })
-
-const xml = (text: string) => text.replace(/[<>&'"]/g, ch => `&#${ch.charCodeAt(0)};`)
-
-async function feed(ctx: AfterBuildContext) {
-  const items = ctx
-    .documents(posts)
-    .sort((a, b) => b.date.getTime() - a.date.getTime())
-    .slice(0, 20)
-    .map(
-      post => `    <item>
-      <title>${xml(post.title)}</title>
-      <link>${post.url}</link>
-      <guid>${post.url}</guid>
-      <pubDate>${post.date.toUTCString()}</pubDate>
-      <description>${xml(post.summary)}</description>
-    </item>`
-    )
-  await ctx.writeFile(
-    'public/feed.xml',
-    `<?xml version="1.0" encoding="UTF-8"?>
-<rss version="2.0">
-  <channel>
-    <title>Example blog</title>
-    <link>${SITE}/</link>
-    <description>Everything published on the example blog</description>
-${items.join('\n')}
-  </channel>
-</rss>
-`
-  )
-}
-
-async function sitemap(ctx: AfterBuildContext) {
-  const urls = ctx
-    .documents(posts)
-    .map(post => `  <url><loc>${post.url}</loc><lastmod>${post.date.toISOString().slice(0, 10)}</lastmod></url>`)
-  await ctx.writeFile(
-    'public/sitemap.xml',
-    `<?xml version="1.0" encoding="UTF-8"?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-${urls.join('\n')}
-</urlset>
-`
-  )
-}
 
 async function tagCounts(ctx: AfterBuildContext) {
   const counts: Record<string, number> = {}
@@ -174,17 +121,12 @@ async function tagCounts(ctx: AfterBuildContext) {
 
 export default defineConfig({
   collections: { posts },
-  afterBuild: [feed, sitemap, tagCounts]
+  afterBuild: tagCounts
 })
 ```
 
-A few things in it are deliberate:
-
-- **The URL is computed once, in the transform.** Pages, the feed and the sitemap all read `post.url`, so they cannot disagree.
+- **Output order comes from the data.** Documents arrive in the collection's order, by id unless it has a `sort` comparator, so the counts are written in the same order every time and an unchanged corpus leaves the file untouched.
 - **Sorting the result is safe.** Each call to `documents()` returns a new array of shallow copies. Nested values, such as each post's `tags` array, are still the build's own, so treat those as read-only: in watch mode, a document that did not change is reused by the next build.
-- **Output order comes from the data.** Documents arrive in the collection's order, by id unless it has a `sort` comparator, so the tag counts are written in the same order every time and an unchanged corpus leaves the file untouched.
-
-`public/` is where Next.js, Astro, Vite and Nuxt serve static files from the project root; adjust the paths for your framework. For full-text search rather than a list of titles, use [`@contentmap/search`](/contentmap/docs/guides/search/), which builds a real index without shipping the bodies.
 
 ## Pitfalls
 

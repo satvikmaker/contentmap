@@ -1,0 +1,130 @@
+---
+title: Feeds, sitemaps and llms.txt
+description: Write RSS, Atom and JSON feeds, sitemap.xml, llms.txt and llms-full.txt from your collections, in every build and with every framework.
+sidebar:
+  order: 8.2
+---
+import { Aside } from '@astrojs/starlight/components'
+import Install from '~/components/Install.astro'
+
+A site has more readers than its visitors: feed readers, search engines and language models each want a file that lists its pages. `@contentmap/feed` writes them from the collections you already have, as [`afterBuild`](/contentmap/docs/guides/after-build/) hooks, so they are never behind the content.
+
+<Install pkg="@contentmap/feed" />
+
+```ts title="contentmap.config.ts"
+import { defineCollection, defineConfig } from 'contentmap'
+import { markdown } from '@contentmap/markdown'
+import { feed, llms, sitemap } from '@contentmap/feed'
+import { z } from 'zod'
+
+const url = 'https://example.com'
+
+const posts = defineCollection({
+  directory: 'content/posts',
+  include: '**/*.md',
+  schema: z.object({
+    title: z.string(),
+    date: z.coerce.date(),
+    summary: z.string(),
+    tags: z.array(z.string()).default([]),
+    content: z.string()
+  }),
+  transform: async (post, ctx) => ({
+    ...post,
+    url: `/blog/${ctx.meta.path}`,
+    html: await ctx.markdown()
+  })
+})
+
+export default defineConfig({
+  collections: { posts },
+  renderer: markdown(),
+  afterBuild: [
+    feed({
+      url,
+      title: 'Example blog',
+      description: 'Everything published on the example blog',
+      author: { name: 'Ada Lovelace' },
+      items: ctx => ctx.documents(posts).map(post => ({ ...post, content: post.html })),
+      rss: 'public/feed.xml',
+      atom: 'public/atom.xml',
+      json: 'public/feed.json'
+    }),
+    sitemap({
+      url,
+      urls: ctx => [
+        '/',
+        '/about',
+        ...ctx.documents(posts).map(post => ({ url: post.url, lastmod: post.date }))
+      ]
+    }),
+    llms({
+      url,
+      title: 'Example blog',
+      summary: 'Articles about building things.',
+      sections: ctx => [
+        {
+          title: 'Posts',
+          links: ctx.documents(posts).map(post => ({ ...post, description: post.summary }))
+        }
+      ],
+      full: 'public/llms-full.txt'
+    })
+  ]
+})
+```
+
+That build writes six files into `public/`, which Next.js, Astro, Vite and Nuxt serve from the site's root. SvelteKit uses `static/`.
+
+Each hook takes a function that returns plain objects. Two collections in one feed, a filter, a page that is no document: they are ordinary code, checked against your collections' types. A document that already has the right field names, as `posts` has `title`, `url`, `date` and `tags` here, can be passed as it is; fields a hook does not know are ignored.
+
+**Compute the URL once, in the transform.** Pages, feeds and the sitemap then read the same `post.url`, and cannot disagree.
+
+## Feeds
+
+`feed()` writes any of three formats from the same items, newest first. Most readers take all of them, and RSS is the one to choose if you want a single file. Tell browsers and readers where it is, in the `<head>` of your pages:
+
+```html
+<link rel="alternate" type="application/rss+xml" title="Example blog" href="/feed.xml" />
+```
+
+- **`content` puts the whole post in the feed**, as HTML. Links and images in it are made absolute, because a reader shows it away from your site. Leave it out and readers show the `summary` with a link.
+- **MDX has no HTML at build time**, since a page renders it with your components. Send the `summary` only.
+- **50 items** are kept unless you set `limit`. Readers fetch the file again and again, and remember what they have seen.
+- **`id` is what makes an item new.** It is the URL unless you set one. If a page is going to move, give it an `id` that stays, or every subscriber sees it again as unread.
+
+## Sitemap
+
+`sitemap()` lists what you return, and strings are enough: `urls: () => ['/', '/about']`. Add the address to `robots.txt` so search engines find it:
+
+```txt title="public/robots.txt"
+Sitemap: https://example.com/sitemap.xml
+```
+
+Give `lastmod` only when you know it. Search engines compare it with the page, and stop using the dates of a site that says everything changed today. There is no option for `changefreq` or `priority`: Google ignores both.
+
+For a page in several languages, list each version with `alternates`, itself included. For a site past 50,000 pages, the file becomes an index of `sitemap-1.xml`, `sitemap-2.xml` and so on, at the same address.
+
+## llms.txt
+
+[`llms.txt`](https://llmstxt.org) is a map of a site for language models: a title, a summary, and links with a sentence about each. `llms-full.txt` holds the pages themselves, for a model or an editor that would rather read one file.
+
+Only what you return is written, so the config is where you decide which fields a model sees. For `full`, each link needs a `content`; the Markdown source is the best there is, and a document's `content` field already holds it. An `.mdx` source has its imports and components in it, which most models read well enough; return `await ctx.plain()` from the transform and use that if yours should not.
+
+A section called `Optional` has a meaning in the format: a model short of room may skip it.
+
+<Aside type="caution">
+`llms-full.txt` publishes the full source of every page you put in it. Leave out anything readers should not have, such as posts for paying members.
+</Aside>
+
+## Drafts and previews
+
+A production build leaves [drafts](/contentmap/docs/guides/drafts/) out before the hooks run, so they are in none of these files. Dev servers include drafts, and rewrite the files with them. If you commit `public/feed.xml`, commit the one a production build wrote, or better, add it to `.gitignore`.
+
+## Dates
+
+A file written from the same content is the same file, on your laptop and in CI, so nothing in it comes from the clock. The feed's own date is that of its newest item.
+
+For the same reason a date has to mean one moment. A `Date` does, and so do `2026-01-02` and `2026-01-02T09:00:00+02:00`. `2026-01-02 09:00` is read in the time zone of whichever machine runs the build, so it fails the build with a message that says so. With `z.coerce.date()` in the schema you have a `Date`, and only frontmatter dates with a time and no offset are open to it.
+
+Every option is in the [package reference](/contentmap/docs/packages/feed/).

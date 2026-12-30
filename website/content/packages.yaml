@@ -72,6 +72,12 @@
   summary: Pagefind, Orama and MiniSearch indexes built from your collections, bodies searchable without being shipped.
   install: npm i @contentmap/search
 
+- name: '@contentmap/feed'
+  slug: feed
+  group: Assets and search
+  summary: RSS, Atom, JSON Feed, sitemap.xml and llms.txt from your collections, the same on every machine.
+  install: npm i @contentmap/feed
+
 - name: '@contentmap/migrate'
   slug: migrate
   group: Tooling

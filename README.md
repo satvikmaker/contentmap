@@ -123,6 +123,7 @@ Content Collections is the closest alternative and a good tool; contentmap's dif
 | **Watch mode**          | Debounced, coalesced, one build at a time; a broken config keeps the last good output                                                                                 |
 | **After the build**     | A hook with every document in hand — search indexes, feeds, tag counts — run identically by the CLI and every integration                                             |
 | **Search**              | Pagefind, Orama or MiniSearch indexes from your collections — [`@contentmap/search`](packages/search)                                                                 |
+| **Feeds**               | RSS, Atom, JSON Feed, `sitemap.xml` and `llms.txt` — [`@contentmap/feed`](packages/feed)                                                                              |
 | **Diagnostics**         | Grouped by kind, with code frames, did-you-mean hints, and `--json` for CI                                                                                            |
 
 ### Transform context
@@ -186,6 +187,7 @@ All thirteen are versioned and released together. Everything beyond the core is 
 | [`@contentmap/shiki`](packages/shiki)       | Build-time syntax highlighting                                          |
 | [`@contentmap/image`](packages/image)       | Image dimensions and thumbhash placeholders                             |
 | [`@contentmap/search`](packages/search)     | Pagefind, Orama and MiniSearch indexes                                  |
+| [`@contentmap/feed`](packages/feed)         | RSS, Atom, JSON Feed, `sitemap.xml` and `llms.txt`                      |
 | [`@contentmap/migrate`](packages/migrate)   | The codemod from Contentlayer, Velite and Content Collections           |
 
 ## Frameworks
