@@ -1,5 +1,5 @@
 /** Attributes that hold one URL. `srcset` holds a list, and is split below. */
-const URL_ATTRIBUTES = new Set(['href', 'src', 'poster', 'cite', 'data'])
+const URL_ATTRIBUTES = new Set(['href', 'xlink:href', 'src', 'poster', 'cite', 'data'])
 
 // A comment, a script or a style whole, so nothing inside one is read as a
 // tag, or else one opening tag with its quoted values intact.
@@ -34,6 +34,9 @@ export function absoluteLinks(html: string, base: string): string {
       if (!list && !URL_ATTRIBUTES.has(attribute)) return whole
       const quote = quoted[0] === '"' || quoted[0] === "'" ? quoted[0] : ''
       const value = quote ? quoted.slice(1, -1) : quoted
+      // In an SVG `#arrow` is a part of the drawing. As an address it would be
+      // one in another document, and the arrow would be gone.
+      if (value.startsWith('#') && !/^<a(?:rea)?[\s/]/i.test(tag)) return whole
       return `${name}${equals}${quote || '"'}${list ? srcset(value, to) : to(value)}${quote || '"'}`
     })
   })

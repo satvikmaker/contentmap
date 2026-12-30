@@ -160,6 +160,15 @@ describe('feed()', () => {
     )
   })
 
+  it('keeps the parts of an SVG together', async () => {
+    const content =
+      '<svg><use href="#a"/><use xlink:href="#a"/><image xlink:href="/a.png"/><a href="#b">x</a></svg>'
+    const { json } = await render([post({ content })])
+    expect(JSON.parse(json).items[0].content_html).toBe(
+      '<svg><use href="#a"/><use xlink:href="#a"/><image xlink:href="https://example.com/a.png"/><a href="https://example.com/blog/hello#b">x</a></svg>'
+    )
+  })
+
   it('makes the page of an author absolute', async () => {
     const { atom, json } = await render(
       [post(), post({ url: '/b', author: { name: 'Bob', url: 'people/bob' } })],
