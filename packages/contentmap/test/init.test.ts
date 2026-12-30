@@ -97,6 +97,21 @@ describe('init', () => {
     expect(JSON.parse(written)).toHaveProperty('compilerOptions.paths')
   })
 
+  fixtureTest('writes the alias from the baseUrl of a tsconfig', async ({ fixture }) => {
+    // Where TypeScript reads it from. "./.contentmap" was `src/.contentmap`.
+    for (const [options, target] of [
+      ['"baseUrl": "./src", "paths": { "@/*": ["./*"] }', '../.contentmap'],
+      ['"baseUrl": "src/app"', '../../.contentmap'],
+      ['"baseUrl": "."', './.contentmap'],
+      ['"strict": true', './.contentmap']
+    ]) {
+      await fixture.write('tsconfig.json', `{ "compilerOptions": { ${options} } }`)
+      await init({ root: fixture.dir })
+      const text = await readFile(join(fixture.dir, 'tsconfig.json'), 'utf8')
+      expect(JSON.parse(text).compilerOptions.paths['contentmap/generated']).toEqual([target])
+    }
+  })
+
   fixtureTest('leaves the comments of a tsconfig alone', async ({ fixture }) => {
     // As `tsc --init` writes it. The alias went into the commented `paths`, on
     // a line of its own, and the file was no longer JSON.

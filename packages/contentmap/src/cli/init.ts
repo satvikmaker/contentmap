@@ -1,6 +1,7 @@
 import { access, mkdir, readFile, writeFile } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { CONFIG_NAMES } from '../config/resolve.ts'
+import { relPosix } from '../utils/paths.ts'
 
 export interface InitOptions {
   root: string
@@ -237,11 +238,16 @@ async function addTsconfigPath(
   // Rewritten textually rather than reparsed, so comments and formatting in a
   // hand-maintained tsconfig survive.
   const code = withoutComments(source)
+  // TypeScript reads `paths` from `baseUrl` when there is one. With "./src",
+  // the alias led to a folder in there that does not exist.
+  const baseUrl = /"baseUrl"\s*:\s*"([^"$]*)"/.exec(code)?.[1] ?? '.'
+  const output = relPosix(resolve(root, baseUrl), join(root, '.contentmap'))
+  const target = output.startsWith('../') ? output : `./${output}`
   const withPaths = /"paths"\s*:\s*\{/.exec(code)
   if (withPaths) {
     const at = withPaths.index + withPaths[0].length
     const rest = source.slice(at)
-    const patched = `${source.slice(0, at)}\n      "contentmap/generated": ["./.contentmap"]${commaBefore(code.slice(at))}${rest}`
+    const patched = `${source.slice(0, at)}\n      "contentmap/generated": ["${target}"]${commaBefore(code.slice(at))}${rest}`
     await writeFile(path, patched, 'utf8')
     return 'added'
   }
@@ -253,7 +259,7 @@ async function addTsconfigPath(
   if (withCompiler) {
     const at = withCompiler.index + withCompiler[0].length
     const rest = source.slice(at)
-    const patched = `${source.slice(0, at)}\n    "paths": {\n      "contentmap/generated": ["./.contentmap"]\n    }${commaBefore(code.slice(at))}${rest}`
+    const patched = `${source.slice(0, at)}\n    "paths": {\n      "contentmap/generated": ["${target}"]\n    }${commaBefore(code.slice(at))}${rest}`
     await writeFile(path, patched, 'utf8')
     return 'added'
   }
