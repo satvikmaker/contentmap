@@ -48,7 +48,7 @@ export default defineNuxtConfig({
 })
 ```
 
-Every [`BuilderOptions`](https://github.com/satvikmaker/contentmap#configuration) field is accepted.
+Every [`BuilderOptions`](https://github.com/satvikmaker/contentmap#configuration) field is accepted. A relative `root` or `config` starts from Nuxt's `rootDir`.
 
 ## Links
 

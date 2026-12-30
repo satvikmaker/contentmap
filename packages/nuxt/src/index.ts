@@ -1,3 +1,4 @@
+import { resolve } from 'node:path'
 import {
   BuildFailedError,
   createBuilder,
@@ -97,8 +98,10 @@ export function contentmapModule(options: NuxtModuleOptions = {}): ContentmapNux
         {}) as NuxtModuleOptions
       const { watch = true, ...builderOptions } = { ...fromConfigKey, ...moduleOptions, ...options }
       const builder: Builder = createBuilder({
-        root: nuxt.options.rootDir,
         ...builderOptions,
+        // Nuxt's directory, which is not the current one in `nuxt build
+        // apps/web`. A relative `root` starts from it, as `config` does.
+        root: resolve(nuxt.options.rootDir, builderOptions.root ?? ''),
         // Drafts under `nuxt dev` only, as under `contentmap dev`.
         drafts: builderOptions.drafts ?? nuxt.options.dev === true
       })

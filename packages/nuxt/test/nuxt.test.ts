@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { describe, expect, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, vi } from 'vitest'
 import { fixtureTest, type Fixture } from '../../contentmap/test/helpers.ts'
 import { contentmapModule } from '../src/index.ts'
 
@@ -141,6 +141,27 @@ describe('output.dir', () => {
     },
     30_000
   )
+})
+
+describe('a relative root', () => {
+  let cwd: string
+  beforeEach(() => {
+    cwd = process.cwd()
+  })
+  afterEach(() => process.chdir(cwd))
+
+  fixtureTest('starts from Nuxt’s rootDir, not the current directory', async ({ fixture }) => {
+    // `nuxt build apps/web` from the root of a repository found no config
+    // there, where the same nuxt.config.ts built from apps/web.
+    await seed(fixture)
+    const { nuxt } = nuxtFor(join(fixture.dir, 'web'), false)
+    await fixture.write('elsewhere/deeper/.keep', '')
+    process.chdir(join(fixture.dir, 'elsewhere/deeper'))
+    await contentmapModule().setup({ root: '..' }, nuxt as never)
+    expect(nuxt.options.alias).toEqual({
+      'contentmap/generated': join(fixture.dir, '.contentmap')
+    })
+  })
 })
 
 describe('server routes', () => {
