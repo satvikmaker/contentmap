@@ -91,11 +91,11 @@ When the server redirects to another origin, headers whose name suggests a crede
 
 How a build decides whether to ask the server again. The default is `'etag'`.
 
-| Value               | What a build with a cached snapshot does                                                                                          |
-| ------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `'etag'`            | Sends `If-None-Match` and `If-Modified-Since` from the last response. A `304` reuses the snapshot without parsing anything.       |
-| `'always'`          | Requests every time, with no conditional headers.                                                                                 |
-| `{ seconds: 3600 }` | Makes no request at all if the last successful one was less than `seconds` ago; after that, requests without conditional headers. |
+| Value                 | What a build with a cached snapshot does                                                              |
+| --------------------- | ----------------------------------------------------------------------------------------------------- |
+| `'etag'`              | Sends `If-None-Match` and `If-Modified-Since` from the last response. A `304` reuses the snapshot without parsing anything. |
+| `'always'`            | Requests every time, with no conditional headers.                                                    |
+| `{ seconds: 3600 }`   | Makes no request at all if the last successful one was less than `seconds` ago; after that, requests without conditional headers. |
 
 Whatever the mode, the **response digest** decides whether anything changed, not the etag. A `200` whose body hashes the same as last time reuses the snapshot, so a server that rotates etags without changing content does not invalidate every downstream document. Each record also gets its own digest (of its id, data and body), so in watch mode only the records that changed are transformed again.
 
@@ -103,16 +103,14 @@ Whatever the mode, the **response digest** decides whether anything changed, not
 
 What happens when a request fails: a network error, a non-2xx status, a body that is not JSON, or a `select` that does not return an array. The default is `'cache'`.
 
-| Value     | Behaviour                                                                                    |
-| --------- | -------------------------------------------------------------------------------------------- |
-| `'cache'` | Uses the last successful snapshot and logs a warning. With no snapshot yet, the build fails. |
-| `'fail'`  | Fails the build with a `CM_LOADER` error.                                                    |
-| `'empty'` | Continues with no records and logs a warning.                                                |
+| Value       | Behaviour                                                                                              |
+| ----------- | ------------------------------------------------------------------------------------------------------ |
+| `'cache'`   | Uses the last successful snapshot and logs a warning. With no snapshot yet, the build fails.           |
+| `'fail'`    | Fails the build with a `CM_LOADER` error.                                                               |
+| `'empty'`   | Continues with no records and logs a warning.                                                          |
 
 <Aside type="caution">
-  The warning that a build fell back to the cache is printed by `contentmap dev`. `contentmap build`
-  and the framework integrations do not print loader warnings, so in CI a stale fallback can pass
-  unnoticed. If shipping yesterday's content is worse than failing, use `onError: 'fail'`.
+A build that fell back to the cache says so in a warning, and still succeeds, so in CI a stale fallback can pass unnoticed. If shipping yesterday's content is worse than failing, use `onError: 'fail'`.
 </Aside>
 
 ### `fetch`
@@ -161,18 +159,16 @@ It is an error rather than a silent redaction, because dropping a value you beli
 
 **A string that only looks like a credential** is a `CM_SECRET_PATTERN` warning naming the record and field. The shapes are bearer tokens, `sk-` secret keys, GitHub tokens (`ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_`, `github_pat_`), Slack tokens, AWS access key ids, PEM private keys and JWTs. API documentation that says `Authorization: Bearer YOUR_API_TOKEN` has one, which is why it is not an error by default. `onSecretPattern` chooses:
 
-| Value              | A string that looks like a credential                   |
-| ------------------ | ------------------------------------------------------- |
+| Value | A string that looks like a credential |
+| --- | --- |
 | `'warn'` (default) | is written as it is, with a `CM_SECRET_PATTERN` warning |
-| `'ignore'`         | is written as it is, silently                           |
-| `'fail'`           | fails the build with `SecretLeakError`, as before 1.3.0 |
+| `'ignore'` | is written as it is, silently |
+| `'fail'` | fails the build with `SecretLeakError`, as before 1.3.0 |
 
 The screen is deliberately precise rather than an entropy heuristic: this codebase writes SHA digests everywhere, and a heuristic would flag them.
 
 <Aside type="danger">
-  A `CM_SECRET_PATTERN` warning means the string was written to the output and the remote cache. If
-  it is a real credential, treat it as exposed: remove it at the source and rotate it. Set
-  `onSecretPattern: 'fail'` where remote content should never contain anything shaped like a token.
+A `CM_SECRET_PATTERN` warning means the string was written to the output and the remote cache. If it is a real credential, treat it as exposed: remove it at the source and rotate it. Set `onSecretPattern: 'fail'` where remote content should never contain anything shaped like a token.
 </Aside>
 
 **Loader errors are redacted.** The message and hint of a `CM_LOADER` diagnostic pass through `redactSecrets()`, which replaces the same patterns and environment values with `[redacted]`:
@@ -219,9 +215,7 @@ export const podcast = defineLoader({
     const previous = ctx.snapshot()
     if (ctx.frozen) {
       if (previous) return { records: previous, fromCache: true }
-      throw new Error(
-        `Collection "${ctx.collection}" has no cached data and --frozen forbids fetching`
-      )
+      throw new Error(`Collection "${ctx.collection}" has no cached data and --frozen forbids fetching`)
     }
 
     const records: LoadedRecord[] = []
@@ -268,20 +262,20 @@ const episodes = defineCollection({
 
 ### What `load()` receives
 
-| Member           | What it is                                                                                                                                                                                                                                        |
-| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `collection`     | The collection's name.                                                                                                                                                                                                                            |
-| `frozen`         | `true` under `--frozen`. Your loader must honour it: serve the snapshot or throw, and never fetch.                                                                                                                                                |
-| `forced`         | `true` when `refreshContent()` asked for this collection, by name or by naming none. Ignore any freshness window.                                                                                                                                 |
-| `refreshContext` | The `context` passed to `refreshContent()`, if any.                                                                                                                                                                                               |
-| `snapshot()`     | The records from the last `save()`, or `undefined` if there are none.                                                                                                                                                                             |
-| `save(records)`  | Records a successful load. Written to the cache at the end of the build (not under `check`), and screened for credentials.                                                                                                                        |
+| Member           | What it is                                                                                               |
+| ---------------- | -------------------------------------------------------------------------------------------------------- |
+| `collection`     | The collection's name.                                                                                   |
+| `frozen`         | `true` under `--frozen`. Your loader must honour it: serve the snapshot or throw, and never fetch.       |
+| `forced`         | `true` when `refreshContent()` asked for this collection, by name or by naming none. Ignore any freshness window. |
+| `refreshContext` | The `context` passed to `refreshContent()`, if any.                                                      |
+| `snapshot()`     | The records from the last `save()`, or `undefined` if there are none.                                    |
+| `save(records)`  | Records a successful load. Written to the cache at the end of the build (not under `check`), and screened for credentials. |
 | `secret(value)`  | Declares a credential this loader used, such as a token it read from somewhere other than the environment. A record containing it fails the build with `SecretLeakError`. Optional: check `ctx.secret?.(token)` to support versions before 1.3.0. |
-| `meta`           | A persisted string store (`get`, `set`, `delete`) for etags, cursors and sync tokens, saved with the snapshot.                                                                                                                                    |
-| `digest(input)`  | The digest function contentmap uses, for a string or bytes.                                                                                                                                                                                       |
-| `signal`         | An `AbortSignal` that fires when the builder is closed. Pass it to `fetch`.                                                                                                                                                                       |
-| `logger`         | `info`, `warn` and `debug`, printed by the CLI with credentials redacted.                                                                                                                                                                         |
-| `config`         | The resolved config.                                                                                                                                                                                                                              |
+| `meta`           | A persisted string store (`get`, `set`, `delete`) for etags, cursors and sync tokens, saved with the snapshot. |
+| `digest(input)`  | The digest function contentmap uses, for a string or bytes.                                              |
+| `signal`         | An `AbortSignal` that fires when the builder is closed. Pass it to `fetch`.                              |
+| `logger`         | `info`, `warn` and `debug`, printed by the CLI with credentials redacted.                                |
+| `config`         | The resolved config.                                                                                     |
 
 A loader that throws, or returns anything but `{ records: [...] }`, fails the build with a `CM_LOADER` error naming the collection. The message is redacted as above, and a `hint` property on the error is printed with it.
 

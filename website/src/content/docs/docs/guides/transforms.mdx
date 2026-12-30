@@ -145,7 +145,7 @@ transform: async (post, ctx) => ({
 A path that does not resolve to a file fails the document with `Asset not found relative to this document: …` or `Image not found relative to this document: …`. Images and assets are covered in depth in [Images and assets](/contentmap/docs/guides/images-and-assets/).
 
 <Aside type="caution">
-Configure `images` whenever a transform calls `ctx.image()`. Without it, the file is still copied, but `width`, `height` and `aspectRatio` come back as `0`.
+Configure `images` whenever a transform calls `ctx.image()`. Without it, the document fails with `No image processor configured, but ctx.image() was called`. `ctx.asset()` needs nothing.
 </Aside>
 
 ### Other documents: `documents()`, `siblings()`, `resolve()`, `resolveMany()`, `reference()`
@@ -208,7 +208,7 @@ transform: async (doc, ctx) => {
 }
 ```
 
-It applies to file-based collections. In a collection with a `loader`, the call is currently ignored.
+A relative path is read from the document's own directory. In a collection with a `loader`, whose documents have none, it is read from the project root.
 
 **`logger`** has `info`, `warn` and `debug`. The CLI prints them to stderr, `debug` only with `--verbose`; the framework integrations print warnings. None of them fails a build: throw for that.
 
@@ -219,7 +219,7 @@ It applies to file-based collections. In a collection with a `loader`, the call 
 | `markdown()`  | `renderer`                             | `MissingRendererError`: `No renderer configured, but ctx.markdown() was called` |
 | `toc()`       | `renderer`                             | `MissingRendererError`: `No renderer configured, but ctx.toc() was called`      |
 | `mdx()`       | `mdx`                                  | `MissingMdxCompilerError`: `No MDX compiler configured, but ctx.mdx() was called` |
-| `image()`     | `images`, for dimensions               | Copied, but measured as `0` by `0`                                              |
+| `image()`     | `images`                               | `MissingImageProcessorError`: `No image processor configured, but ctx.image() was called` |
 | `plain()`, `excerpt()`, `readingTime()` | nothing              | Worked out from the raw body, with HTML tags stripped but Markdown syntax such as `**bold**` left in |
 
 Each missing-dependency error is reported against the document that hit it, with a hint naming the package to install and the line to add. Both error classes are exported from `contentmap`.

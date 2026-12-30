@@ -13,13 +13,13 @@ The CLI ships in the `contentmap` package. Run it with `npx contentmap`, `pnpm e
 
 ## Commands
 
-| Command           | Does                                                                              | Exit code                               |
-| ----------------- | --------------------------------------------------------------------------------- | --------------------------------------- |
-| [`build`](#build) | Builds once and writes `.contentmap/`                                             | 1 if any diagnostic is an error, else 0 |
-| [`dev`](#dev)     | Builds, then rebuilds on change until interrupted                                 | 0 when stopped, even if builds failed   |
-| [`check`](#check) | Validates everything and writes nothing                                           | 1 if any diagnostic is an error, else 0 |
-| [`clean`](#clean) | Removes the generated output, keeping the cache                                   | 0                                       |
-| [`init`](#init)   | Scaffolds a config, a sample document, the tsconfig path and a `.gitignore` entry | 0                                       |
+| Command | Does | Exit code |
+| --- | --- | --- |
+| [`build`](#build) | Builds once and writes `.contentmap/` | 1 if any diagnostic is an error, else 0 |
+| [`dev`](#dev) | Builds, then rebuilds on change until interrupted | 0 when stopped, even if builds failed |
+| [`check`](#check) | Validates everything and writes nothing | 1 if any diagnostic is an error, else 0 |
+| [`clean`](#clean) | Removes the generated output, keeping the cache | 0 |
+| [`init`](#init) | Scaffolds a config, a sample document, the tsconfig path and a `.gitignore` entry | 0 |
 
 Any command exits 1 if the config cannot be loaded or is invalid, printing the error and, where it can find one, the file, line and a code frame. With `-v` it also prints the stack.
 
@@ -27,25 +27,25 @@ Running `contentmap` with no command prints the help and exits 1. `contentmap he
 
 ## Options
 
-| Flag                                               | Applies to                       | Description                                                                                                                                                                                      |
-| -------------------------------------------------- | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `-c`, `--config <path>`                            | all but `init`                   | Config file, relative to the current directory. Without it, contentmap looks in the current directory for `contentmap.config.ts`, `.mts`, `.js` or `.mjs`, in that order, and never in a parent. |
-| `-o`, `--outdir <path>`                            | all but `init`                   | Output directory. Overrides `output.dir`. Relative to the current directory, as `--config` is.                                                                                                   |
-| `--cache-dir <path>`                               | `build`, `dev`, `check`, `clean` | Incremental cache location. Overrides `output.cacheDir`. Relative to the current directory. Default `<outdir>/.cache`.                                                                           |
-| `--clean`                                          | `build`, `dev`, `check`          | Remove the output at the start of every build, keeping the cache.                                                                                                                                |
-| `--concurrency <n>`                                | `build`, `dev`, `check`          | Maximum parallel transforms. Default: the number of CPUs available.                                                                                                                              |
-| `--format <modules\|bundle>`                       | `build`, `dev`, `check`          | Overrides `output.format`. See [formats](/contentmap/docs/reference/configuration/#output-options).                                                                                              |
-| `--on-validation-error <fail\|warn\|skip\|ignore>` | `build`, `dev`, `check`          | Overrides `onValidationError`.                                                                                                                                                                   |
-| `--drafts`                                         | `build`, `dev`, `check`          | Include [drafts](/contentmap/docs/guides/drafts/). Already the default for `dev`. Since 1.5.0.                                                                                                   |
-| `--no-drafts`                                      | `build`, `dev`, `check`          | Leave drafts out. Already the default for `build` and `check`. Since 1.5.0.                                                                                                                      |
-| `--frozen`                                         | `build`, `dev`, `check`          | Never fetch remote content: use the cache, and fail a collection that has none. For CI.                                                                                                          |
-| `--debounce <ms>`                                  | `dev`                            | Coalesce file events for this long before rebuilding. Default 50.                                                                                                                                |
-| `--force`                                          | `init`                           | Overwrite files that already exist.                                                                                                                                                              |
-| `--json`                                           | `build`, `check`                 | Print a [machine-readable report](#json) to stdout instead of the human output.                                                                                                                  |
-| `-s`, `--silent`                                   | `build`, `dev`, `check`          | Print errors and diagnostics only.                                                                                                                                                               |
-| `-v`, `--verbose`                                  | all                              | Per-phase timing after a build (`build`, `dev`), debug logs (`dev`), and the stack when a command fails (all).                                                                                   |
-| `-h`, `--help`                                     |                                  | Print the help and exit 0.                                                                                                                                                                       |
-| `--version`                                        |                                  | Print the installed version and exit 0.                                                                                                                                                          |
+| Flag | Applies to | Description |
+| --- | --- | --- |
+| `-c`, `--config <path>` | all but `init` | Config file, relative to the current directory. Without it, contentmap looks in the current directory for `contentmap.config.ts`, `.mts`, `.js` or `.mjs`, in that order, and never in a parent. |
+| `-o`, `--outdir <path>` | all but `init` | Output directory. Overrides `output.dir`. Relative to the current directory, as `--config` is. |
+| `--cache-dir <path>` | `build`, `dev`, `check`, `clean` | Incremental cache location. Overrides `output.cacheDir`. Relative to the current directory. Default `<outdir>/.cache`. |
+| `--clean` | `build`, `dev`, `check` | Remove the output before the first build, keeping the cache.      |
+| `--concurrency <n>` | `build`, `dev`, `check` | Maximum parallel transforms. Default: the number of CPUs available. |
+| `--format <modules\|bundle>` | `build`, `dev`, `check` | Overrides `output.format`. See [formats](/contentmap/docs/reference/configuration/#output-options). |
+| `--on-validation-error <fail\|warn\|skip\|ignore>` | `build`, `dev`, `check` | Overrides `onValidationError`. |
+| `--drafts` | `build`, `dev`, `check` | Include [drafts](/contentmap/docs/guides/drafts/). Already the default for `dev`. Since 1.5.0. |
+| `--no-drafts` | `build`, `dev`, `check` | Leave drafts out. Already the default for `build` and `check`. Since 1.5.0. |
+| `--frozen` | `build`, `dev`, `check` | Never fetch remote content: use the cache, and fail a collection that has none. For CI. |
+| `--debounce <ms>` | `dev` | Coalesce file events for this long before rebuilding. Default 50. |
+| `--force` | `init` | Overwrite files that already exist. |
+| `--json` | `build`, `check` | Print a [machine-readable report](#json) to stdout instead of the human output. |
+| `-s`, `--silent` | `build`, `dev`, `check` | Print errors only.                 |
+| `-v`, `--verbose` | all | Per-phase timing after a build (`build`, `dev`), debug logs (`dev`), and the stack when a command fails (all). |
+| `-h`, `--help` | | Print the help and exit 0. |
+| `--version` | | Print the installed version and exit 0. |
 
 Flags are parsed strictly. An unknown flag prints the error and the help, and exits 1. `--concurrency` and `--debounce` must be non-negative numbers, or the command exits 1 with `--concurrency expects a non-negative number, received "abc"`.
 
@@ -72,7 +72,7 @@ Loads the config, builds every collection, writes `.contentmap/` and runs the `a
   Validation (1)
   └─ broken.md
      title        Invalid input: expected string, received undefined
-                  Did you mean "titel"?
+                  The file has "titel". Did you mean "title"?
 
 ✖ Build failed — 1 error. Run with --on-validation-error=skip to build without the invalid documents.
 ```
@@ -134,9 +134,7 @@ npx contentmap check
 
 Runs the whole build, transforms included, and writes nothing: no output, no cache, no copied assets. `afterBuild` hooks do not run. It prints the same diagnostics as `build` and the same exit code, with `checked` in place of `built`.
 
-:::caution
-`check --clean`, or `check` with `output.clean: true` in the config, deletes the generated output even though `check` writes nothing to replace it. Do not combine them.
-:::
+It removes nothing either: `--clean`, and `output.clean: true` in the config, have no effect on it.
 
 ## clean
 
@@ -202,7 +200,7 @@ Files that exist are left alone and listed with `=`, a config under any of the n
       "message": "Invalid input: expected string, received undefined",
       "file": "broken.md",
       "field": "title",
-      "hint": "Did you mean \"titel\"?",
+      "hint": "The file has \"titel\". Did you mean \"title\"?",
       "collection": "posts",
       "documentId": "broken"
     }
@@ -210,20 +208,20 @@ Files that exist are left alone and listed with `=`, a config under any of the n
 }
 ```
 
-| Field                | Type                   | Meaning                                                                                                                                                               |
-| -------------------- | ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `version`            | `1`                    | The version of this report's shape. Fields are added without changing it, as `phases` and `drafts` were.                                                              |
-| `ok`                 | boolean                | `errors === 0`                                                                                                                                                        |
-| `command`            | `'build'` \| `'check'` |                                                                                                                                                                       |
-| `collections`        | number                 | Collections in the config                                                                                                                                             |
-| `documents`          | number                 | Documents written (or, under `check`, that would be)                                                                                                                  |
-| `scanned`            | number                 | Records read, including ones that failed or were skipped                                                                                                              |
-| `errors`, `warnings` | number                 | Diagnostic counts by severity                                                                                                                                         |
-| `drafts`             | object                 | `found`, how many drafts the corpus has, and `included`, whether this build has them. Since 1.5.0                                                                     |
-| `cacheHits`          | number                 | Documents reused unchanged from the previous build of the same process. A one-off `build` or `check` reports 0; reuse from the on-disk transform cache is not counted |
-| `durationMs`         | number                 | Wall clock, rounded                                                                                                                                                   |
-| `phases`             | object                 | Cumulative milliseconds per phase, rounded                                                                                                                            |
-| `diagnostics`        | array                  | Each with `code`, `severity` and `message`, plus whichever of `file`, `line`, `column`, `field`, `hint`, `collection` and `documentId` apply                          |
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `version` | `1` | The version of this report's shape. Fields are added without changing it, as `phases` and `drafts` were. |
+| `ok` | boolean | `errors === 0` |
+| `command` | `'build'` \| `'check'` | |
+| `collections` | number | Collections in the config |
+| `documents` | number | Documents written (or, under `check`, that would be) |
+| `scanned` | number | Records read, including ones that failed or were skipped |
+| `errors`, `warnings` | number | Diagnostic counts by severity |
+| `drafts` | object | `found`, how many drafts the corpus has, and `included`, whether this build has them. Since 1.5.0 |
+| `cacheHits` | number | Documents reused unchanged from the previous build of the same process. A one-off `build` or `check` reports 0; reuse from the on-disk transform cache is not counted |
+| `durationMs` | number | Wall clock, rounded |
+| `phases` | object | Cumulative milliseconds per phase, rounded |
+| `diagnostics` | array | Each with `code`, `severity` and `message`, plus whichever of `file`, `line`, `column`, `field`, `hint`, `collection` and `documentId` apply |
 
 `severity` is `'error'`, `'warning'` or `'info'`. The code frame the human output draws is left out. The codes are listed in [diagnostics and CI](/contentmap/docs/guides/diagnostics-and-ci/).
 
