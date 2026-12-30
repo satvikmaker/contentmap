@@ -557,6 +557,49 @@ export default defineConfig({ collections: { news } })
   })
 })
 
+describe('the digest', () => {
+  // Astro's own, which hashes what `JSON.stringify` makes of a value.
+  const generateDigest = (data: unknown) => (typeof data === 'string' ? data : JSON.stringify(data))
+
+  fixtureTest('takes every value a document can hold', async ({ fixture }) => {
+    // A `z.bigint()` failed the build with "Do not know how to serialize a
+    // BigInt". A Map or a Set had the digest of an empty object, so the entry
+    // kept its digest when the content of one changed.
+    await fixture.write(
+      'contentmap.config.ts',
+      config(
+        ',\n  transform: doc => ({ ...doc, views: 12n, tags: new Set(["x"]), by: new Map([["y", 1n]]) })'
+      )
+    )
+    await fixture.write('content/a.md', '---\ntitle: A\n---\nbody')
+    const { context } = contextFor('posts')
+    const digests: string[] = []
+    const store = {
+      clear() {},
+      set: (entry: { digest: string }) => void digests.push(entry.digest)
+    }
+    const loader = contentmapLoader({ root: fixture.dir })
+    await loader.load({ ...context, store, generateDigest } as never)
+    expect(JSON.parse(digests[0]!)).toMatchObject({ views: '12', tags: ['x'], by: [['y', '1']] })
+  })
+
+  fixtureTest('is what it always was for plain values', async ({ fixture }) => {
+    await seed(fixture)
+    const { context } = contextFor('posts')
+    const given: unknown[] = []
+    const store = {
+      clear() {},
+      set: (entry: { digest: string; data: unknown }) => {
+        given.push([entry.digest, generateDigest(entry.data)])
+      }
+    }
+    const loader = contentmapLoader({ root: fixture.dir })
+    await loader.load({ ...context, store, generateDigest } as never)
+    const [[digest, before]] = given as [[string, string]]
+    expect(digest).toBe(before)
+  })
+})
+
 describe('production', () => {
   fixtureTest('a collection the config does not have fails the build', async ({ fixture }) => {
     await seed(fixture)

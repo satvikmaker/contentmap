@@ -186,7 +186,7 @@ export function contentmapLoader(options: AstroLoaderOptions = {}): ContentmapAs
       const meta = doc['_meta'] as { id: string } | undefined
       const id = meta?.id ?? String(doc['id'] ?? '')
       const data = await context.parseData({ id, data: doc })
-      entries.push({ id, data, digest: context.generateDigest(doc) })
+      entries.push({ id, data, digest: context.generateDigest(JSON.stringify(doc, plain)) })
     }
     // Only now: Astro's schema may reject a document, and `astro dev` goes on
     // with what is in the store.
@@ -325,6 +325,15 @@ export function contentmapLoader(options: AstroLoaderOptions = {}): ContentmapAs
   }
 
   return loader
+}
+
+/**
+ * For `JSON.stringify`, which Astro digests a document with: it throws on a
+ * BigInt, and every Map and Set is the same empty object to it.
+ */
+function plain(_key: string, value: unknown): unknown {
+  if (typeof value === 'bigint') return String(value)
+  return value instanceof Map || value instanceof Set ? [...value] : value
 }
 
 /**
