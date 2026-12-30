@@ -528,9 +528,14 @@ export class Builder {
     const check = (paths: readonly string[], since: number): Promise<unknown> =>
       mapLimit(paths, 64, async path => {
         const info = await stat(path).catch(() => undefined)
-        // ctime, because a file moved into place keeps its mtime. A stamp is
-        // finer than the clock it is compared with, by up to a millisecond.
-        if (info && info.ctimeMs > since + 1) changed.push(path)
+        if (!info) return
+        // ctime too, because a file moved into place keeps its mtime. Deno and
+        // some file systems count it in whole seconds, rounded down: any time
+        // in that second is possible. A stamp is finer than the clock it is
+        // compared with, by up to a millisecond.
+        const { mtimeMs, ctimeMs } = info
+        const latest = Math.max(mtimeMs, ctimeMs % 1_000 === 0 ? ctimeMs + 999 : ctimeMs)
+        if (latest > since + 1) changed.push(path)
       })
 
     await check([config.configPath, ...config.configDeps], this.#configReadAt)

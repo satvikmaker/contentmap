@@ -240,11 +240,17 @@ export async function startWatch(
   let visiting: Promise<void> | undefined
   const revisit = async (): Promise<void> => {
     const back: string[] = []
+    const lost: string[] = []
     // Not the files a build asked for, unless one is gone: a session can watch
     // thousands of images.
     for (const path of new Set([...collectWatchPaths(active), ...gone])) {
-      if ((await look(path)) && gone.delete(path) && current.has(path)) back.push(path)
+      const known = gone.has(path)
+      if (await look(path)) {
+        if (gone.delete(path) && current.has(path)) back.push(path)
+      } else if (!known && current.has(path)) lost.push(path)
     }
+    // Deno sends no event for a folder deleted together with the one above it.
+    for (const path of lost) onEvent('unlink', path)
     if (back.length === 0 || closed) return
     watcher.off('all', onEvent)
     await watcher.close()
