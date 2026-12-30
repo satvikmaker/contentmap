@@ -66,7 +66,10 @@ const HELPERS: Record<string, Helper> = {
     schema: 'z.string().optional()',
     kind: 'review',
     message: 'contentmap derives a slug for you',
-    hint: 'Use `ctx.meta.slug` in a transform and drop the field, unless the frontmatter sets it.'
+    hint:
+      'Use `ctx.meta.slug` in a transform and drop the field, unless the frontmatter sets it. velite ' +
+      'also refused one that was not unique, was reserved, or was not 3 to 200 letters, digits and ' +
+      'hyphens; nothing checks that now.'
   },
   markdown: {
     nested: 'z.string()',

@@ -141,7 +141,12 @@ export function migrateContentCollections(file: ts.SourceFile): EmitPlan {
       // default) also put the body in `content` whether the schema named it
       // or not. contentmap passes only what the schema declares, so
       // without `content` a transform reading `doc.content` threw.
-      const implicitContent = parser === undefined || parser === 'frontmatter'
+      // A parser of one's own says for itself, with `hasContent`.
+      const custom = parser === undefined ? resolveObject(file, parserExpr) : undefined
+      const implicitContent =
+        !parserExpr ||
+        parser === 'frontmatter' ||
+        (custom !== undefined && booleanOf(prop(custom, 'hasContent')) === true)
       const lifted = functionSchema(schema, implicitContent)
       plan.schema = lifted?.code ?? text(schema)
       carry.push(schema)

@@ -1366,6 +1366,46 @@ export default defineConfig({ ...base, ...shared })
   })
 })
 
+describe('what the report says was there', () => {
+  it('does not say a parser of one’s own added `content`', () => {
+    // Only a parser with `hasContent` does. For any other, the report asked
+    // for a field the files never had, and with the older function schema that
+    // field was added, and failed every document.
+    const from = (parser: string) =>
+      migrate(
+        `import { defineCollection, defineConfig, defineParser } from '@content-collections/core'
+import { z } from 'zod'
+const ini = defineParser(text => Object.fromEntries(text.split('\\n').map(line => line.split('='))))
+const book = defineParser({ hasContent: true, parse: text => ({ content: text }) })
+const a = defineCollection({ name: 'a', directory: 'a', include: '*', parser: ${parser}, schema: z.object({ n: z.string() }) })
+const b = defineCollection({ name: 'b', directory: 'b', include: '*', parser: ${parser}, schema: z => ({ n: z.string() }) })
+export default defineConfig({ content: [a, b] })
+`,
+        'content-collections'
+      )
+    expect(from('ini').notes.some(each => each.message.includes('`content`'))).toBe(false)
+    expect(from('ini').config).not.toContain('content: z.string()')
+    expect(from('book').notes.some(each => each.message.includes('`content`'))).toBe(true)
+    expect(from('book').config).toContain('content: z.string()')
+  })
+
+  it('names the checks `s.slug()` made', () => {
+    // A slug used twice, or one of the reserved ones, was refused. It is not
+    // now, and "contentmap derives a slug for you" did not say so.
+    const { notes } = migrate(
+      `import { defineConfig, s } from 'velite'
+export default defineConfig({
+  collections: { posts: { name: 'P', pattern: '*.md', schema: s.object({ slug: s.slug('post', ['admin']) }) } }
+})
+`,
+      'velite'
+    )
+    const hint = notes.find(each => each.subject === 'slug (s.slug)')?.hint
+    expect(hint).toContain('unique')
+    expect(hint).toContain('reserved')
+  })
+})
+
 describe('a collection named with a reserved word', () => {
   fixtureTest('is renamed, whichever word it is', async ({ fixture }) => {
     // The list had 17 of the words contentmap refuses. `const static = …`
