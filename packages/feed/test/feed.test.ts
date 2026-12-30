@@ -309,7 +309,16 @@ describe('sitemap()', () => {
     expect(files['public/sitemap.xml']!.match(/<loc>/g)).toHaveLength(2)
     expect(warnings).toEqual([
       expect.stringContaining('/a is listed twice'),
-      expect.stringContaining('on another site')
+      'sitemap: https://other.com/ is not below https://example.com/, so search engines ignore it here'
+    ])
+  })
+
+  it('says so when a page of a site in a subpath is not below it', async () => {
+    // `/` is the root of the host there, which belongs to somebody else.
+    const urls = () => ['/', '/about', '', 'posts/a', 'https://ada.github.io/blog']
+    const { warnings } = await run(sitemap({ url: 'https://ada.github.io/blog', urls }))
+    expect(warnings).toEqual([
+      'sitemap: https://ada.github.io/ and 1 more are not below https://ada.github.io/blog/, so search engines ignore them here'
     ])
   })
 
