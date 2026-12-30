@@ -85,6 +85,12 @@ function isDeadModuleRunner(error: unknown): boolean {
  */
 const evaluated = new Map<string, string>()
 
+/** The project's own files a config imports, whether or not it can be loaded. */
+export async function importsOf(path: string): Promise<string[]> {
+  const graph = await scanDeps(path, await readOrEmpty(path))
+  return [...graph.keys()].filter(file => file !== path)
+}
+
 export async function loadModule(path: string): Promise<LoadedModule> {
   const abs = isAbsolute(path) ? path : resolve(path)
   const source = await readFile(abs, 'utf8')

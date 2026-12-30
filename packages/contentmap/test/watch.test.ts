@@ -616,6 +616,60 @@ export default defineConfig({ collections: { posts, notes } })
     }
   })
 
+  fixtureTest('watches what a config that cannot be built imports', async ({ fixture }) => {
+    // The new files were watched only once a reload had gone through, and
+    // here the mistake that stops it is in them: mending it did nothing, and
+    // neither did anything else but saving the config again.
+    const schema = `{ '~standard': { version: 1, vendor: 'test', validate: value => ({ value }) } }`
+    const configOf = (imports: string, transform: string): string =>
+      `${imports}
+const schema = ${schema}
+export default { collections: {
+  posts: { directory: 'content', include: '*.md', schema, transform: ${transform} },
+  notes: { directory: 'notes', include: '*.md', schema, transform: async (doc, ctx) => ({ ...doc, posts: (await ctx.documents('posts')).length }) }
+} }`
+    await fixture.write('contentmap.config.mjs', configOf('', 'doc => doc'))
+    await fixture.write('content/a.md', '---\ntitle: A\n---\nx')
+    await fixture.write('notes/n.md', '---\ntitle: N\n---\nx')
+
+    const watcher = Object.assign(new EventEmitter(), { add: () => {}, unwatch: () => {} })
+    const builder = createBuilder({ root: fixture.dir })
+    const said: string[] = []
+    builder.on(event => void (event.type === 'log' && said.push(event.message)))
+    const title = (): unknown => builder.documentsOf('posts')[0]?.['title']
+    const save = async (file: string, text: string): Promise<void> => {
+      watcher.emit('all', 'change', await fixture.write(file, text))
+    }
+    try {
+      await builder.build()
+      const handle = await builder.watch({ watcher: watcher as unknown as FSWatcher, debounce: 1 })
+
+      // One that cannot be loaded.
+      await fixture.write('upper.mjs', 'export const = 1')
+      await save(
+        'contentmap.config.mjs',
+        configOf(
+          "import { upper } from './upper.mjs'",
+          'doc => ({ ...doc, title: upper(doc.title) })'
+        )
+      )
+      await vi.waitFor(() => expect(said.join()).toContain('config reload failed'))
+      expect(handle.classify(join(fixture.dir, 'upper.mjs'))).toBe('config')
+      await save('upper.mjs', "export const upper = text => text + '!'")
+      await vi.waitFor(() => expect(title()).toBe('A!'))
+
+      // One that loads, and whose build stops at a cycle.
+      await fixture.write('cycle.mjs', "export const more = (doc, ctx) => ctx.documents('notes')")
+      await save('contentmap.config.mjs', configOf("import { more } from './cycle.mjs'", 'more'))
+      await vi.waitFor(() => expect(said.join()).toContain('rebuild failed'))
+      expect(handle.classify(join(fixture.dir, 'cycle.mjs'))).toBe('config')
+      await save('cycle.mjs', "export const more = doc => ({ ...doc, title: 'mended' })")
+      await vi.waitFor(() => expect(title()).toBe('mended'))
+    } finally {
+      await builder.close()
+    }
+  })
+
   fixtureTest('reloads for an import the config gained while watching', async ({ fixture }) => {
     // The watcher classified events against the config it started with, so a
     // file imported only after a reload was watched, but its edits were taken

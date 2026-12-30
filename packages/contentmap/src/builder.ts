@@ -6,6 +6,7 @@ import {
   findKeyPosition,
   normalizeParserError
 } from './diagnostics/index.ts'
+import { importsOf } from './config/load.ts'
 import { collectionNameOf, resolveConfig } from './config/resolve.ts'
 import { runAfterBuild } from './hooks.ts'
 import {
@@ -464,16 +465,25 @@ export class Builder {
               // Keep serving the last good output: a config saved mid-edit is
               // usually a syntax error that the next keystroke fixes.
               this.#config = previous
+              // The mistake may be in a file the config only now imports.
+              // Nobody was watching that one, so correcting it did nothing.
+              if (previous) {
+                const imports = await importsOf(previous.configPath)
+                const configDeps = [...new Set([...previous.configDeps, ...imports])]
+                this.#config = { ...previous, configDeps }
+                this.#watchHandle?.sync(this.#config, this.#extraWatched.keys())
+              }
               this.#logger.warn(
                 `config reload failed, keeping the previous one: ${(error as Error).message}`
               )
               return undefined
             }
             this.#resetCaches()
-            const result = await this.#build({})
             // A new collection brings a directory nobody was watching yet.
+            // Before the build, which may throw: a reference cycle is mended
+            // in those files.
             this.#watchHandle?.sync(this.#config!, this.#extraWatched.keys())
-            return result
+            return await this.#build({})
           })
       },
       options
