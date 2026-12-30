@@ -17,6 +17,7 @@ import {
 } from '../ts.ts'
 import { isBoundWithin, isReference, topLevelBindings } from '../carry.ts'
 import {
+  BLANK_DATE,
   propertyKey,
   reindent,
   UNFILLED_DEFAULT,
@@ -57,7 +58,7 @@ const HELPERS: Record<string, Helper> = {
     message: 'became z.coerce.date()',
     hint:
       'velite stored an ISO string; this gives you a real Date. To keep the string, use ' +
-      '`z.coerce.date().transform(d => d.toISOString())`.'
+      `\`z.coerce.date().transform(d => d.toISOString())\`. ${BLANK_DATE}`
   },
   slug: {
     schema: 'z.string().optional()',
@@ -522,6 +523,10 @@ function schemaToZod(code: string, s: string, defineSchema: string | undefined):
       ) {
         insert(argument.getStart(), 'z.string(), ')
       }
+      // `updated:` left blank is null, and a coerced null is 1 January 1970.
+      if (name.text === 'optional' && isCoercedDate(target, true)) {
+        edits.push({ start: name.getStart(), end: name.getEnd(), text: 'nullish' })
+      }
       if (name.text === 'default' && argument && isCoercedDate(target)) {
         const [before, after] = dateDefault(argument)
         insert(argument.getStart(), before)
@@ -616,12 +621,12 @@ function readsMeta(node: ts.Expression): boolean {
 }
 
 /** Whether a method chain starts at `z.coerce.date()`, which `s.isodate()` has become. */
-function isCoercedDate(node: ts.Expression): boolean {
+function isCoercedDate(node: ts.Expression, orWasOne = false): boolean {
   let base = node
   while (ts.isCallExpression(base) && ts.isPropertyAccessExpression(base.expression)) {
     const { expression: target, name } = base.expression
     // Whatever a `.transform()` returns is no longer the date.
-    if (name.text === 'transform' || name.text === 'pipe') return false
+    if (!orWasOne && (name.text === 'transform' || name.text === 'pipe')) return false
     if (name.text === 'date' && ts.isPropertyAccessExpression(target)) {
       return target.name.text === 'coerce'
     }

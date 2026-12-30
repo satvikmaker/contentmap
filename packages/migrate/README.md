@@ -16,7 +16,7 @@ It reads configs the way people write them — `computedFields: { ...shared }`, 
 
 **contentlayer2** is the furthest from contentmap and gets the most out of this.
 
-- Its field DSL becomes a zod schema. `{ type: 'date', required: true }` becomes `z.coerce.date()`, `enum` becomes `z.enum([...])`, nested types become `z.object({...})`, `default` becomes `.default()`, and an absent `required` becomes `.optional()`.
+- Its field DSL becomes a zod schema. `{ type: 'date', required: true }` becomes `z.coerce.date()`, `enum` becomes `z.enum([...])`, nested types become `z.object({...})`, `default` becomes `.default()`, and an absent `required` becomes `.optional()`, or `.nullish()` for a date, so that one left blank stays empty instead of becoming 1 January 1970.
 - Collections are named with the `inflection` package contentlayer itself used, so `allAuthors` becomes `authors` and `allPeople` becomes `people`.
 - Documents keep the shape your pages read: `body.raw`, plus `body.code` for MDX or `body.html` for markdown. MDX is wired to `@contentmap/mdx` and markdown to `@contentmap/unified`, with the same remark and rehype plugins.
 - MDX compiles with `compat: 'mdx-bundler'`, so `body.code` stays in the shape mdx-bundler's `getMDXComponent` reads, and anything built on it, such as pliny's `MDXLayoutRenderer`, keeps rendering. `useMDXComponent` comes from `next-contentlayer2`, which the codemod tells you to uninstall: replace it with `getMDXComponent` from `mdx-bundler/client`, or render with `run()` from `@mdx-js/mdx`.

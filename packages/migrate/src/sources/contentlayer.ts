@@ -2,6 +2,7 @@ import { posix } from 'node:path'
 import { pluralize, singularize } from 'inflection'
 import { isBoundWithin, isNameBound, isReference, topLevelBindings } from '../carry.ts'
 import {
+  BLANK_DATE,
   propertyKey,
   reindent,
   UNFILLED_DEFAULT,
@@ -496,7 +497,9 @@ function translateFields(
       expression = `${expression}.default(${before}${text(defaultValue)}${after})`
       sink.carry.push(defaultValue)
     } else if (booleanOf(prop(def, 'required')) !== true) {
-      expression = `${expression}.optional()`
+      // `lastmod:` left blank is null, and a coerced null is 1 January 1970.
+      const isDate = stringOf(prop(def, 'type')) === 'date'
+      expression = `${expression}.${isDate ? 'nullish' : 'optional'}()`
     }
     out.push({ name: entry.name, expression })
   }
@@ -561,7 +564,10 @@ function fieldType(
         message: 'was an ISO string in contentlayer; it is a `Date` here',
         hint:
           'Code that expects a string — `formatDate(date: string)`, comparing dates as strings — ' +
-          'needs updating. To keep the string, use `z.coerce.date().transform(d => d.toISOString())`.'
+          'needs updating. To keep the string, use `z.coerce.date().transform(d => d.toISOString())`.' +
+          (booleanOf(prop(def, 'required')) === true || prop(def, 'default')
+            ? ` ${BLANK_DATE}`
+            : '')
       })
       return 'z.coerce.date()'
     case 'markdown':
@@ -1208,7 +1214,10 @@ function policies(options: ts.ObjectLiteralExpression | undefined, notes: Note[]
       subject: 'onValidationError',
       message:
         'contentlayer skipped a document that failed validation and printed a warning; contentmap fails the build instead',
-      hint: "Keep the default and fix what it reports, or set `onValidationError: 'skip'` for contentlayer's behaviour."
+      hint:
+        "Keep the default and fix what it reports, or set `onValidationError: 'skip'` for contentlayer's behaviour. " +
+        'A field left blank, `summary:`, was absent to contentlayer; here it is `null`, which ' +
+        '`.optional()` refuses and `.nullish()` allows.'
     })
   } else {
     // The three values contentlayer2's `Flags` type allows. `skip-ignore`
@@ -1346,7 +1355,7 @@ function datesOf(fields: readonly Field[]): Shape['dates'] {
     if (!kind) continue
     const key = propertyKey(name)
     const access = key === name ? `.${name}` : `[${key}]`
-    const read = `${access}${expression.endsWith('.optional()') ? '?' : ''}`
+    const read = `${access}${expression.endsWith('.nullish()') || expression.endsWith('.optional()') ? '?' : ''}`
     out.set(name, doc =>
       kind[1] ? `${doc}${read}.map(date => date.toISOString())` : `${doc}${read}.toISOString()`
     )

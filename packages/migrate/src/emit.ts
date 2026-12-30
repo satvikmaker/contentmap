@@ -80,6 +80,10 @@ export const UNFILLED_DEFAULT: Pick<Note, 'kind' | 'message' | 'hint'> = {
   hint: 'Under zod 4 write `.prefault(…)` for that outer `.default(…)`. zod 3 still fills them in.'
 }
 
+/** For a date that has to be there. An optional one is `.nullish()`, which leaves `null` alone. */
+export const BLANK_DATE =
+  'A blank one, `date:`, is `null`, which `z.coerce.date()` reads as 1 January 1970.'
+
 const quote = (s: string): string => `'${s.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`
 
 const list = (value: string | string[] | Code): string => {

@@ -350,7 +350,7 @@ describe('velite helpers', () => {
     // Carried over by renaming `s.` to `z.`: `z.isodate()` and `z.image()`
     // do not exist, so the config threw on load, and the report said nothing.
     expect(result.config).toContain(
-      'const timestamps = z.object({ published: z.coerce.date(), modified: z.coerce.date().optional() })'
+      'const timestamps = z.object({ published: z.coerce.date(), modified: z.coerce.date().nullish() })'
     )
     expect(result.config).toContain('const shots = z.array(z.string())')
     expect(note(result, 'timestamps (s.isodate)')?.kind).toBe('review')
@@ -378,7 +378,7 @@ export default defineConfig({ collections: { posts } })
   it('keeps the chain after a helper', () => {
     // `s.isodate().optional()` became `z.coerce.date()`: required, so every
     // post without the field failed validation.
-    expect(field('updated')).toBe('z.coerce.date().optional()')
+    expect(field('updated')).toBe('z.coerce.date().nullish()')
     expect(field('cover')).toBe('z.string().optional()')
   })
 

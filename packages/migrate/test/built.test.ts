@@ -461,6 +461,77 @@ export default defineConfig({
  * velite bundles zod 3 and contentlayer has none, while the zod a migrated
  * project installs is 4, where a few of the same calls mean something else.
  */
+describe('a date left blank', () => {
+  // `updated:` with nothing after it is `null` in YAML, and `z.coerce.date()`
+  // makes 1 January 1970 of that. The page said it was last changed then, and
+  // neither the build nor the report said a word.
+  const files = {
+    'content/a.yaml': 'title: A\nupdated:\nseo: { on: }\n',
+    'content/b.yaml': 'title: B\nupdated: 2024-01-02\n'
+  }
+  const pages = [
+    { title: 'A', updated: null, seo: { on: null } },
+    { title: 'B', updated: new Date('2024-01-02') }
+  ]
+
+  fixtureTest('is no date in a contentlayer project', async ({ fixture }) => {
+    const built = await migrateAndBuild(
+      fixture,
+      'contentlayer2',
+      `import { defineDocumentType, defineNestedType, makeSource } from 'contentlayer2/source-files'
+const Seo = defineNestedType(() => ({ name: 'Seo', fields: { on: { type: 'date' } } }))
+const Page = defineDocumentType(() => ({
+  name: 'Page', filePathPattern: '*.yaml', contentType: 'data',
+  fields: {
+    title: { type: 'string', required: true },
+    updated: { type: 'date' },
+    seo: { type: 'nested', of: Seo },
+    date: { type: 'date', required: true, default: '2020-01-01' }
+  },
+  computedFields: { day: { type: 'string', resolve: doc => doc.updated?.slice(0, 10) } }
+}))
+export default makeSource({ contentDirPath: 'content', documentTypes: [Page] })
+`,
+      files
+    )
+    expect(built.errors, built.report).toBe(0)
+    expect(built.documents('pages')).toMatchObject(pages)
+    expect(built.documents('pages').map(page => page['day'])).toEqual([undefined, '2024-01-02'])
+    expect(note(built.result, 'pages.date')?.hint).toContain('1970')
+    expect(note(built.result, 'pages.updated')?.hint).not.toContain('1970')
+    // Any other blank field stops the build, which contentlayer let pass.
+    expect(note(built.result, 'onValidationError')?.hint).toContain('left blank')
+  })
+
+  fixtureTest('is no date in a velite project', async ({ fixture }) => {
+    const built = await migrateAndBuild(
+      fixture,
+      'velite',
+      `import { defineConfig, s } from 'velite'
+const on = s.isodate().optional()
+export default defineConfig({
+  collections: {
+    pages: {
+      name: 'Page',
+      pattern: '*.yaml',
+      schema: s.object({
+        title: s.string(),
+        updated: s
+          .isodate()
+          .optional(),
+        seo: s.object({ on }).optional()
+      })
+    }
+  }
+})
+`,
+      files
+    )
+    expect(built.errors, built.report).toBe(0)
+    expect(built.documents('pages')).toMatchObject(pages)
+  })
+})
+
 describe('under the zod a new project installs', () => {
   fixtureTest('a date default is a date', async ({ fixture }) => {
     const velite = await migrateAndBuild(
