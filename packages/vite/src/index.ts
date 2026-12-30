@@ -428,8 +428,19 @@ async function watchContent(session: Session, logger: LoggerLike | undefined): P
   session.watching ??= (async () => {
     // A late subscriber is replayed the first build, reported already.
     let live = false
+    const started = session.builder.config?.output.dir
+    let told = started
     session.builder.on(event => {
-      if (live && event.type === 'build:end') report(logger, event.result)
+      if (!live || event.type !== 'build:end') return
+      report(logger, event.result)
+      // The alias was read when the build started, as in dev, and there is no
+      // server here to start again.
+      const dir = session.builder.config?.output.dir
+      if (dir === told) return
+      told = dir
+      if (dir !== started) {
+        warn(logger, '`output.dir` changed. Start `vite build` again to use the new directory.')
+      }
     })
     live = true
     await session.builder.watch()
@@ -553,11 +564,14 @@ async function requireConfig(root: string, options: BuilderOptions): Promise<voi
  */
 function warnings(logger: LoggerLike | undefined) {
   return (event: BuilderEvent): void => {
-    if (event.type !== 'log' || event.level !== 'warn') return
-    const text = `contentmap: ${event.message}`
-    if (logger?.warn) logger.warn(text)
-    else process.stderr.write(`${text}\n`)
+    if (event.type === 'log' && event.level === 'warn') warn(logger, event.message)
   }
+}
+
+function warn(logger: LoggerLike | undefined, message: string): void {
+  const text = `contentmap: ${message}`
+  if (logger?.warn) logger.warn(text)
+  else process.stderr.write(`${text}\n`)
 }
 
 /**
