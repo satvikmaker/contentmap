@@ -36,7 +36,7 @@ interface Known extends DocumentSchema {
  *
  * The YAML itself is the work of yaml-language-server, which most editors use
  * for YAML files already. This finds the frontmatter, tells that service which
- * schema it has, and words what comes back as the build does.
+ * schema it has, and sorts what comes back by the policies of the build.
  */
 export class Frontmatter {
   readonly #projects: Projects

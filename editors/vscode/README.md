@@ -6,8 +6,8 @@ from the schemas in your `contentmap.config.ts`.
 - **Fields and values** as you type, required ones first of all: an empty file
   offers the whole block after `---`.
 - **What the schema says** of a field when you point at it.
-- **Mistakes** underlined where they are, in the build's words: a value the
-  schema refuses, a required field that is missing, a misspelt field with a fix.
+- **Mistakes** underlined where they are: a value the schema refuses, a required
+  field that is missing, a misspelt field with a fix.
 
 ## Use it
 
