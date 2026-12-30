@@ -11,7 +11,7 @@ One plugin covers Vite and every framework that builds on it: SvelteKit, SolidSt
 
 <Install pkg="contentmap zod @contentmap/vite" />
 
-`vite` is an optional peer dependency in the range `^5 || ^6 || ^7 || ^8 || ^9`. CI runs the plugin against Vite 8.
+`vite` is an optional peer dependency in the range `^5 || ^6 || ^7 || ^8`. CI runs the plugin against Vite 8.
 
 ## Set up
 
@@ -159,6 +159,8 @@ After each rebuild the plugin:
 1. Logs `contentmap: N document(s) in Xms` through Vite's logger, or prints the error report if the build failed. The dev server keeps running either way.
 2. Invalidates every module under the output directory, in every environment's module graph and every module runner.
 3. Sends one full page reload down each environment's hot channel.
+
+When an edit of the config changes `output.dir`, the plugin restarts the dev server, because the alias to it is read at startup. `vite preview` serves what `vite build` made, and builds no content.
 
 It is a full reload rather than granular HMR. A rebuilt document can change the index, the per-document modules and the types at once, and a reload is the update that is always correct.
 

@@ -56,15 +56,16 @@ Nitro type-checks separately from the app, which is why the module registers the
 
 During Nuxt's setup, in this order:
 
-1. Resolves your contentmap config, with `rootDir` as the root.
+1. Resolves your contentmap config, with `rootDir` as the root. A relative `root` or `config` starts from it.
 2. Sets `nuxt.options.alias['contentmap/generated']` to the output directory.
 3. Adds `"contentmap/generated": ["<output dir>"]` to the `paths` of Nuxt's app tsconfig and of Nitro's tsconfig, keeping any paths already there.
-4. Builds content.
-5. Starts watching, unless this is `nuxt prepare` or `watch` is false.
+4. Has Nitro bundle the output directory, so that server routes, a feed for instance, show edits in dev as pages do.
+5. Builds content.
+6. Starts watching, unless this is `nuxt prepare` or `watch` is false.
 
 ## In development
 
-Under `nuxt dev`, a failed build prints the report to stderr and Nuxt keeps running. The module watches your content and config and rebuilds on change, printing the report again whenever a rebuild fails. [Drafts](/contentmap/docs/guides/drafts/) are included.
+Under `nuxt dev`, a failed build prints the report to stderr and Nuxt keeps running. The module watches your content and config and rebuilds on change, printing the report again whenever a rebuild fails. When an edit of the config changes `output.dir`, Nuxt restarts. [Drafts](/contentmap/docs/guides/drafts/) are included.
 
 ## In production
 
