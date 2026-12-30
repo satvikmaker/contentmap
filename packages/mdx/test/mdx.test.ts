@@ -108,6 +108,44 @@ Last <span id="x" aria-hidden="true">icon</span>words.
     ])
   })
 
+  it('gives a heading written as JSX the id the contents list has for it', async () => {
+    // rehype-slug names the headings written as Markdown, and `components`
+    // are not used for a literal `<h2>`, so nothing gave these an id. The
+    // contents list linked to one all the same.
+    const body = [
+      '<h2 className="lede">Fish &amp; <em>chips</em></h2>',
+      '<Tabs><h3>Usage</h3></Tabs>',
+      '<h2 {...props}>Spread</h2>',
+      '<h2></h2>',
+      '<h2>Usage</h2>',
+      '## Usage'
+    ].join('\n\n')
+    const ids = (code: string) => [...code.matchAll(/id: "([^"]*)"/g)].map(match => match[1])
+
+    // As one that names Markdown headings does, here only by their text.
+    const byText = () => (tree: any) => {
+      for (const node of tree.children) {
+        if (/^h\d$/.test(node.tagName ?? '')) node.properties = { id: 'usage' }
+      }
+    }
+    const named = context(body, { rehypePlugins: [byText] })
+    expect(ids(await named.mdx())).toEqual(['fish-chips', 'usage-1', 'usage-2', 'usage'])
+    const toc = (await named.toc({ maxDepth: 6 })).flatMap(entry => [entry, ...entry.children])
+    expect(toc.map(entry => entry.id)).toEqual([
+      'fish-chips',
+      'usage-1',
+      'spread',
+      'usage-2',
+      'usage'
+    ])
+
+    // With no such plugin the page's own component names the Markdown one,
+    // by the slug the contents list has.
+    const bare = context(body)
+    expect(ids(await bare.mdx())).toEqual(['fish-chips', 'usage-1', 'usage-2'])
+    expect((await bare.toc()).at(-1)?.id).toBe('usage')
+  })
+
   it('compiles once for the code and everything derived', async () => {
     let runs = 0
     const count = () => () => void runs++

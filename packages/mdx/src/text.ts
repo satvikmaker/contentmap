@@ -1,3 +1,5 @@
+import { htmlToHeadings, htmlToPlain, slugify } from 'contentmap'
+
 /**
  * What an MDX document shows, as HTML.
  *
@@ -51,6 +53,53 @@ export function textAsHtml(node: unknown): string {
   }
   // `import`, `export`, comments and raw nodes show nothing.
   return ''
+}
+
+/**
+ * A rehype plugin that gives a heading written as JSX an id.
+ *
+ * rehype-slug names the headings written as Markdown, and MDX does not use the
+ * page's `components` for a literal `<h2>`, so nothing else would name this
+ * one, and `ctx.toc()` linked to an id that was not on the page. One that may
+ * have an id already, from a spread or an expression, is left alone. These
+ * come after the others, so no id already on the page moves to one of them.
+ */
+export function nameHeadings(): (tree: unknown) => void {
+  return tree => {
+    const waiting: { text: string; id: { type: string; name: string; value: string } }[] = []
+    const visit = (node: Element): void => {
+      if (
+        /^mdxJsx(?:Flow|Text)Element$/.test(node.type ?? '') &&
+        /^h[1-6]$/.test(node.name ?? '')
+      ) {
+        const attributes = (node.attributes ??= [])
+        const text = htmlToPlain(textAsHtml(node))
+        if (text !== '' && attributes.every(({ name }) => name !== undefined && name !== 'id')) {
+          const id = { type: 'mdxJsxAttribute', name: 'id', value: '' }
+          attributes.push(id)
+          waiting.push({ text, id })
+        }
+      }
+      node.children?.forEach(visit)
+    }
+    visit(tree as Element)
+    if (waiting.length === 0) return
+
+    const taken = new Set(htmlToHeadings(textAsHtml(tree)).map(heading => heading.id))
+    for (const { text, id } of waiting) {
+      const base = slugify(text) || 'section'
+      id.value = base
+      for (let n = 1; taken.has(id.value); n++) id.value = `${base}-${n}`
+      taken.add(id.value)
+    }
+  }
+}
+
+interface Element {
+  type?: string
+  name?: string | null
+  attributes?: { type?: string; name?: string; value?: unknown }[]
+  children?: Element[]
 }
 
 /** An icon beside a heading, or the copy of a formula that is only for sight. */

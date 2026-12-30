@@ -3,7 +3,7 @@ import { basename, dirname } from 'node:path'
 import { compile } from '@mdx-js/mdx'
 import type { MdxCompiler, MdxHost, RenderInput } from 'contentmap'
 import { copyAssets } from './assets.ts'
-import { textAsHtml } from './text.ts'
+import { nameHeadings, textAsHtml } from './text.ts'
 
 export interface MdxOptions {
   /** remark plugins, applied before the MDX AST is turned into JSX. */
@@ -178,6 +178,7 @@ async function read(input: RenderInput, options: MdxOptions, host?: MdxHost): Pr
     rehypePlugins: [
       ...(options.rehypePlugins ?? []),
       ...(options.assets && host ? [copyAssets(host)] : []),
+      nameHeadings,
       ...last
     ] as never,
     ...(options.recmaPlugins ? { recmaPlugins: options.recmaPlugins as never } : {})

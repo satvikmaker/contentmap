@@ -87,6 +87,8 @@ mdx({
 })
 ```
 
+Headings written as Markdown get an `id` from a plugin such as `rehype-slug`, or from your own heading component. One written as JSX, `<h2>Usage</h2>`, is given the id `ctx.toc()` has for it, since neither of those reaches it.
+
 `development: true` adds source positions, so a runtime error points at the `.mdx` file rather than at generated code. It compiles to `jsxDEV`, which only the development runtime has, so render with that one while it is on:
 
 ```tsx
