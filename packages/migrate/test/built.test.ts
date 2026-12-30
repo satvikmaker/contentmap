@@ -1367,6 +1367,29 @@ export default defineConfig({ ...base, ...shared })
 })
 
 describe('what the report says was there', () => {
+  it('says that a nested contentlayer object loses its `type`', () => {
+    // contentlayer put `type: 'Seo'` on the object itself, so a component
+    // choosing by `block.type` found nothing, and the report was silent.
+    const from = (fields: string) =>
+      migrate(
+        `import { defineDocumentType, defineNestedType, makeSource } from 'contentlayer2/source-files'
+const Seo = defineNestedType(() => ({ name: 'Seo', fields: { title: { type: 'string' } } }))
+const Link = defineNestedType(() => ({ name: 'Link', fields: { href: { type: 'string' } } }))
+const Post = defineDocumentType(() => ({ name: 'Post', filePathPattern: '*.md', fields: { ${fields} } }))
+export default makeSource({ contentDirPath: 'content', documentTypes: [Post] })
+`,
+        'contentlayer2'
+      ).notes.filter(each => each.subject === 'nested types')
+
+    const told = from(`seo: { type: 'nested', of: Seo }, links: { type: 'list', of: Link }`)
+    expect(told).toHaveLength(1)
+    expect(told[0]?.collection).toBe('posts')
+    expect(told[0]?.message).toContain('`Seo`, `Link`')
+    // A mixed list keeps it: its files carry it, and the schema reads it.
+    expect(from(`blocks: { type: 'list', of: [Seo, Link] }`)).toEqual([])
+    expect(from(`title: { type: 'string' }`)).toEqual([])
+  })
+
   it('does not say a parser of one’s own added `content`', () => {
     // Only a parser with `hasContent` does. For any other, the report asked
     // for a field the files never had, and with the older function schema that

@@ -169,6 +169,8 @@ interface Sink {
   self?: ts.ObjectLiteralExpression
   /** What `fieldOptions.typeFieldName` calls the field naming an object's type. */
   typeField: string
+  /** Nested types whose objects lose the type name contentlayer put on them. */
+  untyped: Set<string>
 }
 
 /** Names the generated transform declares, kept clear of the user's own. */
@@ -244,7 +246,7 @@ export function migrateContentlayer(file: ts.SourceFile): EmitPlan {
     const plan: CollectionPlan = { key, name: key, typeName, directory: contentDir, fields: [] }
     const single = booleanOf(prop(object, 'isSingleton')) === true
     exported.push({ name: exportName(typeName, single), key, single })
-    const sink: Sink = { key, notes, carry, install, self: object, typeField }
+    const sink: Sink = { key, notes, carry, install, self: object, typeField, untyped: new Set() }
 
     notes.push(...spreadOptions(file, object, key))
     const pattern = prop(object, 'filePathPattern')
@@ -318,6 +320,16 @@ export function migrateContentlayer(file: ts.SourceFile): EmitPlan {
         collection: key,
         subject: typeField,
         message: `each document carries \`${typeField}: '${typeName}'\`, as contentlayer's did`
+      })
+    }
+    if (sink.untyped.size > 0) {
+      const names = [...sink.untyped].map(name => `\`${name}\``).join(', ')
+      notes.push({
+        kind: 'review',
+        collection: key,
+        subject: 'nested types',
+        message: `contentlayer put \`${typeField}\` on every object of ${names}, and nothing does now`,
+        hint: `If your code reads it, add \`${typeField}: z.literal('…').default('…')\` to that object, with the type's name.`
       })
     }
     if (contentType !== 'data') notes.push(bodyNote(key, shape))
@@ -744,6 +756,8 @@ function nestedObject(
   // frontmatter already carries it and the schema has to accept it.
   if (typeField !== undefined && typeName !== undefined) {
     fields.unshift({ name: typeField, expression: `z.literal(${literal(typeName)})` })
+  } else if (typeName !== undefined && !fields.some(field => field.name === sink.typeField)) {
+    sink.untyped.add(typeName)
   }
   if (fields.length === 0) return 'z.object({})'
   const inline = `z.object({ ${fields.map(f => `${propertyKey(f.name)}: ${f.expression}`).join(', ')} })`
