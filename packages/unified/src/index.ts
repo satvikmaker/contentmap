@@ -107,10 +107,41 @@ async function build(options: UnifiedOptions): Promise<Processor> {
     })) as unknown as { default: Plugin }
     processor.use(mod.default)
   }
-  if (options.headingIds ?? true) processor.use(rehypeSlug)
+  if (options.headingIds ?? true) processor.use(rehypeSlug).use(nameEmpty)
   for (const plugin of options.rehypePlugins ?? []) add(processor, plugin)
   processor.use(rehypeStringify, { allowDangerousHtml: options.allowDangerousHtml ?? false })
   return processor.freeze()
+}
+
+interface HastNode {
+  tagName?: string
+  properties?: { id?: unknown }
+  children?: HastNode[]
+}
+
+/**
+ * An id for a heading of an emoji or punctuation alone.
+ *
+ * rehype-slug leaves it `id=""`, which nothing can link to. It is `section`,
+ * as the markdown renderer has it, or the next number that is free.
+ */
+function nameEmpty() {
+  return (tree: unknown): void => {
+    const taken = new Set<unknown>()
+    const empty: { id?: unknown }[] = []
+    const visit = ({ tagName, properties, children }: HastNode): void => {
+      if (properties?.id === '' && /^h[1-6]$/.test(tagName ?? '')) empty.push(properties)
+      else if (properties?.id !== undefined) taken.add(properties.id)
+      children?.forEach(visit)
+    }
+    visit(tree as HastNode)
+    for (const properties of empty) {
+      let id = 'section'
+      for (let n = 1; taken.has(id); n++) id = `section-${n}`
+      taken.add(id)
+      properties.id = id
+    }
+  }
 }
 
 /** Do these set every option to the same value? */
