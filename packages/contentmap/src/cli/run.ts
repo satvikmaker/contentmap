@@ -9,7 +9,7 @@ import { resolveConfig } from '../config/resolve.ts'
 import { bold, cyan, dim, green, red, yellow } from '../utils/ansi.ts'
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
-import { dirname, join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import type { BuildResult, BuilderOptions, Diagnostic, EmitFormat, Severity } from '../types.ts'
 
 const HELP = `
@@ -115,8 +115,11 @@ export async function run(argv: readonly string[] = process.argv.slice(2)): Prom
   const options: BuilderOptions = {
     ...(drafts === undefined ? {} : { drafts }),
     ...(values.config === undefined ? {} : { config: values.config }),
-    ...(values.outdir === undefined ? {} : { outDir: values.outdir }),
-    ...(values['cache-dir'] === undefined ? {} : { cacheDir: values['cache-dir'] }),
+    // From where the command was typed, as `--config` is. They resolved from
+    // the config's directory, so `-c apps/web/contentmap.config.ts -o out`
+    // read one path from here and wrote the other to `apps/web/out`.
+    ...(values.outdir === undefined ? {} : { outDir: resolve(values.outdir) }),
+    ...(values['cache-dir'] === undefined ? {} : { cacheDir: resolve(values['cache-dir']) }),
     ...(values.clean === undefined ? {} : { clean: values.clean }),
     ...(values.frozen === undefined ? {} : { frozen: values.frozen }),
     ...(concurrency === undefined ? {} : { concurrency }),

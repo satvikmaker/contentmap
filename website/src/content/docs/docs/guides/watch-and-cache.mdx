@@ -112,7 +112,7 @@ The lockfile is read once per process, so restart `contentmap dev` after an upgr
 npx contentmap build --cache-dir .cache/contentmap
 ```
 
-Or set `output.cacheDir` in the config. Relative paths resolve against the project root. Move it when CI mounts a cache volume somewhere specific, or when a bundler cleans the output directory and would take the cache with it. It cannot be the output directory itself: that is a config error, because `clean` could then neither remove the output nor keep the cache.
+Or set `output.cacheDir` in the config. The flag is relative to the current directory, the option to the project root. Move it when CI mounts a cache volume somewhere specific, or when a bundler cleans the output directory and would take the cache with it. It cannot be the output directory itself: that is a config error, because `clean` could then neither remove the output nor keep the cache.
 
 In CI, persist the cache directory between runs to keep `ctx.cache()` results and remote snapshots warm; [Diagnostics and CI](/contentmap/docs/guides/diagnostics-and-ci/#a-github-actions-job) has an example.
 

@@ -187,7 +187,8 @@ The default type name is the name made singular: `posts` gives `Post`, `categori
 | `--config`, an integration's `config` | the current directory, or the integration's `root` |
 | `root` in the config | the config file's directory |
 | `directory`, `output.dir`, `output.cacheDir`, `output.assets` | `root` |
-| `--outdir`, `--cache-dir`, `outDir`, `cacheDir` | `root`, not the current directory |
+| `--outdir`, `--cache-dir` | the current directory, as `--config` is |
+| `outDir`, `cacheDir` of an integration or `createBuilder` | `root` |
 | `ctx.asset()`, `ctx.image()`, links in markdown | the document's own file |
 | `ctx.addWatchFile()` | the document's own directory; the project root for loader documents |
 | `ctx.emitFile()` | `<output.dir>/files` |

@@ -213,6 +213,24 @@ describe('cli', () => {
     }
   })
 
+  fixtureTest('-o and --cache-dir start from where the command runs', async ({ fixture }) => {
+    // `-c` always did. The other two started from the config's directory, so
+    // in a monorepo one command line used two starting points.
+    await fixture.write('apps/web/content/a.md', '---\ntitle: A\n---\nBody')
+    await fixture.write('apps/web/contentmap.config.ts', config(POSTS))
+    const cwd = process.cwd()
+    process.chdir(fixture.dir)
+    try {
+      const flags = ['-c', 'apps/web/contentmap.config.ts', '-o', 'out', '--cache-dir', 'cache']
+      expect((await capture(() => run(['build', ...flags]))).code).toBe(0)
+    } finally {
+      process.chdir(cwd)
+    }
+    await expect(fixture.read('out/posts/index.js')).resolves.toContain('"A"')
+    await expect(stat(`${fixture.dir}/cache`)).resolves.toBeTruthy()
+    await expect(stat(`${fixture.dir}/apps/web/out`)).rejects.toThrow()
+  })
+
   fixtureTest('warns about an option that does not exist', async ({ fixture }) => {
     // The types refuse it, but a build only strips them, so a misspelt option
     // did nothing and nothing said so.
