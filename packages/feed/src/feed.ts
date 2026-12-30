@@ -198,7 +198,8 @@ export function feed(options: FeedOptions): AfterBuildHook {
   }
 }
 
-const when = (item: Item): number => (item.date ?? item.updated)?.getTime() ?? 0
+// Not 0, which is 1970: a letter from 1965 came after the items without a date.
+const when = (item: Item): number => (item.date ?? item.updated)?.getTime() ?? -Infinity
 
 function people(author: FeedOptions['author'], base: URL): readonly FeedAuthor[] {
   if (author === undefined) return []

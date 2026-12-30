@@ -43,7 +43,7 @@ async function render(items: readonly FeedItem[], options: Partial<FeedOptions> 
   const rss = files['public/feed.xml']!
   const atom = files['public/atom.xml']!
   const json = files['public/feed.json']!
-  for (const text of [rss, atom]) expect(XMLValidator.validate(text)).toBe(true)
+  for (const text of [rss, atom ?? rss]) expect(XMLValidator.validate(text)).toBe(true)
   checkJsonFeed(JSON.parse(json))
   return { rss, atom, json, warnings, info }
 }
@@ -220,6 +220,20 @@ describe('feed()', () => {
       'same day, second'
     ])
     expect(info[0]).toContain('3 item(s), 1 older left out,')
+
+    const old = await render(
+      [
+        post({ title: 'undated', url: '/1', date: undefined }),
+        post({ title: 'undated too', url: '/2', date: undefined }),
+        post({ title: 'a letter', url: '/3', date: '1965-04-01' })
+      ],
+      { atom: undefined }
+    )
+    expect(JSON.parse(old.json).items.map((i: any) => i.title)).toEqual([
+      'a letter',
+      'undated',
+      'undated too'
+    ])
   })
 
   it('is the same on a rebuild, and in any time zone', async () => {
